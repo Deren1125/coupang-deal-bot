@@ -509,11 +509,11 @@ def page_html(boot: dict[str, Any]) -> str:
         f'<link rel="stylesheet" href="{asset_url("shortcut.css")}">'
         f'<script blocking="render" src="{asset_url("theme.js")}"></script>'
         f'<script defer src="{asset_url("shortcut.js")}"></script>'
-        '</head><body class="sh">'
+        '</head><body class="sc-body">'
         '<header class="hd s-hd">'
         '<a class="lnk s-back" href="/dashboard/">← 대시보드</a>'
         "<h1>단축어</h1>"
-        '<a class="lnk" href="/dashboard/multi/">AI 협업</a>'
+        '<a class="lnk" href="/dashboard/multi/">Deren Studio</a>'
         '<button type="button" class="rf" id="s-rf">새로고침</button>'
         "</header>"
         '<main id="s-main" tabindex="-1"><p class="boot">불러오는 중…</p></main>'

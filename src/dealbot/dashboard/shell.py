@@ -120,7 +120,7 @@ def page(boot: dict[str, Any], title: str = "") -> str:
         '</head><body>'
         '<header class="hd"><h1 id="ttl">할 일</h1><span class="old" id="old" hidden></span>'
         f'<a class="lnk" href="{SHORTCUT_URL}">단축어</a>'
-        f'<a class="lnk" href="{MULTI_URL}">AI 협업</a>'
+        f'<a class="lnk" href="{MULTI_URL}">Studio</a>'
         '<button type="button" class="rf" id="rf">새로고침</button></header>'
         '<div class="ptr" id="ptr" aria-hidden="true"></div>'
         '<main id="main" tabindex="-1"><p class="boot">불러오는 중…</p></main>'

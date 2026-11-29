@@ -22,9 +22,9 @@ from dealbot.config import Settings
 from dealbot.dashboard import multi, shell, webapp
 
 STATIC = webapp.STATIC_DIR
-MULTI_JS_MAX = 14 * 1024
-MULTI_JS_GZIP_MAX = 5 * 1024
-MULTI_CSS_MAX = 4 * 1024
+MULTI_JS_MAX = 26 * 1024
+MULTI_JS_GZIP_MAX = 9 * 1024
+MULTI_CSS_MAX = 14 * 1024
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -142,15 +142,17 @@ async def test_multi_requires_login(multi_bot) -> None:
 async def test_multi_page_headers_csp_and_shell_link(multi_bot) -> None:
     bot, _repo = multi_bot
     h = session_headers(bot)
-    # 기본 대시보드 머리에 AI 협업 진입 링크 존재
+    # 기본 대시보드 머리에 Studio 진입 링크 존재
     res_home = await bot.web.dispatch("GET", "/dashboard/", h)
-    assert res_home[0] == 200 and f'href="{shell.MULTI_URL}"' in res_home[1] and "AI 협업" in res_home[1]
-    # /dashboard/multi -> 301 /dashboard/multi/
+    assert res_home[0] == 200 and f'href="{shell.MULTI_URL}"' in res_home[1] and "Studio" in res_home[1]
+    # /dashboard/multi · /dashboard/studio -> 301 /dashboard/multi/
     redir = await bot.web.dispatch("GET", "/dashboard/multi", h)
     assert redir[0] == 301 and redir[1] == multi.PAGE
+    redir2 = await bot.web.dispatch("GET", "/dashboard/studio/", h)
+    assert redir2[0] == 301 and redir2[1] == multi.PAGE
     # 본 화면 CSP·인라인 스크립트 금지·boot JSON 확인
     res = await bot.web.dispatch("GET", multi.PAGE, h)
-    assert res[0] == 200 and res[1].startswith("<!doctype html>")
+    assert res[0] == 200 and res[1].startswith("<!doctype html>") and "Deren Studio" in res[1]
     csp = res[3]["Content-Security-Policy"]
     assert "script-src 'self'" in csp and "'unsafe-inline'" not in csp.split("script-src", 1)[1].split(";", 1)[0]
     scripts = re.findall(r"<script\b([^>]*)>(.*?)</script>", res[1], re.S)
@@ -166,6 +168,7 @@ async def test_multi_reads_ops_board_and_saves_decision_without_touching_worktre
     h = session_headers(bot)
     status, data, _ = await get_json(bot, "/dashboard/api/multi/state", h)
     assert status == 200 and data["source"] == "ops-board" and data["ref_sha"]
+    assert isinstance(data.get("system"), dict) and "at" in data["system"]
     # 내 결정 필요(P-01)가 합의 끝(P-03)보다 먼저 정렬됨
     assert [p["id"] for p in data["proposals"]] == ["P-01", "P-03"]
     assert data["proposals"][0]["positions"][0]["who"] == "AG 개발"
@@ -209,6 +212,29 @@ async def test_multi_reads_ops_board_and_saves_decision_without_touching_worktre
     assert p1["owner_gate"] == "approved" and p1["owner_note"] == "조건대로 진행해줘"
 
 
+def test_system_metrics_and_radar_scorecard_helpers(tmp_path: Path) -> None:
+    sys_m = multi.system_metrics(
+        mem_info={"MemTotal": 4000, "MemAvailable": 1000, "SwapTotal": 1000, "SwapFree": 800},
+        disk_path=str(tmp_path),
+    )
+    assert sys_m["ram"]["avail_mb"] == 1000 and sys_m["ram"]["free_pct"] == 25.0 and sys_m["ram"]["level"] == "ok"
+    assert sys_m["ram"]["swap_used_mb"] == 200
+    assert sys_m["disk"] is not None and sys_m["disk"]["total_gb"] > 0
+    assert sys_m["cpu"] is not None and sys_m["cpu"]["cores"] >= 1
+
+    sc = multi._clean_radar_scorecard({
+        "generated_at_utc": "2026-11-29T07:00:00Z",
+        "label": "검증 전/참고용",
+        "items": [
+            {"id": "korea", "name_ko": "코리아 레이더", "category": "레이더", "verdict": "prune",
+             "verdict_ko": "정리 추천", "basis_ko": "김치 프리미엄 급변", "reason_ko": "손실률 81%", "metrics": {"key_stat": "평균 -3.46%"}},
+            {"id": "f7", "name_ko": "신코인 초기 점화", "category": "디텍터", "verdict": "keep",
+             "verdict_ko": "유지 추천", "basis_ko": "신코인+추격 차단", "reason_ko": "MDD -59%", "metrics": {"key_stat": "평균 +4.81%"}},
+        ],
+    })
+    assert sc is not None and sc["summary"] == {"keep": 1, "watch": 0, "prune": 1, "total": 2}
+
+
 async def test_multi_graceful_fallback_when_repo_missing(settings: Settings, tmp_path: Path) -> None:
     settings.dashboard.blogauto_metrics_path = str(tmp_path / "missing" / "blogauto.json")
     bot = DealBot(push_settings(settings))
@@ -217,6 +243,7 @@ async def test_multi_graceful_fallback_when_repo_missing(settings: Settings, tmp
         status, data, _ = await get_json(bot, "/dashboard/api/multi/state", h)
         assert status == 200 and data["source"] == "unavailable" and data["proposals"] == []
         assert "찾지 못했어요" in data["note"]
+        assert isinstance(data.get("system"), dict)
     finally:
         bot.db.close()
 
@@ -236,5 +263,7 @@ async def test_multi_static_assets_safe_and_in_budget(multi_bot) -> None:
         assert "http://" not in text and "https://" not in text
         assert "eval(" not in text and "new Function" not in text and "document.write" not in text
     assert "innerHTML" not in js
-    for word in ("큰 결정안", "세션 · 잠금", "최종 합의점", "승인", "보류"):
+    proc = subprocess.run(["node", "--check", str(STATIC / "multi.js")], capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, proc.stderr
+    for word in ("큰 결정안", "세션 · 잠금", "최종 합의점", "승인", "보류", "Antigravity", "실시간 서버 현황", "레이더 성적표"):
         assert word in js

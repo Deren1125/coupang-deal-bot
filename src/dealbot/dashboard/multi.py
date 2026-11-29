@@ -19,6 +19,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import tempfile
 import time
 from datetime import datetime
@@ -37,8 +38,8 @@ OPS_REFS = ("refs/remotes/origin/ops-board", "ops-board")
 ID_RE = re.compile(r"^[A-Z][A-Z0-9]{0,7}-\d{1,4}$")
 DECISIONS = ("approved", "held", "reset")
 NOTE_MAX = 300
-FETCH_MIN_S = 20.0
-AUTO_FETCH_TTL_S = 180.0
+FETCH_MIN_S = 15.0
+AUTO_FETCH_TTL_S = 60.0
 KST = ZoneInfo("Asia/Seoul")
 JT = "application/json; charset=utf-8"
 HT = "text/html; charset=utf-8"
@@ -69,8 +70,112 @@ def _page_headers() -> dict[str, str]:
     return {**SECURITY_HEADERS, "Cache-Control": "no-store"}
 
 
+def system_metrics(*, mem_info: dict[str, int] | None = None, disk_path: str = "/") -> dict[str, Any]:
+    """현재 서버의 실시간 메모리·디스크·CPU 부하 요약 (추가 패키지·루트 권한 불필요)."""
+    from dealbot.dashboard import srvcheck
+
+    out: dict[str, Any] = {"at": datetime.now(KST).strftime("%H:%M:%S"), "ram": None, "disk": None, "cpu": None}
+    try:
+        info = srvcheck.meminfo() if mem_info is None else mem_info
+        total = int(info.get("MemTotal") or 0)
+        avail = info.get("MemAvailable")
+        if total > 0 and avail is not None:
+            avail_i = max(0, min(total, int(avail)))
+            used = max(0, total - avail_i)
+            free_pct = round(avail_i * 100.0 / total, 1)
+            used_pct = round(100.0 - free_pct, 1)
+            st = int(info.get("SwapTotal") or 0)
+            sf = int(info.get("SwapFree") or 0)
+            su = max(0, st - sf) if st > 0 else 0
+            level = "bad" if avail_i < 150 or free_pct < 10 else ("warn" if avail_i < 350 or free_pct < 20 else "ok")
+            out["ram"] = {
+                "total_mb": total,
+                "used_mb": used,
+                "avail_mb": avail_i,
+                "free_pct": free_pct,
+                "used_pct": used_pct,
+                "swap_total_mb": st,
+                "swap_used_mb": su,
+                "level": level,
+            }
+    except Exception:  # noqa: BLE001
+        pass
+
+    try:
+        du = shutil.disk_usage(disk_path)
+        if du.total > 0:
+            gib = 1024.0 ** 3
+            free_pct = round(du.free * 100.0 / du.total, 1)
+            used_pct = round(100.0 - free_pct, 1)
+            level = "bad" if free_pct < 8 else ("warn" if free_pct < 15 else "ok")
+            out["disk"] = {
+                "total_gb": round(du.total / gib, 1),
+                "used_gb": round(du.used / gib, 1),
+                "free_gb": round(du.free / gib, 1),
+                "free_pct": free_pct,
+                "used_pct": used_pct,
+                "level": level,
+            }
+    except OSError:
+        pass
+
+    try:
+        cores = max(1, int(os.cpu_count() or 1))
+        load1 = round(float(os.getloadavg()[0]), 2)
+        load_pct = round(min(100.0, (load1 / cores) * 100.0), 1)
+        level = "bad" if load1 >= cores * 1.5 else ("warn" if load1 >= cores * 0.85 else "ok")
+        out["cpu"] = {
+            "load_1m": load1,
+            "cores": cores,
+            "load_pct": load_pct,
+            "free_pct": round(max(0.0, 100.0 - load_pct), 1),
+            "level": level,
+        }
+    except (OSError, AttributeError):
+        pass
+    return out
+
+
+def _clean_radar_scorecard(doc: dict[str, Any]) -> dict[str, Any] | None:
+    """ops-board ag_hub/radar_scorecard.json 요약 정제 (원문 로그 없음 · 검증 전/참고용 고정)."""
+    if not isinstance(doc, dict) or not isinstance(doc.get("items"), list):
+        return None
+    items: list[dict[str, Any]] = []
+    for raw in doc["items"][:80]:
+        if not isinstance(raw, dict):
+            continue
+        verdict = _clip(raw.get("verdict") or "watch", 12)
+        if verdict not in ("keep", "watch", "prune"):
+            verdict = "watch"
+        m = raw.get("metrics") if isinstance(raw.get("metrics"), dict) else {}
+        items.append({
+            "id": _clip(raw.get("id"), 40),
+            "name_ko": _clip(raw.get("name_ko") or raw.get("id"), 60),
+            "category": _clip(raw.get("category") or "레이더", 16),
+            "verdict": verdict,
+            "verdict_ko": _clip(raw.get("verdict_ko"), 24),
+            "basis_ko": _clip(raw.get("basis_ko"), 220),
+            "reason_ko": _clip(raw.get("reason_ko"), 200),
+            "key_stat": _clip(m.get("key_stat"), 120),
+            "data_status": _clip(m.get("data_status"), 20),
+        })
+    if not items:
+        return None
+    return {
+        "generated_at_utc": _clip(doc.get("generated_at_utc"), 32),
+        "label": _clip(doc.get("label") or "검증 전/참고용 · 수익 보장 아님", 80),
+        "summary": {
+            "keep": sum(1 for x in items if x["verdict"] == "keep"),
+            "watch": sum(1 for x in items if x["verdict"] == "watch"),
+            "prune": sum(1 for x in items if x["verdict"] == "prune"),
+            "total": len(items),
+        },
+        "items": items,
+    }
+
+
 def page_html(boot: dict[str, Any]) -> str:
-    """/dashboard/multi/ HTML 한 장 — 페이지 안 스크립트 없음(CSP script-src 'self')."""
+    """/dashboard/multi/ (Deren Studio) HTML 한 장 — 페이지 안 실행 스크립트 없음(CSP script-src 'self')."""
     from dealbot.dashboard.api import boot_json
     from dealbot.dashboard.shell import asset_url
 
@@ -78,19 +183,24 @@ def page_html(boot: dict[str, Any]) -> str:
         '<!doctype html><html lang="ko"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">'
         '<meta name="format-detection" content="telephone=no"><meta name="robots" content="noindex,nofollow">'
-        "<title>AI 협업</title>"
+        "<title>Deren Studio</title>"
         f'<link rel="stylesheet" href="{asset_url("app.css")}">'
         f'<link rel="stylesheet" href="{asset_url("multi.css")}">'
         f'<script blocking="render" src="{asset_url("theme.js")}"></script>'
         f'<script defer src="{asset_url("multi.js")}"></script>'
-        '</head><body class="mh">'
-        '<header class="hd m-hd">'
-        '<a class="lnk m-back" href="/dashboard/">← 대시보드</a>'
-        "<h1>AI 협업</h1>"
-        '<a class="lnk" href="/dashboard/shortcut/">단축어</a>'
-        '<button type="button" class="rf" id="m-rf">새로고침</button>'
+        '</head><body class="mh ds-body">'
+        '<header class="hd m-hd ds-hd">'
+        '<div class="ds-brand"><span class="ds-mark" aria-hidden="true">D</span>'
+        "<h1>Deren Studio</h1>"
+        '<span class="ds-live" id="m-live"><i class="ds-dot" aria-hidden="true"></i>실시간</span></div>'
+        '<nav class="ds-nav" aria-label="스튜디오 이동">'
+        '<a class="ds-lnk" href="/dashboard/">대시보드</a>'
+        '<a class="ds-lnk" href="/dashboard/shortcut/">단축어</a>'
+        '<button type="button" class="ds-pill" id="m-theme">라이트</button>'
+        '<button type="button" class="ds-pill pri" id="m-rf">새로고침</button>'
+        "</nav>"
         "</header>"
-        '<main id="m-main" tabindex="-1"><p class="boot">불러오는 중…</p></main>'
+        '<main id="m-main" class="ds-main" tabindex="-1"><p class="boot">불러오는 중…</p></main>'
         '<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>'
         f'<script type="application/json" id="m-boot">{boot_json(boot)}</script>'
         "</body></html>"
@@ -279,6 +389,7 @@ class MultiHub:
     async def state(self, *, refresh: bool = False) -> dict[str, Any]:
         repo = self.repo_dir()
         local_dec = self._local_decisions()
+        sys_info = system_metrics()
         if repo is None:
             return {
                 "source": "unavailable",
@@ -291,6 +402,8 @@ class MultiHub:
                 "locks": {"claude": [], "ag": []},
                 "sessions": [],
                 "recent_talks": [],
+                "system": sys_info,
+                "radar_scorecard": None,
             }
         async with self._git_lock:
             fetched = await self._maybe_fetch(repo, force=refresh)
@@ -307,10 +420,13 @@ class MultiHub:
                     "locks": {"claude": [], "ag": []},
                     "sessions": [],
                     "recent_talks": [],
+                    "system": sys_info,
+                    "radar_scorecard": None,
                 }
             p_doc = await self._show_json(repo, ref, "ag_hub/proposals.json")
             l_doc = await self._show_json(repo, ref, "ag_hub/locks.json")
             o_doc = await self._show_json(repo, ref, "ag_hub/owner_notes.json")
+            r_doc = await self._show_json(repo, ref, "ag_hub/radar_scorecard.json")
             board_md = await self._show_text(repo, ref, "board.md")
 
         merged_dec = self._merge_decisions(o_doc, local_dec)
@@ -335,7 +451,7 @@ class MultiHub:
         ]
         ag_locks = [
             {
-                "owner": _clip(x.get("owner") or "AG 개발", 40),
+                "owner": _clip(x.get("owner") or "Antigravity", 40),
                 "proposal": _clip(x.get("proposal"), 16),
                 "repo": _clip(x.get("repo"), 32),
                 "files": [_clip(f, 80) for f in (x.get("files") or [])][:10],
@@ -349,6 +465,7 @@ class MultiHub:
             "need_owner": sum(1 for p in proposals if p["owner_gate"] == "needed" and p["status"] not in ("done", "rejected")),
             "review": sum(1 for p in proposals if p["status"] in ("review_requested", "changes_requested") and p["owner_gate"] != "held"),
             "agreed": sum(1 for p in proposals if p["status"] in ("agreed", "in_progress") and p["owner_gate"] == "approved"),
+            "done": sum(1 for p in proposals if p["status"] == "done"),
             "locks": len(claude_locks) + len(ag_locks),
         }
         return {
@@ -362,6 +479,8 @@ class MultiHub:
             "locks": {"claude": claude_locks, "ag": ag_locks},
             "sessions": sessions,
             "recent_talks": recent_talks,
+            "system": sys_info,
+            "radar_scorecard": _clean_radar_scorecard(r_doc),
         }
 
     async def _sync_owner_notes_to_board(self, decisions: dict[str, dict[str, Any]]) -> bool:
@@ -501,6 +620,8 @@ def register(web: Any, api: Any, *, repo_dir: Path | None = None, clock: Any = t
         return j(code, payload)
 
     web.route("/dashboard/multi", root)
+    web.route("/dashboard/studio", root)
+    web.route("/dashboard/studio/", root)
     web.route(PAGE, page_get, with_headers=True)
     web.route(API + "state", state_get, with_headers=True)
     web.route_json(API + "decide", decide_post, max_body=8 * 1024)

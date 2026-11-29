@@ -1,12 +1,12 @@
 /* Sns-board 앱 (주인 10/18) — 휴대폰 먼저, 색은 :root 토큰만. 무채색 */
-:root{color-scheme:light dark;--bg:#f6f7f9;--card:#fff;--line:#e5e7eb;--text:#111827;--sub:#6b7280;--muted:#8a919c;
---ac:#111827;--ac-on:#fff;--ac-ink:#374151;--ac-soft:#f3f4f6;--red:#b91c1c;--red-soft:#fef2f2;--or:#b45309;--or-soft:#fff7e6;
---gr:#15803d;--gr-soft:#ecfdf3;--grey:#f3f4f6;--tile:#f9fafb;--field:#fff;--fline:#d1d5db;--toast:#111827;--bd:rgba(17,24,39,.45);
---chart:#4a6fa5;--focus:#6b7280;--top:env(safe-area-inset-top,0px);--bot:env(safe-area-inset-bottom,0px)}
-@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#111318;--card:#1a1d23;--line:#2c3038;--text:#f3f4f6;--sub:#a1a7b3;--muted:#868c98;
---ac:#f3f4f6;--ac-on:#111827;--ac-ink:#d1d5db;--ac-soft:#262a31;--red:#f87171;--red-soft:#3a1d1f;--or:#fbbf24;--or-soft:#3a2e17;
---gr:#4ade80;--gr-soft:#16301f;--grey:#262a31;--tile:#20242a;--field:#111318;--fline:#3a3f48;--toast:#000;--bd:rgba(0,0,0,.6);
---chart:#8aa9d6;--focus:#9ca3af}}
+:root{color-scheme:light dark;--bg:#f4f5f7;--card:#fff;--line:#e2e6ed;--text:#14181f;--sub:#535c6b;--muted:#7c8594;
+--ac:#c26d2d;--ac-on:#fff;--ac-ink:#b45d20;--ac-soft:#fdf3eb;--red:#dc2626;--red-soft:#fef2f2;--or:#d97706;--or-soft:#fffbeb;
+--gr:#16a34a;--gr-soft:#ecfdf5;--grey:#eef1f5;--tile:#f8f9fb;--field:#fff;--fline:#cfd6e0;--toast:#17191d;--bd:rgba(17,19,22,.5);
+--chart:#d9935f;--focus:#c26d2d;--top:env(safe-area-inset-top,0px);--bot:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#111316;--card:#17191d;--line:#2a2f39;--text:#eef1f5;--sub:#a0a9b8;--muted:#6f7887;
+--ac:#d9935f;--ac-on:#16120e;--ac-ink:#e6a97b;--ac-soft:#28211c;--red:#ef4444;--red-soft:#35191c;--or:#f59e0b;--or-soft:#342714;
+--gr:#22c55e;--gr-soft:#132a1d;--grey:#252931;--tile:#1e2127;--field:#1e2127;--fline:#333946;--toast:#1e2127;--bd:rgba(0,0,0,.65);
+--chart:#d9935f;--focus:#d9935f}}
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%;background:var(--bg)}
 body{margin:0;background:var(--bg);color:var(--text);font-size:15px;line-height:1.5;-webkit-font-smoothing:antialiased;
@@ -32,7 +32,7 @@ height:calc(64px + var(--bot));padding:0 env(safe-area-inset-right) var(--bot) e
 border-top:1px solid var(--line)}
 .tab{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-width:0;
 color:var(--muted);text-decoration:none;font-size:12px;font-weight:600}
-.tab[aria-current=page]{color:var(--text)}
+.tab[aria-current=page]{color:var(--ac-ink)}
 .bdg{position:absolute;top:6px;left:calc(50% + 6px);min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--ac);
 color:var(--ac-on);font-size:11px;line-height:18px;text-align:center;font-weight:700}
 .bdg.urg{background:#c81e1e;color:#fff}
