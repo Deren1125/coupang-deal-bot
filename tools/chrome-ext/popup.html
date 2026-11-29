@@ -11,19 +11,29 @@
     <span class="tag" id="mode-tag">확인 중</span>
   </header>
 
+  <section class="card warn-card" id="lock-card" hidden>
+    <div class="label">24시간 보호조치 안전 잠금</div>
+    <div class="msg" id="lock-msg"></div>
+    <button type="button" class="btn" id="unlock-btn">직접 확인 완료 · 잠금 해제</button>
+  </section>
+
   <section class="card">
     <div class="label">현재 화면</div>
     <div class="status" id="tab-status">확인 중…</div>
     <div class="sub" id="diet-status"></div>
     <button type="button" class="btn pri" id="run-btn">이 화면 확인·실행</button>
+    <div class="row">
+      <button type="button" class="btn" id="seq-btn">안전 순서 열기 (8~18초)</button>
+      <button type="button" class="btn danger" id="stop-btn" hidden>즉시 정지</button>
+    </div>
     <div class="msg" id="run-msg"></div>
   </section>
 
   <section class="card">
-    <div class="label">빠른 열기 (현재 크롬 프로필)</div>
+    <div class="label">빠른 열기 (현재 크롬 프로필 · 계정 전환 없음)</div>
     <div class="grid">
       <button type="button" class="btn" data-open="https://blog.naver.com/GoBlogWrite.naver">글쓰기</button>
-      <button type="button" class="btn" data-open="https://blog.stat.naver.com/">내 통계</button>
+      <button type="button" class="btn" data-open="https://blog.stat.naver.com/m/blog/user/referer/total">내 통계</button>
       <button type="button" class="btn" data-open="https://m.blog.naver.com/FeedList.naver">이웃새글</button>
     </div>
   </section>

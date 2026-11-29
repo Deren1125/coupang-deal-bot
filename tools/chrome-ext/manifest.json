@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "블로그 도우미 (PC 전용)",
-  "version": "1.0.0",
-  "description": "주인이 직접 누를 때만 동작하는 개인용 네이버 블로그 작업 다이어트·사후검수 도우미 (원격 코드 실행 없음)",
+  "version": "1.1.0",
+  "description": "주인이 직접 누를 때만 동작하는 개인용 네이버 블로그 작업 다이어트·안전 순회·사후검수 도우미 (5중 안전가드 · 원격 코드 실행 없음)",
   "permissions": [
     "activeTab",
     "scripting",

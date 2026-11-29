@@ -65,7 +65,9 @@ body {
   cursor: pointer;
 }
 .btn.pri { border-color: var(--ac); background: var(--ac); color: var(--ac-on); }
+.btn.danger { border-color: #dc2626; color: #dc2626; }
 .btn:disabled { opacity: 0.5; cursor: default; }
+.warn-card { border-color: #d97706; }
 .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
 .row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 6px; }
 textarea {

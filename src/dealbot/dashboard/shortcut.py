@@ -24,13 +24,14 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from dealbot.dashboard import autopub, cmtcap, one, seoi, statscap
+from dealbot.dashboard import autopub, cmtcap, kkumi, one, seoi, statscap
 from dealbot.dashboard.actions import RateWindow
 
 log = logging.getLogger(__name__)
 
-VERSION = 1
+VERSION = 2
 PAGE = "/dashboard/shortcut/"
+USERSCRIPT_PATH = "/dashboard/shortcut/galaxy.user.js"
 API = "/dashboard/api/shortcut/"
 AUDIT_PATH = "/dashboard/api/post_audit_snapshot"
 DIET_CHECK_PATH = "/dashboard/api/shortcut/diet_check"
@@ -44,6 +45,7 @@ AUDIT_BODY_MAX = 16_000
 KST = ZoneInfo("Asia/Seoul")
 JT = "application/json; charset=utf-8"
 HT = "text/html; charset=utf-8"
+JST = "text/javascript; charset=utf-8"
 
 # CORS: 네이버 블로그·통계 화면에서만 (열쇠로 직접 검증 · 쿠키 없음)
 ORIGIN_RE = re.compile(r"^https://(([a-z0-9-]+\.)*blog\.naver\.com|blog\.stat\.naver\.com|admin\.blog\.naver\.com)$")
@@ -65,7 +67,23 @@ IPAD_STEPS: tuple[str, ...] = (
     "아이패드 '단축어' 앱 → 오른쪽 위 '+' → 동작 추가 → '웹페이지에서 JavaScript 실행'을 고릅니다.",
     "기본 예시 코드를 모두 지우고 복사한 코드를 붙여 넣습니다.",
     "단축어 이름을 '블로그 한 번에'로 저장하고, 위쪽 정보(i) → '공유 시트에서 보기'를 켭니다.",
-    "사파리에서 네이버 글쓰기 · 통계 · 이웃새글 · 내 발행 글을 열고 공유 단추 → '블로그 한 번에'를 누르면 화면에 맞춰 자동으로 실행됩니다.",
+    "사파리에서 네이버 글쓰기 · 통계 · 이웃새글 · 내 발행 글을 열고 위쪽 공유 단추(↑) → '블로그 한 번에'를 누릅니다.",
+    "v2 추가: 작업이 끝나면 화면 아래에 '다음 화면 열기' 버튼이 떠서 주소 복사 없이 톡톡 이어갈 수 있고, 보호조치·보안문자 감지 시 24시간 자동 정지됩니다.",
+)
+
+GALAXY_STEPS: tuple[str, ...] = (
+    "갤럭시 Play 스토어에서 무료 정식 'Firefox(파이어폭스)' 브라우저를 설치하고 내 블로그 계정으로 로그인합니다.",
+    "파이어폭스 메뉴(⋮) → '확장 기능'에서 공식 'Tampermonkey'를 1탭 설치합니다 (PC 불필요 · 무료).",
+    "파이어폭스로 이 대시보드 화면을 연 뒤, 아래 '1탭 설치 (galaxy.user.js)' 버튼을 눌러 Tampermonkey 설치를 확인합니다.",
+    "처음 2~3일은 기본 켜짐인 '워밍업 모드(통계·사후검수 읽기 전용)'로만 가볍게 사용해 브라우저 신뢰를 쌓습니다.",
+    "2~3일 뒤 네이버 화면 오른쪽 아래 '블로그 도우미' 버튼에서 워밍업을 끄면 랜덤 7~18초 사람 속도로 통계 → 댓글·서이추를 자동 순회합니다. (글쓰기·발행은 아이패드 사파리 권장)",
+)
+
+SAFETY_RULES: tuple[str, ...] = (
+    "이상 감지(보호조치·보안문자·자동입력방지·이용제한) 즉시 정지 + 24시간 자동 잠금",
+    "페이지 이동 7~18초 · 글 발행 40~120초 불규칙 랜덤 사람 속도",
+    "갤럭시 새 브라우저 초기 워밍업 모드(읽기 전용) 기본 ON",
+    "원격 코드 실행(eval) 0 · 자동 로그인/계정 전환 0 · 발행 글 수정/삭제 0",
 )
 
 
@@ -361,6 +379,66 @@ def _audit_helper_js() -> str:
 }"""
 
 
+def _wall_guard_js() -> str:
+    """네이버 보호조치·보안문자·이용제한 감지 + 24시간 안전 잠금 공용 JS (원격 호출·DOM 수정 0)."""
+    return r"""const WALL_MS = 24 * 3600 * 1000;
+const WALL_PHRASES = [
+  '자동입력 방지', '자동 입력 방지', '보안문자', '로봇이 아닙니다',
+  '회원님의 아이디를 보호하고 있습니다', '아이디를 보호하고 있습니다',
+  '보호조치', '보호 조치', '이용이 제한', '일시적으로 제한',
+  '발행 한도', '등록 한도', '한도를 초과', '더 이상 등록할 수 없',
+];
+function scanWall() {
+  try {
+    const h = String(location.hostname || '').toLowerCase();
+    const p = String(location.pathname || '');
+    if (h === 'nid.naver.com' || /(nidlogin|captcha|protect)/i.test(p)) return '네이버 로그인·보호 화면';
+    if (document.querySelector('#captchaimg, #captcha_wrap, .captcha_area, input[name="chptcha"]')) return '자동입력 방지(캡차)';
+    const title = String(document.title || '');
+    for (const w of WALL_PHRASES) {
+      if (title.includes(w)) return w;
+    }
+    const modals = document.querySelectorAll('[role="dialog"], [role="alertdialog"], .ly_alert, .popup_layer, .layer_popup, .se-popup-alert');
+    for (const m of modals) {
+      if (m && m.offsetParent !== null) {
+        const mt = String(m.innerText || '').slice(0, 800);
+        for (const w of WALL_PHRASES) {
+          if (mt.includes(w)) return w;
+        }
+      }
+    }
+    const isArticle = !!document.querySelector('.se-main-container, #postViewArea, .se_component_wrap');
+    if (!isArticle && document.body) {
+      const bt = String(document.body.innerText || '').slice(0, 2500);
+      for (const w of WALL_PHRASES) {
+        if (bt.includes(w)) return w;
+      }
+    }
+  } catch (e) {}
+  return '';
+}
+function fmtRemain(ms) {
+  const m = Math.max(1, Math.ceil(ms / 60000));
+  const h = Math.floor(m / 60);
+  const r = m % 60;
+  return h > 0 ? (h + '시간 ' + r + '분') : (r + '분');
+}
+function randInt(lo, hi) {
+  return lo + Math.floor(Math.random() * Math.max(1, hi - lo + 1));
+}"""
+
+
+def _statday_expr(stat_url: str, stat_key: str, blogs_js: str) -> str:
+    """statday.js(일간·주간·월간 통계 읽기 전용)를 줄여 단독 함수 안에 넣을 식으로 준비."""
+    raw = kkumi.minify(statscap.DAY_SRC.read_text(encoding="utf-8"))
+    return (
+        raw.replace("@@URL@@", stat_url)
+        .replace("@@KEY@@", stat_key)
+        .replace("@@BLOGS@@", blogs_js)
+        .rstrip(";")
+    )
+
+
 def build_shortcut_script(
     public_url: str,
     *,
@@ -370,8 +448,8 @@ def build_shortcut_script(
     post_audit_key: str,
     include_autopub: bool = True,
 ) -> dict[str, Any]:
-    """iOS Apple 단축어 '웹페이지에서 JavaScript 실행' 용 자급형 통합 스크립트 생성.
-    원격 코드 실행(eval/new Function) 0건 · 사파리 책갈피 50KB 제한 없음 · completion() 호출 보장."""
+    """iOS Apple 단축어 '웹페이지에서 JavaScript 실행' 용 자급형 통합 스크립트 v2.
+    원격 코드 실행(eval/new Function) 0건 · 5중 보호조치 방어선(24시간 잠금) · 다음 화면 원탭 안내 · completion() 보장."""
     base = public_url.rstrip("/")
     if not _URL_OK.fullmatch(base):
         raise ValueError("bad public_url")
@@ -423,22 +501,48 @@ def build_shortcut_script(
     )
 
     script = (
-        f"// 블로그 한 번에 Apple 단축어 통합 실행기 v{VERSION} (원격 eval 0 · 자급형)\n"
+        f"// 블로그 한 번에 Apple 단축어 통합 실행기 v{VERSION} (원격 eval 0 · 자급형 · 5중 안전가드)\n"
         "(async function () {\n"
         f"  const CFG = {cfg_json};\n"
         "  const L = location, D = document;\n"
+        "  const LOCK_KEY = 'sb_sc_wall_lock_until';\n"
+        "  const URL_STAT = 'https://blog.stat.naver.com/m/blog/user/referer/total';\n"
+        "  const URL_FEED = 'https://m.blog.naver.com/FeedList.naver';\n"
+        "  const URL_WRITE = 'https://blog.naver.com/GoBlogWrite.naver';\n"
         "  let doneMsg = '블로그 한 번에 실행 완료';\n"
-        "  const show = (msg) => {\n"
+        f"  {_wall_guard_js()}\n"
+        "  const getLockUntil = () => { try { return Number(localStorage.getItem(LOCK_KEY) || 0) || 0; } catch (e) { return 0; } };\n"
+        "  const setLock24h = () => { try { localStorage.setItem(LOCK_KEY, String(Date.now() + WALL_MS)); } catch (e) {} };\n"
+        "  const clearLock = () => { try { localStorage.removeItem(LOCK_KEY); } catch (e) {} };\n"
+        "  const show = (msg, actions) => {\n"
         "    doneMsg = String(msg || doneMsg);\n"
-        "    let el = D.getElementById('sb-sc-toast');\n"
-        "    if (!el) {\n"
-        "      el = D.createElement('div');\n"
-        "      el.id = 'sb-sc-toast';\n"
-        "      el.style.cssText = 'position:fixed;left:10px;right:10px;bottom:14px;z-index:2147483647;padding:12px 14px;border-radius:12px;background:#0b3d2e;color:#fff;font:14px/1.5 -apple-system,sans-serif;white-space:pre-line;box-shadow:0 6px 20px rgba(0,0,0,.25)';\n"
-        "      el.onclick = () => el.remove();\n"
-        "      (D.body || D.documentElement).appendChild(el);\n"
+        "    let box = D.getElementById('sb-sc-toast');\n"
+        "    if (!box) {\n"
+        "      box = D.createElement('div');\n"
+        "      box.id = 'sb-sc-toast';\n"
+        "      box.style.cssText = 'position:fixed;left:10px;right:10px;bottom:14px;z-index:2147483647;padding:13px 14px;border-radius:14px;background:#14181f;color:#f3f4f6;border:1px solid #2e3542;font:14px/1.5 -apple-system,sans-serif;box-shadow:0 10px 28px rgba(0,0,0,.38)';\n"
+        "      (D.body || D.documentElement).appendChild(box);\n"
         "    }\n"
-        "    el.textContent = doneMsg;\n"
+        "    while (box.firstChild) box.removeChild(box.firstChild);\n"
+        "    const txt = D.createElement('div');\n"
+        "    txt.style.cssText = 'white-space:pre-line;margin-bottom:8px';\n"
+        "    txt.textContent = doneMsg;\n"
+        "    box.appendChild(txt);\n"
+        "    const row = D.createElement('div');\n"
+        "    row.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px';\n"
+        "    const list = Array.isArray(actions) ? actions.slice() : [];\n"
+        "    list.push({ label: '닫기', fn: () => box.remove(), ghost: true });\n"
+        "    for (const act of list) {\n"
+        "      const b = D.createElement('button');\n"
+        "      b.type = 'button';\n"
+        "      b.textContent = act.label;\n"
+        "      b.style.cssText = act.ghost\n"
+        "        ? 'min-height:36px;padding:0 11px;border-radius:9px;border:1px solid #3a4252;background:#232834;color:#d1d5db;font:600 13px -apple-system,sans-serif'\n"
+        "        : 'min-height:36px;padding:0 12px;border-radius:9px;border:0;background:#d9935f;color:#16120e;font:700 13px -apple-system,sans-serif';\n"
+        "      b.onclick = () => { if (act.href) L.href = act.href; else if (act.fn) act.fn(); };\n"
+        "      row.appendChild(b);\n"
+        "    }\n"
+        "    box.appendChild(row);\n"
         "  };\n"
         f"  {_audit_helper_js()}\n"
         f"  {ap_fn}\n"
@@ -452,6 +556,20 @@ def build_shortcut_script(
         "    } catch (e) { return { run_today: true }; }\n"
         "  };\n"
         "  try {\n"
+        "    const rem = getLockUntil() - Date.now();\n"
+        "    if (rem > 0) {\n"
+        "      show(\n"
+        "        '보호조치 안전 잠금 중 (' + fmtRemain(rem) + ' 남음)\\n직접 보안 안내를 해결한 뒤에만 해제해 주세요.',\n"
+        "        [{ label: '안전 잠금 해제', fn: () => { clearLock(); show('안전 잠금을 해제했어요. 다시 공유 단추로 실행하세요.'); } }]\n"
+        "      );\n"
+        "      return;\n"
+        "    }\n"
+        "    const wall = scanWall();\n"
+        "    if (wall) {\n"
+        "      setLock24h();\n"
+        "      show('네이버 보안·제한 안내 감지(' + wall + ') → 즉시 정지 및 24시간 안전 잠금했어요.\\n자동 재시도를 하지 않습니다. 직접 확인 후 해결해 주세요.');\n"
+        "      return;\n"
+        "    }\n"
         "    const h = L.hostname, p = L.pathname;\n"
         "    const isWrite = h === 'blog.naver.com' && /(postwrite|GoBlogWrite|PostWriteForm)/i.test(p + L.search);\n"
         "    const isStat = /(^|\\.)stat\\.naver\\.com$/.test(h) || h === 'admin.blog.naver.com' || (/(^|\\.)blog\\.naver\\.com$/.test(h) && /\\/(stats?|statistics?)(\\/|$|\\.naver)/i.test(p));\n"
@@ -461,17 +579,35 @@ def build_shortcut_script(
         "      doneMsg = '하루치 한 번에 실행됨';\n"
         "    } else if (mPost && isOurBlogId(mPost[1])) {\n"
         "      const msg = await runPostAudit(CFG);\n"
-        "      show(msg);\n"
+        "      show(msg, [{ label: '글쓰기 열기', href: URL_WRITE }, { label: '내 통계 열기', href: URL_STAT }]);\n"
         "    } else if (isStat || h === 'm.blog.naver.com') {\n"
         "      const diet = await checkDiet();\n"
         "      if (diet && diet.run_today === false) {\n"
-        "        show('작업 다이어트: ' + (diet.summary || '오늘은 쉬는 날(발행만)') + '\\n오늘만 실행하려면 대시보드 단축어 화면에서 켜 주세요.');\n"
+        "        show(\n"
+        "          '작업 다이어트: ' + (diet.summary || '오늘은 쉬는 날(발행만)') + '\\n오늘만 실행하려면 대시보드 단축어 화면에서 켜 주세요.',\n"
+        "          [{ label: '글쓰기 열기(발행만)', href: URL_WRITE }]\n"
+        "        );\n"
         "      } else {\n"
         "        await runOne();\n"
-        "        doneMsg = isStat ? '통계 전송 실행됨' : '댓글·서이추 실행됨';\n"
+        "        const postWall = scanWall();\n"
+        "        if (postWall) {\n"
+        "          setLock24h();\n"
+        "          show('실행 중 보안·제한 안내 감지(' + postWall + ') → 24시간 안전 잠금했어요.');\n"
+        "        } else if (isStat) {\n"
+        "          doneMsg = '통계 전송 완료 · 이웃새글로 이동하면 공유 단추 한 번 더 눌러 주세요';\n"
+        "        } else {\n"
+        "          show('댓글·서이추 실행 완료 ✓\\n글 발행이 남았다면 아래 버튼으로 글쓰기 화면을 여세요.', [{ label: '글쓰기 열기', href: URL_WRITE }]);\n"
+        "        }\n"
         "      }\n"
         "    } else {\n"
-        "      show('네이버 글쓰기 · 통계 · 이웃새글 · 내 발행 글 화면에서 실행해 주세요.');\n"
+        "      show(\n"
+        "        '아래 버튼으로 네이버 첫 화면을 연 뒤, 화면이 뜨면 위쪽 공유 단추(↑) → 블로그 한 번에를 눌러 주세요.',\n"
+        "        [\n"
+        "          { label: '내 통계 열기', href: URL_STAT },\n"
+        "          { label: '이웃새글 열기', href: URL_FEED },\n"
+        "          { label: '글쓰기 열기', href: URL_WRITE },\n"
+        "        ]\n"
+        "      );\n"
         "    }\n"
         "  } catch (e) {\n"
         "    show('단축어 오류: ' + String((e && e.message) || e).slice(0, 140));\n"
@@ -492,6 +628,347 @@ def build_shortcut_script(
             "audit_key": post_audit_key,
             "blogs": [[nid, b, name] for nid, b, name in seoi.BLOGS],
         },
+    }
+
+
+def build_userscript(
+    public_url: str,
+    *,
+    seoi_key: str,
+    stat_key: str,
+    post_audit_key: str,
+) -> dict[str, Any]:
+    """갤럭시폰 Firefox(Tampermonkey) 용 무료 자급형 .user.js 생성기 v2.
+    - 원격 코드 실행(@updateURL · eval · new Function) 0건 · PC 불필요 · 1탭 설치.
+    - GM_getValue/GM_setValue 로 서브도메인(blog.stat ↔ m.blog ↔ blog) 간 24시간 안전 잠금·15분 체인·워밍업 상태 공유.
+    - 글쓰기/발행(autopub)은 의도적으로 제외(화면 넓은 아이패드 사파리 전용으로 보호조치·에디터 꼬임 방지)."""
+    base = public_url.rstrip("/")
+    if not _URL_OK.fullmatch(base):
+        raise ValueError("bad public_url")
+    for k in (seoi_key, stat_key, post_audit_key):
+        if not _KEY_OK.fullmatch(k):
+            raise ValueError("bad key")
+
+    seoi_url = base + seoi.PATH
+    stat_url = base + statscap.PATH
+    cmt_url = base + cmtcap.PATH
+    audit_url = base + AUDIT_PATH
+    diet_url = base + DIET_CHECK_PATH
+    blogs_js = seoi.blogs_json()
+
+    stat_expr = _statday_expr(stat_url, stat_key, blogs_js)
+    one_expr = (
+        one._code()
+        .replace("@@CURL@@", cmt_url)
+        .replace("@@SURL@@", stat_url)
+        .replace("@@SKEY@@", stat_key)
+        .replace("@@URL@@", seoi_url)
+        .replace("@@KEY@@", seoi_key)
+        .replace("@@BLOGS@@", blogs_js)
+        .rstrip(";")
+    )
+
+    cfg_json = json.dumps(
+        {
+            "v": VERSION,
+            "auditUrl": audit_url,
+            "auditKey": post_audit_key,
+            "dietUrl": diet_url,
+            "blogs": [[nid, b, name] for nid, b, name in seoi.BLOGS],
+        },
+        ensure_ascii=False,
+    )
+
+    script = (
+        "// ==UserScript==\n"
+        "// @name         블로그 도우미 (갤럭시 Firefox 안전판)\n"
+        "// @namespace    deren.blog.helper.galaxy\n"
+        f"// @version      {VERSION}.0.0\n"
+        "// @description  주인이 버튼 1번 누를 때만 동작하는 네이버 블로그 통계·댓글·서이추·사후검수 도우미 (5중 보호조치 안전가드 · 원격 eval 0)\n"
+        "// @match        https://blog.stat.naver.com/*\n"
+        "// @match        https://admin.blog.naver.com/*\n"
+        "// @match        https://m.blog.naver.com/*\n"
+        "// @match        https://blog.naver.com/*\n"
+        "// @grant        GM_getValue\n"
+        "// @grant        GM_setValue\n"
+        "// @grant        GM_deleteValue\n"
+        "// @run-at       document-idle\n"
+        "// @noframes\n"
+        "// ==/UserScript==\n"
+        "\n"
+        "(function () {\n"
+        "  'use strict';\n"
+        "  if (window.top !== window.self) return;\n"
+        "  if (window.__sbGalaxyMounted) return;\n"
+        "  window.__sbGalaxyMounted = true;\n"
+        f"  const CFG = {cfg_json};\n"
+        "  const L = location, D = document;\n"
+        "  const URL_STAT = 'https://blog.stat.naver.com/m/blog/user/referer/total';\n"
+        "  const URL_FEED = 'https://m.blog.naver.com/FeedList.naver';\n"
+        "  const CHAIN_TTL_MS = 15 * 60 * 1000;\n"
+        "  const K_LOCK = 'sb_gx_wall_lock_until';\n"
+        "  const K_WARMUP = 'sb_gx_warmup_on';\n"
+        "  const K_CHAIN = 'sb_gx_chain_v2';\n"
+        "  const K_DONE = 'sb_gx_done_day';\n"
+        f"  {_wall_guard_js()}\n"
+        f"  {_audit_helper_js()}\n"
+        "  async function runStatOnly(noteCb) {\n"
+        "    const alert = (t) => { if (noteCb) noteCb(String(t || '')); };\n"
+        "    const confirm = () => false;\n"
+        f"    await ({stat_expr});\n"
+        "  }\n"
+        "  async function runOne() {\n"
+        f"    await ({one_expr});\n"
+        "  }\n"
+        "  const gmGet = (k, def) => {\n"
+        "    try { if (typeof GM_getValue === 'function') return GM_getValue(k, def); } catch (e) {}\n"
+        "    try { const v = localStorage.getItem(k); return v === null ? def : JSON.parse(v); } catch (e) { return def; }\n"
+        "  };\n"
+        "  const gmSet = (k, v) => {\n"
+        "    try { if (typeof GM_setValue === 'function') { GM_setValue(k, v); return; } } catch (e) {}\n"
+        "    try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {}\n"
+        "  };\n"
+        "  const gmDel = (k) => {\n"
+        "    try { if (typeof GM_deleteValue === 'function') { GM_deleteValue(k); return; } } catch (e) {}\n"
+        "    try { localStorage.removeItem(k); } catch (e) {}\n"
+        "  };\n"
+        "  const todayStr = () => {\n"
+        "    const d = new Date();\n"
+        "    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');\n"
+        "  };\n"
+        "  const isWarmup = () => gmGet(K_WARMUP, true) !== false;\n"
+        "  const getLockUntil = () => Number(gmGet(K_LOCK, 0) || 0) || 0;\n"
+        "  const setLock24h = (reason) => { gmSet(K_LOCK, Date.now() + WALL_MS); gmDel(K_CHAIN); setStatus('보안·제한 감지(' + reason + ') → 즉시 정지 · 24시간 안전 잠금'); };\n"
+        "  const getChain = () => {\n"
+        "    const c = gmGet(K_CHAIN, null);\n"
+        "    if (!c || typeof c !== 'object' || Number(c.expires || 0) < Date.now()) { gmDel(K_CHAIN); return null; }\n"
+        "    return c;\n"
+        "  };\n"
+        "  const isOurBlogId = (id) => (CFG.blogs || []).some(x => String(x[0] || '').toLowerCase() === String(id || '').toLowerCase());\n"
+        "  const pageKind = () => {\n"
+        "    const h = L.hostname, p = L.pathname;\n"
+        "    if (h === 'blog.naver.com' && /(postwrite|GoBlogWrite|PostWriteForm)/i.test(p + L.search)) return { kind: 'write' };\n"
+        "    if (/(^|\\.)stat\\.naver\\.com$/.test(h) || h === 'admin.blog.naver.com' || (/(^|\\.)blog\\.naver\\.com$/.test(h) && /\\/(stats?|statistics?)(\\/|$|\\.naver)/i.test(p))) return { kind: 'stat' };\n"
+        "    const m = /(^|\\.)blog\\.naver\\.com$/.test(h) && (p.match(/^\\/([A-Za-z0-9_-]+)\\/(\\d{4,20})(?:\\/|$)/) || (/PostView\\.naver/i.test(p) && new URLSearchParams(L.search).get('logNo') ? [null, new URLSearchParams(L.search).get('blogId'), new URLSearchParams(L.search).get('logNo')] : null));\n"
+        "    if (m && isOurBlogId(m[1])) return { kind: 'post', blogId: m[1], logNo: m[2] };\n"
+        "    if (h === 'm.blog.naver.com') return { kind: 'feed' };\n"
+        "    return { kind: 'other' };\n"
+        "  };\n"
+        "  const checkDiet = async () => {\n"
+        "    try {\n"
+        "      const res = await fetch(CFG.dietUrl, { method: 'POST', body: new URLSearchParams({ k: CFG.auditKey }) });\n"
+        "      if (!res.ok) return { run_today: true };\n"
+        "      return await res.json();\n"
+        "    } catch (e) { return { run_today: true }; }\n"
+        "  };\n"
+        "  let abortFlag = false;\n"
+        "  let busy = false;\n"
+        "  let statusEl = null, modeBadge = null, stopBtn = null, unlockBtn = null, warmBtn = null, panelEl = null;\n"
+        "  function setStatus(msg) { if (statusEl) statusEl.textContent = String(msg || ''); }\n"
+        "  function refreshControls() {\n"
+        "    const w = isWarmup();\n"
+        "    if (modeBadge) {\n"
+        "      modeBadge.textContent = w ? '워밍업 ON · 읽기전용' : '전체 순회 ON';\n"
+        "      modeBadge.style.background = w ? 'rgba(245,158,11,.18)' : 'rgba(34,197,94,.18)';\n"
+        "      modeBadge.style.color = w ? '#fbbf24' : '#4ade80';\n"
+        "    }\n"
+        "    if (warmBtn) warmBtn.textContent = w ? '워밍업 끄기 (전체 순회 허용)' : '워밍업 켜기 (통계·검수만)';\n"
+        "    const rem = getLockUntil() - Date.now();\n"
+        "    if (unlockBtn) unlockBtn.style.display = rem > 0 ? 'inline-flex' : 'none';\n"
+        "    if (stopBtn) stopBtn.style.display = (busy || !!getChain()) ? 'inline-flex' : 'none';\n"
+        "  }\n"
+        "  async function waitHuman(loSec, hiSec, label) {\n"
+        "    const total = randInt(loSec, hiSec);\n"
+        "    for (let left = total; left > 0; left--) {\n"
+        "      if (abortFlag) return false;\n"
+        "      const w = scanWall();\n"
+        "      if (w) { setLock24h(w); return false; }\n"
+        "      setStatus(label + ' (' + left + '초 남음 · 화면을 켜 두세요)');\n"
+        "      await new Promise(r => setTimeout(r, 1000));\n"
+        "    }\n"
+        "    return !abortFlag;\n"
+        "  }\n"
+        "  function stopAll(msg) {\n"
+        "    abortFlag = true;\n"
+        "    busy = false;\n"
+        "    gmDel(K_CHAIN);\n"
+        "    setStatus(msg || '즉시 정지했어요.');\n"
+        "    refreshControls();\n"
+        "  }\n"
+        "  async function runStatStep(chainNext) {\n"
+        "    if (busy) return;\n"
+        "    busy = true;\n"
+        "    abortFlag = false;\n"
+        "    refreshControls();\n"
+        "    try {\n"
+        "      let lastNote = '통계 수집 완료';\n"
+        "      setStatus('통계 수집 중… (요청마다 0.8~2초 사람 속도)');\n"
+        "      await runStatOnly((t) => { lastNote = t; setStatus(t); });\n"
+        "      const w = scanWall();\n"
+        "      if (w) { setLock24h(w); return; }\n"
+        "      if (abortFlag) return;\n"
+        "      if (!chainNext || isWarmup()) {\n"
+        "        gmDel(K_CHAIN);\n"
+        "        gmSet(K_DONE, todayStr());\n"
+        "        setStatus(lastNote + ' (워밍업 모드: 통계만 안전 완료 ✓)');\n"
+        "        return;\n"
+        "      }\n"
+        "      gmSet(K_CHAIN, { step: 'feed', expires: Date.now() + CHAIN_TTL_MS });\n"
+        "      const ok = await waitHuman(7, 18, '이웃새글(댓글·서이추)로 안전 이동 대기');\n"
+        "      if (!ok) return;\n"
+        "      L.href = URL_FEED;\n"
+        "    } finally {\n"
+        "      busy = false;\n"
+        "      refreshControls();\n"
+        "    }\n"
+        "  }\n"
+        "  async function runFeedStep() {\n"
+        "    if (busy) return;\n"
+        "    busy = true;\n"
+        "    abortFlag = false;\n"
+        "    refreshControls();\n"
+        "    try {\n"
+        "      const ok = await waitHuman(7, 16, '이웃새글 준비 대기');\n"
+        "      if (!ok) return;\n"
+        "      setStatus('댓글 수집 · 서이추 실행 중… (화면을 켜 두세요)');\n"
+        "      await runOne();\n"
+        "      const w = scanWall();\n"
+        "      if (w) { setLock24h(w); return; }\n"
+        "      gmDel(K_CHAIN);\n"
+        "      gmSet(K_DONE, todayStr());\n"
+        "      setStatus('오늘 갤럭시 안전 순회 완료 ✓ (글쓰기·발행은 아이패드 사파리에서 진행하세요)');\n"
+        "    } finally {\n"
+        "      busy = false;\n"
+        "      refreshControls();\n"
+        "    }\n"
+        "  }\n"
+        "  async function startFlow(forceRepeat) {\n"
+        "    if (busy) return;\n"
+        "    const rem = getLockUntil() - Date.now();\n"
+        "    if (rem > 0) { setStatus('24시간 안전 잠금 중 (' + fmtRemain(rem) + ' 남음)'); refreshControls(); return; }\n"
+        "    const wall = scanWall();\n"
+        "    if (wall) { setLock24h(wall); refreshControls(); return; }\n"
+        "    const pk = pageKind();\n"
+        "    if (pk.kind === 'write') {\n"
+        "      setStatus('글쓰기·발행은 작은 폰 화면에서 깨질 수 있어요. 아이패드 사파리 단축어로 진행해 주세요.');\n"
+        "      return;\n"
+        "    }\n"
+        "    if (pk.kind === 'post') {\n"
+        "      busy = true; refreshControls();\n"
+        "      try {\n"
+        "        setStatus('발행 글 구조 지표 읽는 중 (읽기 전용)…');\n"
+        "        setStatus(await runPostAudit(CFG));\n"
+        "      } finally { busy = false; refreshControls(); }\n"
+        "      return;\n"
+        "    }\n"
+        "    const diet = await checkDiet();\n"
+        "    if (diet && diet.run_today === false) {\n"
+        "      setStatus('작업 다이어트: ' + (diet.summary || '오늘은 쉬는 날(발행만)'));\n"
+        "      return;\n"
+        "    }\n"
+        "    if (!forceRepeat && gmGet(K_DONE, '') === todayStr()) {\n"
+        "      setStatus('오늘 이미 한 번 실행했어요(중복 방지). 꼭 다시 하려면 버튼을 한 번 더 누르세요.');\n"
+        "      gmSet(K_DONE, '');\n"
+        "      return;\n"
+        "    }\n"
+        "    if (pk.kind === 'stat') {\n"
+        "      await runStatStep(!isWarmup());\n"
+        "      return;\n"
+        "    }\n"
+        "    busy = true; abortFlag = false; refreshControls();\n"
+        "    try {\n"
+        "      gmSet(K_CHAIN, { step: 'stat', expires: Date.now() + CHAIN_TTL_MS });\n"
+        "      const ok = await waitHuman(7, 16, '내 통계 화면으로 안전 이동 대기');\n"
+        "      if (!ok) return;\n"
+        "      L.href = URL_STAT;\n"
+        "    } finally { busy = false; refreshControls(); }\n"
+        "  }\n"
+        "  function mountUi() {\n"
+        "    if (!D.body || D.getElementById('sb-gx-root')) return;\n"
+        "    const root = D.createElement('div');\n"
+        "    root.id = 'sb-gx-root';\n"
+        "    root.style.cssText = 'position:fixed;right:12px;bottom:14px;z-index:2147483646;font:13px/1.45 -apple-system,sans-serif;max-width:300px';\n"
+        "    const pill = D.createElement('button');\n"
+        "    pill.type = 'button';\n"
+        "    pill.textContent = '블로그 도우미';\n"
+        "    pill.style.cssText = 'min-height:40px;padding:0 14px;border-radius:999px;border:1px solid #d9935f;background:#17191d;color:#eef1f5;font:700 13px -apple-system,sans-serif;box-shadow:0 6px 18px rgba(0,0,0,.32);display:block;margin-left:auto';\n"
+        "    panelEl = D.createElement('div');\n"
+        "    panelEl.style.cssText = 'display:none;margin-bottom:8px;padding:12px;border-radius:14px;background:#17191d;color:#eef1f5;border:1px solid #2e3542;box-shadow:0 12px 30px rgba(0,0,0,.42)';\n"
+        "    const head = D.createElement('div');\n"
+        "    head.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:8px';\n"
+        "    const ttl = D.createElement('strong');\n"
+        "    ttl.textContent = '갤럭시 안전 도우미 v' + CFG.v;\n"
+        "    modeBadge = D.createElement('span');\n"
+        "    modeBadge.style.cssText = 'padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700';\n"
+        "    head.appendChild(ttl);\n"
+        "    head.appendChild(modeBadge);\n"
+        "    statusEl = D.createElement('div');\n"
+        "    statusEl.style.cssText = 'font-size:12px;color:#cbd5e1;white-space:pre-line;margin-bottom:10px';\n"
+        "    statusEl.textContent = '버튼을 누를 때만 천천히 동작해요. 자동 로그인·글 수정 없음.';\n"
+        "    const row = D.createElement('div');\n"
+        "    row.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px';\n"
+        "    const mkBtn = (label, pri, fn) => {\n"
+        "      const b = D.createElement('button');\n"
+        "      b.type = 'button';\n"
+        "      b.textContent = label;\n"
+        "      b.style.cssText = pri\n"
+        "        ? 'min-height:36px;padding:0 12px;border-radius:9px;border:0;background:#d9935f;color:#16120e;font:700 12px -apple-system,sans-serif;display:inline-flex;align-items:center'\n"
+        "        : 'min-height:36px;padding:0 10px;border-radius:9px;border:1px solid #3a4252;background:#232834;color:#e5e7eb;font:600 12px -apple-system,sans-serif;display:inline-flex;align-items:center';\n"
+        "      b.onclick = fn;\n"
+        "      return b;\n"
+        "    };\n"
+        "    const pk = pageKind();\n"
+        "    const startLabel = pk.kind === 'post' ? '이 글 사후검수' : '오늘 작업 시작';\n"
+        "    row.appendChild(mkBtn(startLabel, true, () => startFlow(false)));\n"
+        "    stopBtn = mkBtn('즉시 정지', false, () => stopAll('사용자가 즉시 정지했어요.'));\n"
+        "    stopBtn.style.borderColor = '#ef4444';\n"
+        "    stopBtn.style.color = '#fca5a5';\n"
+        "    row.appendChild(stopBtn);\n"
+        "    warmBtn = mkBtn('', false, () => {\n"
+        "      const next = !isWarmup();\n"
+        "      gmSet(K_WARMUP, next);\n"
+        "      setStatus(next ? '워밍업 모드를 켰어요 (통계·사후검수 읽기 전용).' : '워밍업 모드를 껐어요 (랜덤 7~18초 간격으로 통계 → 댓글·서이추 순회).');\n"
+        "      refreshControls();\n"
+        "    });\n"
+        "    row.appendChild(warmBtn);\n"
+        "    unlockBtn = mkBtn('24시간 잠금 해제', false, () => { gmDel(K_LOCK); setStatus('안전 잠금을 해제했어요.'); refreshControls(); });\n"
+        "    row.appendChild(unlockBtn);\n"
+        "    panelEl.appendChild(head);\n"
+        "    panelEl.appendChild(statusEl);\n"
+        "    panelEl.appendChild(row);\n"
+        "    pill.onclick = () => { panelEl.style.display = panelEl.style.display === 'none' ? 'block' : 'none'; refreshControls(); };\n"
+        "    root.appendChild(panelEl);\n"
+        "    root.appendChild(pill);\n"
+        "    D.body.appendChild(root);\n"
+        "    refreshControls();\n"
+        "    const chain = getChain();\n"
+        "    if (chain) {\n"
+        "      panelEl.style.display = 'block';\n"
+        "      const rem = getLockUntil() - Date.now();\n"
+        "      const w = scanWall();\n"
+        "      if (rem > 0) { gmDel(K_CHAIN); setStatus('24시간 안전 잠금 중이라 이어가기를 중단했어요.'); refreshControls(); return; }\n"
+        "      if (w) { setLock24h(w); refreshControls(); return; }\n"
+        "      if (chain.step === 'stat' && pk.kind === 'stat') {\n"
+        "        (async () => {\n"
+        "          const ok = await waitHuman(7, 15, '통계 화면 준비 대기');\n"
+        "          if (ok) await runStatStep(!isWarmup());\n"
+        "        })();\n"
+        "      } else if (chain.step === 'feed' && pk.kind === 'feed' && !isWarmup()) {\n"
+        "        runFeedStep();\n"
+        "      }\n"
+        "    }\n"
+        "  }\n"
+        "  mountUi();\n"
+        "})();\n"
+    )
+    sha = hashlib.sha256(script.encode("utf-8")).hexdigest()[:12]
+    return {
+        "version": VERSION,
+        "sha256": sha,
+        "bytes": len(script.encode("utf-8")),
+        "download_url": USERSCRIPT_PATH,
+        "script": script,
+        "steps": list(GALAXY_STEPS),
     }
 
 
@@ -524,7 +1001,7 @@ def page_html(boot: dict[str, Any]) -> str:
 
 
 class Shortcut:
-    """단축어·작업 다이어트·발행 글 사후검수 스냅샷 핸들러."""
+    """단축어·작업 다이어트·갤럭시 유저스크립트·발행 글 사후검수 스냅샷 핸들러."""
 
     def __init__(self, api: Any) -> None:
         self.api = api
@@ -541,32 +1018,40 @@ class Shortcut:
         p = Path(raw)
         return p.parent / "post_audit_snapshots.json"
 
+    def _build_all(self) -> tuple[dict[str, Any] | None, dict[str, Any] | None, str]:
+        db = self.api.bot.db
+        public_url = str(getattr(self.api.bot.settings.dashboard, "public_url", "") or "").strip()
+        if not public_url:
+            return None, None, "대시보드 공개 주소(https://…)가 아직 설정되지 않았어요"
+        try:
+            sk = seoi.key(db)
+            stk = statscap.key(db)
+            ak = audit_key(db)
+            bundle = build_shortcut_script(
+                public_url,
+                autopub_key=autopub.key(db),
+                seoi_key=sk,
+                stat_key=stk,
+                post_audit_key=ak,
+                include_autopub=bool(self.api.bot.settings.dashboard.auto_pub),
+            )
+            us = build_userscript(public_url, seoi_key=sk, stat_key=stk, post_audit_key=ak)
+            return bundle, us, ""
+        except ValueError as e:
+            return None, None, f"대시보드 공개 주소 확인 필요({e})"
+
     def state_data(self) -> dict[str, Any]:
         db = self.api.bot.db
         tz = self._tz()
         diet = diet_status(db, tz=tz)
         snaps = load_snapshots(db)[:20]
-        public_url = str(getattr(self.api.bot.settings.dashboard, "public_url", "") or "").strip()
-        bundle: dict[str, Any] | None = None
-        bundle_error = ""
-        if public_url:
-            try:
-                bundle = build_shortcut_script(
-                    public_url,
-                    autopub_key=autopub.key(db),
-                    seoi_key=seoi.key(db),
-                    stat_key=statscap.key(db),
-                    post_audit_key=audit_key(db),
-                    include_autopub=bool(self.api.bot.settings.dashboard.auto_pub),
-                )
-            except ValueError as e:
-                bundle_error = f"대시보드 공개 주소 확인 필요({e})"
-        else:
-            bundle_error = "대시보드 공개 주소(https://…)가 아직 설정되지 않았어요"
+        bundle, us, bundle_error = self._build_all()
         return {
             "version": VERSION,
             "diet": diet,
+            "safety_rules": list(SAFETY_RULES),
             "bundle": bundle,
+            "userscript": us,
             "bundle_error": bundle_error,
             "snapshots": snaps,
         }
@@ -580,6 +1065,13 @@ class Shortcut:
             "data": self.state_data(),
         }
         return 200, page_html(boot), HT, {**_page_headers(), **self.api.renew_headers(headers)}
+
+    async def userscript(self, query: dict[str, str], headers: dict[str, str]) -> Any:
+        """로그인 세션 아래에서만 갤럭시 Firefox(Tampermonkey) 1탭 설치용 .user.js 제공."""
+        _bundle, us, err_msg = self._build_all()
+        if not us:
+            return 503, f"// {err_msg or '설정이 필요해요'}\n", JST, {**_page_headers(), **self.api.renew_headers(headers)}
+        return 200, us["script"], JST, {**_page_headers(), **self.api.renew_headers(headers)}
 
     async def api_state(self, query: dict[str, str], headers: dict[str, str]) -> Any:
         from dealbot.dashboard.api import jresp
@@ -622,7 +1114,7 @@ class Shortcut:
         return jresp(200, {"ok": True, "diet": updated}, {"Cache-Control": "no-store"})
 
     async def diet_check(self, form: dict[str, str], headers: dict[str, str]) -> Any:
-        """단축어·크롬 확장이 서이추·통계 실행 전 호출하는 데이터 전용 확인 길 (코드 내려주지 않음)."""
+        """단축어·유저스크립트·크롬 확장이 서이추·통계 실행 전 호출하는 데이터 전용 확인 길 (코드 내려주지 않음)."""
         from dealbot.dashboard.api import client_key, jresp
 
         cors = _cors_headers(headers)
@@ -638,7 +1130,7 @@ class Shortcut:
         )
 
     async def post_audit_snapshot(self, form: dict[str, str], headers: dict[str, str]) -> Any:
-        """주인 브라우저(단축어·PC 크롬 확장)가 보낸 발행 글 읽기 전용 DOM 지표 저장."""
+        """주인 브라우저(단축어·갤럭시 유저스크립트·PC 크롬 확장)가 보낸 발행 글 읽기 전용 DOM 지표 저장."""
         from dealbot.dashboard.api import client_key, jresp
 
         cors = _cors_headers(headers)
@@ -657,6 +1149,7 @@ def register(web: Any, api: Any) -> Shortcut:
     handler = Shortcut(api)
     web.route("/dashboard/shortcut", handler.root)
     web.route(PAGE, handler.page, with_headers=True)
+    web.route(USERSCRIPT_PATH, handler.userscript, with_headers=True)
     web.route(f"{API}state", handler.api_state, with_headers=True)
     web.route_json(f"{API}diet", handler.api_diet, max_body=4096)
     web.route_post(DIET_CHECK_PATH, handler.diet_check, max_body=4096, with_headers=True, cross_site=True)

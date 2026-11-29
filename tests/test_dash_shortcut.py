@@ -68,16 +68,45 @@ def test_build_shortcut_script_is_valid_js_without_eval(tmp_path: Path) -> None:
         post_audit_key=shortcut.audit_key(db),
     )
     js = bundle["script"]
-    assert bundle["version"] == shortcut.VERSION
+    assert bundle["version"] == shortcut.VERSION == 2
     assert len(bundle["sha256"]) == 12
     assert "eval(" not in js and "new Function" not in js
+    assert "innerHTML" not in Path(shortcut.__file__).read_text(encoding="utf-8")
     assert "completion(" in js
+    assert "scanWall()" in js and "WALL_MS" in js
     assert "/dashboard/api/post_audit_snapshot" in js
     assert "/dashboard/api/shortcut/diet_check" in js
 
     script_file = tmp_path / "shortcut_bundle.js"
     script_file.write_text(js, encoding="utf-8")
     proc = subprocess.run(["node", "--check", str(script_file)], capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, proc.stderr
+    db.close()
+
+
+def test_build_galaxy_userscript_is_valid_and_safe(tmp_path: Path) -> None:
+    db = Database(tmp_path / "t.db")
+    us = shortcut.build_userscript(
+        "https://dash.example.test",
+        seoi_key=seoi.key(db),
+        stat_key=statscap.key(db),
+        post_audit_key=shortcut.audit_key(db),
+    )
+    js = us["script"]
+    assert us["version"] == shortcut.VERSION
+    assert us["download_url"] == shortcut.USERSCRIPT_PATH
+    assert len(us["sha256"]) == 12
+    assert "// ==UserScript==" in js and "// ==/UserScript==" in js
+    assert "@updateURL" not in js and "@downloadURL" not in js
+    assert "*://*/*" not in js
+    assert "eval(" not in js and "new Function" not in js and "innerHTML" not in js
+    assert "runAutopub" not in js  # 글쓰기·발행은 아이패드 사파리 전용
+    assert "GM_getValue" in js and "GM_setValue" in js and "GM_deleteValue" in js
+    assert "scanWall()" in js and "CHAIN_TTL_MS" in js and "sb_gx_warmup_on" in js
+
+    us_file = tmp_path / "galaxy.user.js"
+    us_file.write_text(js, encoding="utf-8")
+    proc = subprocess.run(["node", "--check", str(us_file)], capture_output=True, text=True, check=False)
     assert proc.returncode == 0, proc.stderr
     db.close()
 
@@ -139,10 +168,12 @@ async def test_shortcut_page_auth_csrf_and_public_hmac_routes(sc_bot) -> None:
     bot, tmp_path = sc_bot
     anon = {":peer": "127.0.0.1", "x-forwarded-for": "203.0.113.9"}
 
-    # 1) Unauthenticated redirects to login; API returns 401
+    # 1) Unauthenticated redirects to login (including galaxy.user.js!); API returns 401
     res_anon = await bot.web.dispatch("GET", "/dashboard/shortcut/", anon)
     assert res_anon[0] == 302 and res_anon[1].startswith("/dashboard/login")
     assert login.NEXT_RE.fullmatch("/dashboard/shortcut/") is not None
+    res_us_anon = await bot.web.dispatch("GET", shortcut.USERSCRIPT_PATH, anon)
+    assert res_us_anon[0] == 302 and res_us_anon[1].startswith("/dashboard/login")
     res_api_anon = await bot.web.dispatch("GET", "/dashboard/api/shortcut/state", anon)
     assert res_api_anon[0] == 401
 
@@ -161,10 +192,21 @@ async def test_shortcut_page_auth_csrf_and_public_hmac_routes(sc_bot) -> None:
     scripts = re.findall(r"<script\b([^>]*)>(.*?)</script>", res_pg[1], re.S)
     assert len(scripts) == 3  # theme.js · shortcut.js · s-boot
 
-    # 4) State API returns csrf + valid bundle
+    # 3b) Authenticated galaxy.user.js serves inline Tampermonkey userscript with security headers
+    res_us = await bot.web.dispatch("GET", shortcut.USERSCRIPT_PATH, h)
+    assert res_us[0] == 200
+    assert res_us[2] == shortcut.JST
+    assert res_us[1].startswith("// ==UserScript==")
+    assert res_us[3]["Cache-Control"] == "no-store"
+    assert res_us[3]["X-Content-Type-Options"] == "nosniff"
+    assert "noindex" in res_us[3]["X-Robots-Tag"]
+
+    # 4) State API returns csrf + valid bundle + userscript + safety_rules
     st_api, data_api, _ = await get_json(bot, "/dashboard/api/shortcut/state", h)
     assert st_api == 200 and data_api["ok"] is True
     assert data_api["data"]["bundle"]["version"] == shortcut.VERSION
+    assert data_api["data"]["userscript"]["download_url"] == shortcut.USERSCRIPT_PATH
+    assert len(data_api["data"]["safety_rules"]) >= 4
     csrf = data_api["csrf"]
 
     # 5) Diet POST enforces CSRF and saves cadence
@@ -236,8 +278,9 @@ def test_shortcut_and_chrome_ext_hygiene_and_syntax() -> None:
 
     manifest = json.loads((EXT_DIR / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["manifest_version"] == 3
+    assert manifest["version"] == "1.1.0"
     assert "<all_urls>" not in str(manifest)
-    for rel in ("popup.js", "scripts/post_audit.js"):
+    for rel in ("popup.js", "scripts/post_audit.js", "scripts/wall_check.js"):
         p = EXT_DIR / rel
         code = p.read_text(encoding="utf-8")
         assert "innerHTML" not in code and "eval(" not in code and "new Function" not in code

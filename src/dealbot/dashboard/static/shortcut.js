@@ -86,10 +86,17 @@
     }
   }
 
-  function renderDietCard(diet) {
+  function renderSafetyList(rules) {
+    if (!rules || !rules.length) return null;
+    const ul = el('ul', 's-safe');
+    for (const r of rules) ul.appendChild(el('li', '', r));
+    return ul;
+  }
+
+  function renderDietCard(diet, rules) {
     const card = el('section', 's-card');
     const head = el('div', 's-head');
-    head.appendChild(el('h2', '', '1. 작업 다이어트 (서이추 · 통계)'));
+    head.appendChild(el('h2', '', '1. 작업 다이어트 · 보호조치 안전장치'));
     const bdgCls = diet.run_today ? 's-badge ok' : 's-badge rest';
     head.appendChild(el('span', bdgCls, diet.run_today ? '오늘 실행' : '오늘 쉼'));
     card.appendChild(head);
@@ -115,16 +122,18 @@
       row.appendChild(ft);
       card.appendChild(row);
     }
+    const safe = renderSafetyList(rules);
+    if (safe) card.appendChild(safe);
     return card;
   }
 
   function renderShortcutCard(bundle, bundleError) {
     const card = el('section', 's-card');
     const head = el('div', 's-head');
-    head.appendChild(el('h2', '', '2. 아이패드 Apple 단축어 1개'));
+    head.appendChild(el('h2', '', '2. 아이패드 사파리 — Apple 단축어 1개'));
     if (bundle) head.appendChild(el('span', 's-badge ok', 'v' + bundle.version));
     card.appendChild(head);
-    card.appendChild(el('p', 's-sub', '글쓰기(하루치 발행) · 통계 · 이웃새글(댓글·서이추) · 내 발행 글 사후검수를 사파리 공유 단추 1개로 통합합니다. 원격 코드 실행(eval) 0 · 사파리 50KB 제한 없음.'));
+    card.appendChild(el('p', 's-sub', '글쓰기(하루치 발행) · 통계 · 이웃새글(댓글·서이추) · 사후검수를 사파리 공유 단추(↑) 1개로 통합합니다. 다음 화면 원탭 버튼과 24시간 보호조치 자동 잠금이 들어 있어요.'));
 
     if (bundleError) {
       card.appendChild(el('p', 's-err', bundleError));
@@ -133,9 +142,9 @@
     if (!bundle) return card;
 
     const row = el('div', 's-row');
-    const cp = el('button', 's-btn pri', '단축어 코드 복사');
+    const cp = el('button', 's-btn pri', '아이패드 단축어 코드 복사');
     cp.type = 'button';
-    cp.addEventListener('click', () => copyText(bundle.script, '단축어 코드를 복사했어요'));
+    cp.addEventListener('click', () => copyText(bundle.script, '아이패드 단축어 코드를 복사했어요'));
     row.appendChild(cp);
     card.appendChild(row);
 
@@ -148,16 +157,49 @@
     return card;
   }
 
+  function renderGalaxyCard(us, bundleError) {
+    const card = el('section', 's-card');
+    const head = el('div', 's-head');
+    head.appendChild(el('h2', '', '3. 갤럭시폰 Firefox — Tampermonkey 1탭'));
+    if (us) head.appendChild(el('span', 's-badge ok', 'v' + us.version + ' · 무료'));
+    card.appendChild(head);
+    card.appendChild(el('p', 's-sub', 'PC 없이 갤럭시 파이어폭스(공식 Tampermonkey 확장)에서 버튼 1번으로 통계 → 댓글·서이추를 7~18초 랜덤 사람 속도로 순회합니다. 첫 설치 시 워밍업 모드(읽기 전용)가 기본 켜져 있어요.'));
+
+    if (bundleError) {
+      card.appendChild(el('p', 's-err', bundleError));
+      return card;
+    }
+    if (!us) return card;
+
+    const row = el('div', 's-row');
+    const link = el('a', 's-btn pri', '1탭 설치 (galaxy.user.js)');
+    link.href = us.download_url || '/dashboard/shortcut/galaxy.user.js';
+    row.appendChild(link);
+    const cp = el('button', 's-btn', '갤럭시 코드 복사');
+    cp.type = 'button';
+    cp.addEventListener('click', () => copyText(us.script, '갤럭시용 유저스크립트 코드를 복사했어요'));
+    row.appendChild(cp);
+    card.appendChild(row);
+
+    const kb = (us.bytes / 1024).toFixed(1);
+    card.appendChild(el('p', 's-meta', '판 v' + us.version + ' · 크기 ' + kb + ' KB · 검증 ' + us.sha256 + ' · 글쓰기 제외(아이패드 전용)'));
+
+    const ol = el('ol', 's-steps');
+    for (const s of (us.steps || [])) ol.appendChild(el('li', '', s));
+    card.appendChild(ol);
+    return card;
+  }
+
   function renderSnapshotsCard(snaps) {
     const card = el('section', 's-card');
     const head = el('div', 's-head');
-    head.appendChild(el('h2', '', '3. 최근 발행 글 사후검수 스냅샷'));
+    head.appendChild(el('h2', '', '4. 최근 발행 글 사후검수 스냅샷'));
     head.appendChild(el('span', 's-badge', (snaps || []).length + '건'));
     card.appendChild(head);
-    card.appendChild(el('p', 's-sub', '발행된 내 글 화면에서 단축어(또는 PC 확장)를 누르면 읽기 전용 구조 지표만 기록합니다. 글 수정·삭제 없음.'));
+    card.appendChild(el('p', 's-sub', '발행된 내 글 화면에서 단축어 · 갤럭시 도우미 · PC 확장을 누르면 읽기 전용 구조 지표만 기록합니다. 글 수정·삭제 없음.'));
 
     if (!snaps || !snaps.length) {
-      card.appendChild(el('p', 's-empty', '아직 받은 스냅샷이 없어요. 발행된 내 블로그 글에서 단축어를 한 번 눌러 보세요.'));
+      card.appendChild(el('p', 's-empty', '아직 받은 스냅샷이 없어요. 발행된 내 블로그 글에서 한 번 눌러 보세요.'));
       return card;
     }
     const ul = el('ul', 's-list');
@@ -181,10 +223,10 @@
   function renderChromeCard(bundle) {
     const card = el('section', 's-card');
     const head = el('div', 's-head');
-    head.appendChild(el('h2', '', '4. PC 크롬 확장 (선택)'));
-    head.appendChild(el('span', 's-badge', 'Manifest V3'));
+    head.appendChild(el('h2', '', '5. 윈도우 PC 크롬 확장 (예비 · 무료)'));
+    head.appendChild(el('span', 's-badge', 'Manifest V3 · v1.1'));
     card.appendChild(head);
-    card.appendChild(el('p', 's-sub', '가끔 PC 크롬을 쓰실 때 저장소 tools/chrome-ext/ 폴더를 압축해제된 확장으로 불러오고, 아래 설정 JSON을 팝업에 붙여 넣으면 바로 연결됩니다.'));
+    card.appendChild(el('p', 's-sub', '가끔 PC 크롬을 쓰실 때 저장소 tools/chrome-ext/ 폴더를 압축해제된 확장으로 불러오고, 아래 설정 JSON을 팝업에 붙여 넣으세요. 랜덤 8~18초 안전 순회·24시간 보호조치 잠금이 들어 있어요.'));
     if (bundle && bundle.chrome_config) {
       const row = el('div', 's-row');
       const cp = el('button', 's-btn', 'PC 확장 설정 JSON 복사');
@@ -199,8 +241,9 @@
   function render() {
     if (!MAIN || !DATA) return;
     MAIN.replaceChildren(
-      renderDietCard(DATA.diet),
+      renderDietCard(DATA.diet, DATA.safety_rules),
       renderShortcutCard(DATA.bundle, DATA.bundle_error),
+      renderGalaxyCard(DATA.userscript, DATA.bundle_error),
       renderSnapshotsCard(DATA.snapshots),
       renderChromeCard(DATA.bundle)
     );
