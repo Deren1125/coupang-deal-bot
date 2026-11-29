@@ -50,6 +50,7 @@ KWRUN_JS = "kwrun.js"  # 키워드 글쓰기 결과 줄 (11/17) — 블로그 �
 SEOIRES_JS = "seoires.js"  # 오늘 자동 결과 표 (11/15) — 할 일 탭 블로그 칸의 이웃 들르기 줄 아래 접는 칸. routine.js 가 예산 끝이라 셸이 defer 로 (routine.js 다음)
 FARM_URL = "/dashboard/farm/"  # 파밍 대시보드 (11/15, farm.py)
 JOBPREP_URL = "/dashboard/jobprep/"  # 취준 (11/22, dashboard/jobprep/) — 설정 dashboard.jobprep.enabled 가 false 면 링크 숨김
+MULTI_URL = "/dashboard/multi/"  # 멀티 AI 협업 (11/29, multi.py) — 머리 줄에서 한 번 눌러 진입 (app.js·아래 탭 8칸 예산 그대로)
 ROUTINE_JS = "routine.js"  # 오늘 할 일 (10/27) — 할 일 탭 맨 위 칸. logins.js 와 같이 셸이 defer 로 받고, 칸은 스스로 할 일 탭에 붙는다
 
 
@@ -117,6 +118,7 @@ def page(boot: dict[str, Any], title: str = "") -> str:
         f'<meta name="sb-shorts" content="{asset_url(SHORTS_JS)}">'
         '</head><body>'
         '<header class="hd"><h1 id="ttl">할 일</h1><span class="old" id="old" hidden></span>'
+        f'<a class="lnk" href="{MULTI_URL}">AI 협업</a>'
         '<button type="button" class="rf" id="rf">새로고침</button></header>'
         '<div class="ptr" id="ptr" aria-hidden="true"></div>'
         '<main id="main" tabindex="-1"><p class="boot">불러오는 중…</p></main>'

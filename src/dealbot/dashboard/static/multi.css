@@ -1,0 +1,35 @@
+/* 멀티 AI 협업 화면 (/dashboard/multi/) — app.css 토큰만 사용, 초간결 네이티브 톤 */
+.mh{padding-bottom:calc(28px + var(--bot))}
+.m-hd{gap:6px}
+.m-back{margin-left:-6px;font-size:14px}
+.m-meta{font-size:13px;color:var(--sub);margin:0 0 12px}
+.m-card{padding:14px 16px 16px;margin:0 0 14px}
+.m-top{display:flex;align-items:flex-start;gap:8px;margin:0 0 6px}
+.m-ttl{margin:0;font-size:16px;font-weight:700;line-height:1.4;flex:1;min-width:0}
+.m-sub{font-size:13px;color:var(--sub);margin:0 0 10px}
+.m-sum{margin:0 0 12px;font-size:14px;line-height:1.55;color:var(--text)}
+.m-sec{border-top:1px solid var(--line);padding:10px 0 0;margin:10px 0 0}
+.m-sec-h{font-size:12px;font-weight:700;color:var(--sub);margin:0 0 8px}
+.m-pos{background:var(--tile);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:0 0 8px}
+.m-pos:last-child{margin-bottom:0}
+.m-pos-h{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 6px}
+.m-pos-who{font-size:14px;font-weight:700}
+.m-pos-st{font-size:12px;color:var(--sub)}
+.m-pc{list-style:none;margin:0;padding:0;font-size:13px;line-height:1.5}
+.m-pc li{padding:2px 0 2px 16px;position:relative}
+.m-pc li::before{position:absolute;left:2px;font-weight:700}
+.m-pc li.pro::before{content:"+";color:var(--gr)}
+.m-pc li.con::before{content:"−";color:var(--or)}
+.m-agree{background:var(--tile);border-left:3px solid var(--ac);border-radius:6px;padding:9px 12px;font-size:14px;line-height:1.5;margin:10px 0 0}
+.m-agree b{display:block;font-size:12px;color:var(--sub);margin:0 0 3px}
+.m-talk{margin:4px 0 0;padding:0;list-style:none}
+.m-talk li{border-top:1px solid var(--line);padding:8px 0;font-size:13px;line-height:1.5}
+.m-talk li:first-child{border-top:0;padding-top:2px}
+.m-talk-h{display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--sub);margin:0 0 3px}
+.m-talk-h b{color:var(--text)}
+.m-act{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 0;padding:10px 0 0;border-top:1px solid var(--line)}
+.m-act .sm{flex:1 1 auto;justify-content:center}
+.m-note-box{margin:10px 0 0}
+.m-my{margin:8px 0 0;font-size:13px;color:var(--sub);background:var(--tile);border-radius:8px;padding:8px 10px}
+.m-files{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 0}
+.m-file{font-size:12px;padding:2px 8px;border-radius:6px;background:var(--grey);color:var(--sub)}
