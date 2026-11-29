@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <title>블로그 도우미</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header class="top">
+    <h1>블로그 도우미</h1>
+    <span class="tag" id="mode-tag">확인 중</span>
+  </header>
+
+  <section class="card">
+    <div class="label">현재 화면</div>
+    <div class="status" id="tab-status">확인 중…</div>
+    <div class="sub" id="diet-status"></div>
+    <button type="button" class="btn pri" id="run-btn">이 화면 확인·실행</button>
+    <div class="msg" id="run-msg"></div>
+  </section>
+
+  <section class="card">
+    <div class="label">빠른 열기 (현재 크롬 프로필)</div>
+    <div class="grid">
+      <button type="button" class="btn" data-open="https://blog.naver.com/GoBlogWrite.naver">글쓰기</button>
+      <button type="button" class="btn" data-open="https://blog.stat.naver.com/">내 통계</button>
+      <button type="button" class="btn" data-open="https://m.blog.naver.com/FeedList.naver">이웃새글</button>
+    </div>
+  </section>
+
+  <details class="card" id="cfg-box">
+    <summary class="label">연결 설정 (처음 1번만)</summary>
+    <p class="sub">대시보드 /dashboard/shortcut/ 화면의 'PC 확장 설정 JSON 복사' 값을 붙여 넣고 저장하세요.</p>
+    <textarea id="cfg-json" rows="4" placeholder='{"dashboard_url":"https://...","audit_key":"...","blogs":[]}'></textarea>
+    <div class="row">
+      <button type="button" class="btn pri" id="save-cfg">설정 저장</button>
+      <button type="button" class="btn" id="clear-cfg">초기화</button>
+    </div>
+    <div class="msg" id="cfg-msg"></div>
+  </details>
+
+  <script src="popup.js"></script>
+</body>
+</html>

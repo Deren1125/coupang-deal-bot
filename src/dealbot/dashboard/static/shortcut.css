@@ -1,0 +1,40 @@
+/* 단축어 · 작업 다이어트 화면 (app.css 토큰 재사용 · 간소화 네이티브 디자인) */
+body.sh{padding-bottom:calc(28px + var(--bot))}
+.s-hd{gap:6px}
+.s-hd h1{font-size:18px}
+.s-back{padding-left:0;margin-right:2px}
+#s-main{max-width:760px;margin:0 auto;padding:calc(68px + var(--top)) 14px 24px}
+
+.s-card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
+.s-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}
+.s-head h2{margin:0;font-size:16px;font-weight:700;color:var(--text)}
+.s-sub{margin:0 0 12px;font-size:13px;line-height:1.5;color:var(--sub)}
+.s-badge{display:inline-flex;align-items:center;padding:3px 9px;border-radius:999px;font-size:12px;font-weight:650;background:var(--grey);color:var(--text);white-space:nowrap}
+.s-badge.ok{background:var(--ok-bg,rgba(16,185,129,.14));color:var(--ok,#0f766e)}
+.s-badge.warn{background:var(--warn-bg,rgba(245,158,11,.16));color:var(--warn,#b45309)}
+.s-badge.rest{background:var(--grey);color:var(--sub)}
+
+.s-modes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:12px}
+.s-mode{min-height:48px;padding:8px 10px;border:1px solid var(--line);border-radius:11px;background:var(--bg);color:var(--text);text-align:left;display:flex;flex-direction:column;gap:2px}
+.s-mode strong{font-size:14px;font-weight:650}
+.s-mode span{font-size:12px;color:var(--sub)}
+.s-mode.on{border-color:var(--ac);background:var(--ac-soft,rgba(37,99,235,.09))}
+.s-mode.on strong{color:var(--ac-ink)}
+
+.s-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:8px}
+.s-btn{min-height:44px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--text);font-size:14px;font-weight:650;display:inline-flex;align-items:center;justify-content:center}
+.s-btn.pri{border-color:var(--ac);background:var(--ac);color:var(--ac-on)}
+.s-btn:disabled{opacity:.5}
+
+.s-meta{font-size:12px;color:var(--muted);margin:8px 0 0}
+.s-steps{margin:12px 0 0;padding-left:18px;font-size:13px;line-height:1.6;color:var(--sub)}
+.s-steps li{margin-bottom:4px}
+
+.s-list{list-style:none;margin:0;padding:0}
+.s-item{padding:10px 0;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:4px}
+.s-item:first-child{border-top:0;padding-top:2px}
+.s-item-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.s-item-title{font-size:14px;font-weight:600;color:var(--text);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.s-item-meta{font-size:12px;color:var(--sub)}
+.s-empty{font-size:13px;color:var(--muted);margin:4px 0}
+.s-err{font-size:13px;color:var(--warn,#b45309);margin:6px 0}

@@ -1,0 +1,81 @@
+:root {
+  --bg: #f6f7f9;
+  --card: #ffffff;
+  --line: #e2e5ea;
+  --text: #14181f;
+  --sub: #586170;
+  --ac: #0f766e;
+  --ac-on: #ffffff;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #111418;
+    --card: #1a1f26;
+    --line: #2a313c;
+    --text: #eef2f6;
+    --sub: #9aa4b2;
+    --ac: #14b8a6;
+    --ac-on: #06211e;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  width: 320px;
+  margin: 0;
+  padding: 12px;
+  background: var(--bg);
+  color: var(--text);
+  font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+.top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+.top h1 { margin: 0; font-size: 16px; }
+.tag {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  color: var(--sub);
+}
+.card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 11px;
+  margin-bottom: 10px;
+}
+.label { font-size: 12px; font-weight: 700; color: var(--sub); margin-bottom: 6px; cursor: pointer; }
+.status { font-size: 14px; font-weight: 650; margin-bottom: 4px; }
+.sub { font-size: 12px; color: var(--sub); margin: 4px 0 8px; }
+.btn {
+  width: 100%;
+  min-height: 36px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.btn.pri { border-color: var(--ac); background: var(--ac); color: var(--ac-on); }
+.btn:disabled { opacity: 0.5; cursor: default; }
+.grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 6px; }
+textarea {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  padding: 6px 8px;
+  font: 12px/1.4 monospace;
+  resize: vertical;
+}
+.msg { font-size: 12px; color: var(--sub); margin-top: 6px; white-space: pre-line; }

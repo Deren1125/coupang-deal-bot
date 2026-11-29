@@ -87,6 +87,7 @@ def page_html(boot: dict[str, Any]) -> str:
         '<header class="hd m-hd">'
         '<a class="lnk m-back" href="/dashboard/">← 대시보드</a>'
         "<h1>AI 협업</h1>"
+        '<a class="lnk" href="/dashboard/shortcut/">단축어</a>'
         '<button type="button" class="rf" id="m-rf">새로고침</button>'
         "</header>"
         '<main id="m-main" tabindex="-1"><p class="boot">불러오는 중…</p></main>'
