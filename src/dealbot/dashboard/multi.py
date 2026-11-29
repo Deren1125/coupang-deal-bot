@@ -161,6 +161,33 @@ def _clean_radar_scorecard(doc: dict[str, Any]) -> dict[str, Any] | None:
         })
     if not items:
         return None
+    redesigned: list[dict[str, Any]] = []
+    for raw in (doc.get("redesigned_radars") or [])[:12]:
+        if not isinstance(raw, dict):
+            continue
+        m = raw.get("metrics") if isinstance(raw.get("metrics"), dict) else {}
+        redesigned.append({
+            "id": _clip(raw.get("id"), 40),
+            "name_ko": _clip(raw.get("name_ko") or raw.get("id"), 60),
+            "direction": _clip(raw.get("direction") or "long", 16),
+            "status_ko": _clip(raw.get("status_ko"), 60),
+            "merged_from": [_clip(x, 24) for x in (raw.get("merged_from") or [])[:10]],
+            "basis_ko": _clip(raw.get("basis_ko"), 240),
+            "anti_drop_ko": _clip(raw.get("anti_drop_ko"), 240),
+            "key_stat": _clip(m.get("key_stat"), 140),
+        })
+    forensics = doc.get("drop_cause_forensics") if isinstance(doc.get("drop_cause_forensics"), dict) else {}
+    top_causes: list[dict[str, Any]] = []
+    for raw in (forensics.get("top_drop_causes") or [])[:10]:
+        if not isinstance(raw, dict):
+            continue
+        top_causes.append({
+            "label_ko": _clip(raw.get("label_ko"), 80),
+            "dip5_in": raw.get("dip5_in"),
+            "delta_pp": raw.get("delta_pp"),
+            "net_in": raw.get("net_in"),
+            "n_in": raw.get("n_in"),
+        })
     return {
         "generated_at_utc": _clip(doc.get("generated_at_utc"), 32),
         "label": _clip(doc.get("label") or "검증 전/참고용 · 수익 보장 아님", 80),
@@ -169,7 +196,11 @@ def _clean_radar_scorecard(doc: dict[str, Any]) -> dict[str, Any] | None:
             "watch": sum(1 for x in items if x["verdict"] == "watch"),
             "prune": sum(1 for x in items if x["verdict"] == "prune"),
             "total": len(items),
+            "redesigned": len(redesigned),
         },
+        "redesigned": redesigned,
+        "drop_def_ko": _clip(forensics.get("definition_ko"), 180),
+        "top_causes": top_causes,
         "items": items,
     }
 

@@ -325,6 +325,18 @@
       return wrap;
     }
     const sm = sc.summary || {};
+    const red = sc.redesigned || [];
+    const causes = sc.top_causes || [];
+    const cur = (radarFilter === 'all' && red.length) ? 'new' : radarFilter;
+    const chipBtns = [];
+    if (red.length) chipBtns.push(el('button', { type: 'button', class: 'ds-chip' + (cur === 'new' ? ' on' : ''), text: `신규 통합 ${red.length}`, onclick: () => { radarFilter = 'new'; render(); } }));
+    if (causes.length) chipBtns.push(el('button', { type: 'button', class: 'ds-chip' + (cur === 'causes' ? ' on' : ''), text: `하락 원인 ${causes.length}`, onclick: () => { radarFilter = 'causes'; render(); } }));
+    chipBtns.push(
+      el('button', { type: 'button', class: 'ds-chip' + (cur === 'keep' ? ' on' : ''), text: `유지 ${sm.keep || 0}`, onclick: () => { radarFilter = 'keep'; render(); } }),
+      el('button', { type: 'button', class: 'ds-chip' + (cur === 'watch' ? ' on' : ''), text: `관찰 ${sm.watch || 0}`, onclick: () => { radarFilter = 'watch'; render(); } }),
+      el('button', { type: 'button', class: 'ds-chip' + (cur === 'prune' ? ' on' : ''), text: `정리 ${sm.prune || 0}`, onclick: () => { radarFilter = 'prune'; render(); } }),
+      el('button', { type: 'button', class: 'ds-chip' + (cur === 'existing' ? ' on' : ''), text: `기존 전체 ${sm.total || 0}`, onclick: () => { radarFilter = 'existing'; render(); } }),
+    );
     wrap.appendChild(
       el('div', { class: 'ds-card' },
         el('div', { class: 'ds-title-row' },
@@ -332,16 +344,48 @@
           el('span', { class: 'ds-badge warn', text: '검증 전/참고용' }),
         ),
         el('p', { class: 'ds-subline', text: sc.label || '검증 전/참고용 · 수익 보장 아님' }),
-        el('div', { class: 'ds-chips', style: 'margin-top:10px;margin-bottom:0' },
-          el('button', { type: 'button', class: 'ds-chip' + (radarFilter === 'all' ? ' on' : ''), text: `전체 ${sm.total || 0}`, onclick: () => { radarFilter = 'all'; render(); } }),
-          el('button', { type: 'button', class: 'ds-chip' + (radarFilter === 'keep' ? ' on' : ''), text: `유지 ${sm.keep || 0}`, onclick: () => { radarFilter = 'keep'; render(); } }),
-          el('button', { type: 'button', class: 'ds-chip' + (radarFilter === 'watch' ? ' on' : ''), text: `관찰 ${sm.watch || 0}`, onclick: () => { radarFilter = 'watch'; render(); } }),
-          el('button', { type: 'button', class: 'ds-chip' + (radarFilter === 'prune' ? ' on' : ''), text: `정리 ${sm.prune || 0}`, onclick: () => { radarFilter = 'prune'; render(); } }),
-        ),
+        el('div', { class: 'ds-chips', style: 'margin-top:10px;margin-bottom:0' }, ...chipBtns),
       )
     );
+    if (cur === 'new' && red.length) {
+      const grid = el('div', { class: 'ds-radar-grid' });
+      for (const r of red) {
+        const good = (r.status_ko || '').includes('개선') || (r.status_ko || '').includes('통과') || (r.status_ko || '').includes('유효');
+        const cls = good ? 'ok' : 'warn';
+        grid.appendChild(
+          el('article', { class: 'ds-radar' },
+            el('div', { class: 'ds-radar-h' },
+              el('b', { text: r.name_ko }),
+              el('span', { class: 'ds-badge ' + cls, text: good ? '통과 후보' : '관찰' }),
+            ),
+            el('span', { class: 'ds-note', text: `통합: ${(r.merged_from || []).join(' · ')}` }),
+            r.key_stat ? el('div', { class: 'ds-radar-stat', text: r.key_stat }) : null,
+            r.basis_ko ? el('p', { class: 'ds-radar-p', text: '판단 근거: ' + r.basis_ko }) : null,
+            r.anti_drop_ko ? el('p', { class: 'ds-radar-p', text: '제거한 하락 원인: ' + r.anti_drop_ko }) : null,
+          )
+        );
+      }
+      wrap.appendChild(grid);
+      return wrap;
+    }
+    if (cur === 'causes' && causes.length) {
+      const box = el('section', { class: 'ds-card' },
+        el('div', { class: 'ds-sec-h' }, el('span', { text: '탐지 직후 하락 기여 원인 TOP (Train 분석)' }), el('span', { text: '반등해도 선행 -5%는 실패' })),
+        sc.drop_def_ko ? el('p', { class: 'ds-note', style: 'margin-bottom:8px', text: sc.drop_def_ko }) : null,
+      );
+      for (const c of causes) {
+        box.appendChild(
+          el('div', { class: 'ds-ai-row' },
+            el('div', { class: 'ds-ai-l' }, el('i', { class: 'ds-sdot bad', 'aria-hidden': 'true' }), el('b', { text: c.label_ko })),
+            el('span', { class: 'ds-ai-r', text: `실패율 ${c.dip5_in}% (+${c.delta_pp}%p · n=${c.n_in})` }),
+          )
+        );
+      }
+      wrap.appendChild(box);
+      return wrap;
+    }
     const grid = el('div', { class: 'ds-radar-grid' });
-    const rows = radarFilter === 'all' ? sc.items : sc.items.filter(x => x.verdict === radarFilter);
+    const rows = (cur === 'existing' || cur === 'all') ? sc.items : sc.items.filter(x => x.verdict === cur);
     for (const it of rows) {
       const cls = it.verdict === 'keep' ? 'ok' : (it.verdict === 'prune' ? 'bad' : 'warn');
       const vko = it.verdict_ko || (it.verdict === 'keep' ? '유지 추천' : (it.verdict === 'prune' ? '정리 추천' : '관찰 · 보류'));

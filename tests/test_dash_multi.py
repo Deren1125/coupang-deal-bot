@@ -22,8 +22,8 @@ from dealbot.config import Settings
 from dealbot.dashboard import multi, shell, webapp
 
 STATIC = webapp.STATIC_DIR
-MULTI_JS_MAX = 26 * 1024
-MULTI_JS_GZIP_MAX = 9 * 1024
+MULTI_JS_MAX = 30 * 1024
+MULTI_JS_GZIP_MAX = 10 * 1024
 MULTI_CSS_MAX = 14 * 1024
 
 
@@ -232,7 +232,7 @@ def test_system_metrics_and_radar_scorecard_helpers(tmp_path: Path) -> None:
              "verdict_ko": "유지 추천", "basis_ko": "신코인+추격 차단", "reason_ko": "MDD -59%", "metrics": {"key_stat": "평균 +4.81%"}},
         ],
     })
-    assert sc is not None and sc["summary"] == {"keep": 1, "watch": 0, "prune": 1, "total": 2}
+    assert sc is not None and sc["summary"] == {"keep": 1, "watch": 0, "prune": 1, "total": 2, "redesigned": 0}
 
 
 async def test_multi_graceful_fallback_when_repo_missing(settings: Settings, tmp_path: Path) -> None:
