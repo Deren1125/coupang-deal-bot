@@ -267,3 +267,86 @@ async def test_multi_static_assets_safe_and_in_budget(multi_bot) -> None:
     assert proc.returncode == 0, proc.stderr
     for word in ("큰 결정안", "세션 · 잠금", "최종 합의점", "승인", "보류", "Antigravity", "실시간 서버 현황", "레이더 성적표"):
         assert word in js
+
+
+def _commit_ops_board_file(repo: Path, rel: str, text: str, msg: str) -> None:
+    """ops-board 브랜치에만 파일 하나를 덧붙여 커밋 (main 작업 폴더 불변)."""
+    _git(repo, "checkout", "ops-board")
+    p = repo / rel
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(text, encoding="utf-8")
+    _git(repo, "add", rel)
+    _git(repo, "commit", "-m", msg)
+    _git(repo, "checkout", "main")
+
+
+async def test_ops_board_watch_extract_quiet_and_push_flow(multi_bot) -> None:
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    bot, repo = multi_bot
+    kst = ZoneInfo("Asia/Seoul")
+    day_ts = datetime(2026, 11, 30, 14, 0, tzinfo=kst).timestamp()
+    night_ts = datetime(2026, 12, 1, 2, 0, tzinfo=kst).timestamp()
+    morning_ts = datetime(2026, 12, 1, 8, 0, tzinfo=kst).timestamp()
+
+    assert multi.is_quiet_kst(day_ts) is False
+    assert multi.is_quiet_kst(night_ts) is True
+    assert multi.is_quiet_kst(morning_ts) is False
+
+    pushes: list[tuple[str, str, str, str]] = []
+
+    class FakeRouter:
+        def devices(self) -> list[dict[str, str]]:
+            return [{"id": "ipad-1"}]
+
+        async def push_event(self, title: str, body: str, *, url: str, tag: str) -> int:
+            pushes.append((title, body, url, tag))
+            return 1
+
+    bot.router = FakeRouter()
+    mh = bot.dashboard.api.multi
+
+    # 1) 첫 실행은 기준선(init)만 기록 → 부팅 스팸 0건
+    assert await mh.watch_tick(bot, now=day_ts) == "init"
+    assert pushes == []
+
+    # 2) 5분 미만 재호출 → 스킵
+    assert await mh.watch_tick(bot, now=day_ts + 60) is None
+
+    # 3) Antigravity 본인이 남긴 줄 → 무시(0건 푸시)
+    cur_board = _git(repo, "show", "ops-board:board.md")
+    ag_board = cur_board.replace(
+        "## 진행 중인 일\n",
+        "## 진행 중인 일\n- 11/30 14:05 [Antigravity→메인 7] 테스트 보고 — Antigravity\n",
+    )
+    _commit_ops_board_file(repo, "board.md", ag_board, "ag self line")
+    assert await mh.watch_tick(bot, now=day_ts + 360) == "idle"
+    assert pushes == []
+
+    # 4) 클로드(메인 7)가 Antigravity에게 새 답장 → 웹 푸시 1통 발송!
+    claude_board = ag_board.replace(
+        "## 진행 중인 일\n",
+        "## 진행 중인 일\n- 11/30 14:12 [메인 7→Antigravity] P-01 확인 완료, 다음 작업 논의해요\n",
+    )
+    _commit_ops_board_file(repo, "board.md", claude_board, "claude reply")
+    assert await mh.watch_tick(bot, now=day_ts + 720) == "pushed:1"
+    assert len(pushes) == 1
+    title, body, url, tag = pushes[0]
+    assert "클로드 새 글" in title and "메인 7" in body and url == multi.PAGE and tag == multi.WATCH_PUSH_TAG
+
+    # 5) 같은 커밋 재확인 → 중복 푸시 0건
+    assert await mh.watch_tick(bot, now=day_ts + 1080) == "idle"
+    assert len(pushes) == 1
+
+    # 6) 밤 무음 시간대(02:00 KST) 클로드 새 글 → quiet 보관, 아침 08:00 KST에 1통 전달!
+    night_board = claude_board.replace(
+        "## 진행 중인 일\n",
+        "## 진행 중인 일\n- 12/01 01:55 [쇼츠 총괄→Antigravity] P-03 검토 완료, 배포 진행합니다\n",
+    )
+    _commit_ops_board_file(repo, "board.md", night_board, "night claude reply")
+    assert await mh.watch_tick(bot, now=night_ts) == "quiet"
+    assert len(pushes) == 1
+    assert await mh.watch_tick(bot, now=morning_ts) == "pushed:1"
+    assert len(pushes) == 2 and "쇼츠 총괄" in pushes[1][1]
+

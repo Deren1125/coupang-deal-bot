@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import os
@@ -34,6 +35,17 @@ log = logging.getLogger(__name__)
 PAGE = "/dashboard/multi/"
 API = "/dashboard/api/multi/"
 KV_KEY = "multi:owner_decisions"
+KV_WATCH = "multi:watch_state"
+WATCH_EVERY_S = 300.0  # 5분마다 무료 파이썬 확인 (AI 토큰 0원)
+WATCH_PUSH_TAG = "ops-board-watch"
+WATCH_SEEN_MAX = 160
+WATCH_QUIET_START = (23, 0)
+WATCH_QUIET_END = (7, 30)
+_SELF_AUTHORS = frozenset({"antigravity", "ag 개발", "deren님", "주인"})
+_TO_AG_RE = re.compile(r"\[([^\]→]+)→\s*(?:Antigravity|AG\s*개발|AG)\s*\]")
+_SELF_LINE_RE = re.compile(
+    r"^\s*-\s*(?:\[끝[^\]]*\]\s*)?(?:\d{2}/\d{2}\s+[\dx:]+\s+)?(?:\[(?:Antigravity|AG\s*개발)→|(?:Antigravity|AG\s*개발):)|—\s*(?:Antigravity|AG\s*개발)\b"
+)
 OPS_REFS = ("refs/remotes/origin/ops-board", "ops-board")
 ID_RE = re.compile(r"^[A-Z][A-Z0-9]{0,7}-\d{1,4}$")
 DECISIONS = ("approved", "held", "reset")
@@ -606,6 +618,178 @@ class MultiHub:
             "synced": synced,
             "text": "저장하고 보드에 올렸어요" if synced else "대시보드에 저장했어요",
         }
+
+    def _load_watch_state(self) -> dict[str, Any]:
+        db = getattr(getattr(self.api, "bot", None), "db", None)
+        if db is None:
+            return {}
+        try:
+            raw = json.loads(db.kv_get(KV_WATCH) or "{}")
+        except (TypeError, ValueError):
+            return {}
+        return raw if isinstance(raw, dict) else {}
+
+    def _save_watch_state(self, state: dict[str, Any]) -> None:
+        db = getattr(getattr(self.api, "bot", None), "db", None)
+        if db is None:
+            return
+        db.kv_set(KV_WATCH, json.dumps(state, ensure_ascii=False, separators=(",", ":")))
+
+    async def watch_tick(self, bot: Any, *, now: float | None = None) -> str | None:
+        """5분마다 무료 파이썬으로 ops-board 변화를 확인해 클로드 새 글·결정 필요 시 웹 푸시 1통 전송 (AI 토큰 0원).
+        - 첫 실행은 기준선(init)만 저장해 부팅 스팸 0건.
+        - Antigravity 본인이 남긴 줄은 무시.
+        - 밤 23:00~07:30 KST 무음 시간대에는 pending 으로 보관했다가 아침 07:30 이후 전달."""
+        ts = float(self.clock() if now is None else now)
+        st = self._load_watch_state()
+        if ts - float(st.get("checked_at") or 0) < WATCH_EVERY_S:
+            return None
+        repo = self.repo_dir()
+        if repo is None:
+            return None
+
+        async with self._git_lock:
+            await self._maybe_fetch(repo, force=False)
+            ref, sha = await self._pick_ref(repo)
+            if not ref or not sha:
+                st["checked_at"] = ts
+                self._save_watch_state(st)
+                return None
+            last_sha = str(st.get("last_sha") or "")
+            need_read = (not st.get("init")) or (sha != last_sha)
+            board_md = await self._show_text(repo, ref, "board.md") if need_read else ""
+            p_doc = await self._show_json(repo, ref, "ag_hub/proposals.json") if need_read else {}
+
+        st["checked_at"] = ts
+        seen_list: list[str] = [x for x in (st.get("seen") or []) if isinstance(x, str)]
+        seen_set = set(seen_list)
+        pending: list[dict[str, str]] = [x for x in (st.get("pending") or []) if isinstance(x, dict) and x.get("fp")]
+
+        if not st.get("init"):
+            sigs = extract_watch_signals(board_md, p_doc)
+            st["init"] = True
+            st["last_sha"] = sha
+            st["seen"] = [s["fp"] for s in sigs][-WATCH_SEEN_MAX:]
+            st["pending"] = []
+            self._save_watch_state(st)
+            return "init"
+
+        if sha != last_sha:
+            sigs = extract_watch_signals(board_md, p_doc)
+            pend_fps = {x["fp"] for x in pending}
+            for s in sigs:
+                fp = s["fp"]
+                if fp not in seen_set:
+                    seen_set.add(fp)
+                    seen_list.append(fp)
+                    if fp not in pend_fps:
+                        pending.append(s)
+                        pend_fps.add(fp)
+            st["last_sha"] = sha
+            st["seen"] = seen_list[-WATCH_SEEN_MAX:]
+
+        if not pending:
+            st["pending"] = []
+            self._save_watch_state(st)
+            return "idle"
+
+        if is_quiet_kst(ts):
+            st["pending"] = pending[-12:]
+            self._save_watch_state(st)
+            return "quiet"
+
+        router = getattr(bot, "router", None)
+        if router is None:
+            st["pending"] = []
+            self._save_watch_state(st)
+            return "no_router"
+
+        first = pending[0]
+        extra = f" 외 {len(pending) - 1}건" if len(pending) > 1 else ""
+        title = "Deren Studio · 결정 필요" if first.get("kind") == "owner" else "Deren Studio · 클로드 새 글"
+        body = f"{first['who']}: {first['text'][:68]}{extra} — Deren Studio에서 확인"
+        has_devices = bool(router.devices()) if hasattr(router, "devices") else True
+        sent = 0
+        try:
+            sent = int(await router.push_event(title, body, url=PAGE, tag=WATCH_PUSH_TAG) or 0)
+        except Exception as e:  # noqa: BLE001
+            log.info("multi board watch push failed: %s", type(e).__name__)
+        if sent >= 1 or not has_devices:
+            st["pending"] = []
+            st["last_pushed_at"] = ts
+            self._save_watch_state(st)
+            return f"pushed:{sent}"
+        st["pending"] = pending[-12:]
+        self._save_watch_state(st)
+        return "retry"
+
+
+def is_quiet_kst(ts: float) -> bool:
+    """밤 23:00 ~ 아침 07:30 KST 는 알림 무음 시간대."""
+    dt = datetime.fromtimestamp(ts, KST)
+    hm = (dt.hour, dt.minute)
+    return hm >= WATCH_QUIET_START or hm < WATCH_QUIET_END
+
+
+def _fp(tag: str, text: str) -> str:
+    return hashlib.sha1(f"{tag}|{text}".encode()).hexdigest()[:12]
+
+
+def extract_watch_signals(board_md: str, p_doc: dict[str, Any]) -> list[dict[str, str]]:
+    """ops-board 의 board.md · proposals.json 에서 클로드 새 답장·주인 결정 필요 신호만 추출 (AI 토큰 0원)."""
+    out: list[dict[str, str]] = []
+    seen_local: set[str] = set()
+
+    def add(kind: str, who: str, text: str) -> None:
+        clean = _clip(text, 140)
+        if not clean:
+            return
+        fp = _fp(kind, f"{who}|{clean}")
+        if fp in seen_local:
+            return
+        seen_local.add(fp)
+        out.append({"fp": fp, "kind": kind, "who": _clip(who, 32), "text": clean})
+
+    section = ""
+    for raw in (board_md or "").splitlines():
+        line = raw.strip()
+        if line.startswith("## "):
+            section = line[3:].strip()
+            continue
+        if not line.startswith("- "):
+            continue
+        if not (section.startswith("진행 중인 일") or section.startswith("최근 소식")):
+            continue
+        if _SELF_LINE_RE.search(line):
+            continue
+        m_to = _TO_AG_RE.search(line)
+        if m_to:
+            sender = _clip(m_to.group(1), 28) or "클로드"
+            if sender.lower() not in _SELF_AUTHORS:
+                add("board", sender, line[2:])
+            continue
+        if "[넘김]" in line:
+            add("handoff", "오류 넘김", line[2:])
+
+    for raw in (p_doc.get("proposals") or []) if isinstance(p_doc, dict) else []:
+        if not isinstance(raw, dict):
+            continue
+        pid = _clip(raw.get("id"), 16)
+        status = _clip(raw.get("status"), 24)
+        owner_gate = _clip(raw.get("owner_gate"), 24)
+        if pid and owner_gate == "needed" and status not in ("done", "rejected"):
+            add("owner", "결정 필요", f"{pid} {_clip(raw.get('title'), 80)}")
+        for msg in raw.get("messages") or []:
+            if not isinstance(msg, dict):
+                continue
+            who = _clip(msg.get("who"), 32)
+            if not who or who.lower() in _SELF_AUTHORS:
+                continue
+            txt = _clip(msg.get("text"), 110)
+            if txt:
+                add("msg", who, f"{pid} · {txt}" if pid else txt)
+
+    return out
 
 
 def register(web: Any, api: Any, *, repo_dir: Path | None = None, clock: Any = time.time) -> MultiHub:

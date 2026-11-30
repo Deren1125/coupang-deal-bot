@@ -419,6 +419,12 @@ async def dashboard_loop(bot: DealBot, stop: asyncio.Event) -> None:
                 jpp.tick()
         except Exception as e:  # noqa: BLE001
             log.warning("jobprep failed: %s", type(e).__name__)
+        try:  # Deren Studio ops-board 무료 감시 (AI 토큰 0원 · 5분마다) → 클로드 새 글·결정 필요 시 웹 푸시 1통
+            mh = getattr(getattr(getattr(bot, "dashboard", None), "api", None), "multi", None)
+            if mh is not None:
+                await mh.watch_tick(bot)
+        except Exception as e:  # noqa: BLE001
+            log.warning("multi board watch failed: %s", type(e).__name__)
         await _sleep_or_stop(stop, 60)
 
 
