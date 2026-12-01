@@ -29,7 +29,7 @@ from dealbot.dashboard.actions import RateWindow
 
 log = logging.getLogger(__name__)
 
-VERSION = 2
+VERSION = 3
 PAGE = "/dashboard/shortcut/"
 USERSCRIPT_PATH = "/dashboard/shortcut/galaxy.user.js"
 API = "/dashboard/api/shortcut/"
@@ -63,12 +63,13 @@ DIET_MODES: dict[str, dict[str, Any]] = {
 _WD_KO = ("월", "화", "수", "목", "금", "토", "일")
 
 IPAD_STEPS: tuple[str, ...] = (
-    "아래 '단축어 코드 복사' 버튼을 누릅니다.",
-    "아이패드 '단축어' 앱 → 오른쪽 위 '+' → 동작 추가 → '웹페이지에서 JavaScript 실행'을 고릅니다.",
-    "기본 예시 코드를 모두 지우고 복사한 코드를 붙여 넣습니다.",
-    "단축어 이름을 '블로그 한 번에'로 저장하고, 위쪽 정보(i) → '공유 시트에서 보기'를 켭니다.",
-    "사파리에서 네이버 글쓰기 · 통계 · 이웃새글 · 내 발행 글을 열고 위쪽 공유 단추(↑) → '블로그 한 번에'를 누릅니다.",
-    "v2 추가: 작업이 끝나면 화면 아래에 '다음 화면 열기' 버튼이 떠서 주소 복사 없이 톡톡 이어갈 수 있고, 보호조치·보안문자 감지 시 24시간 자동 정지됩니다.",
+    "먼저 아이패드 '설정' 앱 → 앱 → 단축어 → 고급 → '웹페이지에서 JavaScript 실행 허용'을 켭니다 (최초 1회).",
+    "아래 '아이패드 단축어 코드 복사' 버튼을 누릅니다.",
+    "아이패드 '단축어' 앱 → 오른쪽 위 '+' → 위쪽 정보(i) → '공유 시트에서 보기'를 켠 뒤, 맨 위 '임의 항목 받기'를 눌러 'Safari 웹페이지'만 남깁니다.",
+    "동작 추가 → '웹페이지에서 JavaScript 실행'을 고르고, '웹페이지' 칸이 '단축어 입력'에 연결됐는지 확인합니다.",
+    "기본 예시 코드를 모두 지우고 복사한 코드를 붙여 넣은 뒤, 이름을 '블로그 한 번에'로 저장합니다.",
+    "사파리에서 네이버 PC 글쓰기(blog.naver.com/GoBlogWrite.naver) · 통계 · 이웃새글 · 내 발행 글을 열고 공유 단추(↑) → '블로그 한 번에'를 누릅니다.",
+    "v3 수정: 글쓰기·서이추 실행 시 단축어 시트를 바로 닫아 화면 먹통/타임아웃을 없앴고, Redirect=Write·에디터 감지 및 모바일 글쓰기 안내를 추가했습니다.",
 )
 
 GALAXY_STEPS: tuple[str, ...] = (
@@ -407,7 +408,7 @@ function scanWall() {
         }
       }
     }
-    const isArticle = !!document.querySelector('.se-main-container, #postViewArea, .se_component_wrap');
+    const isArticle = !!document.querySelector('.se-main-container, .se-content, #postViewArea, .se_component_wrap');
     if (!isArticle && document.body) {
       const bt = String(document.body.innerText || '').slice(0, 2500);
       for (const w of WALL_PHRASES) {
@@ -448,8 +449,8 @@ def build_shortcut_script(
     post_audit_key: str,
     include_autopub: bool = True,
 ) -> dict[str, Any]:
-    """iOS Apple 단축어 '웹페이지에서 JavaScript 실행' 용 자급형 통합 스크립트 v2.
-    원격 코드 실행(eval/new Function) 0건 · 5중 보호조치 방어선(24시간 잠금) · 다음 화면 원탭 안내 · completion() 보장."""
+    """iOS Apple 단축어 '웹페이지에서 JavaScript 실행' 용 자급형 통합 스크립트 v3.
+    원격 코드 실행(eval/new Function) 0건 · 5중 보호조치 방어선(24시간 잠금) · 다음 화면 원탭 안내 · 즉시 completion() 보장."""
     base = public_url.rstrip("/")
     if not _URL_OK.fullmatch(base):
         raise ValueError("bad public_url")
@@ -514,26 +515,45 @@ def build_shortcut_script(
         "  const getLockUntil = () => { try { return Number(localStorage.getItem(LOCK_KEY) || 0) || 0; } catch (e) { return 0; } };\n"
         "  const setLock24h = () => { try { localStorage.setItem(LOCK_KEY, String(Date.now() + WALL_MS)); } catch (e) {} };\n"
         "  const clearLock = () => { try { localStorage.removeItem(LOCK_KEY); } catch (e) {} };\n"
+        "  const allDocs = (w, o) => {\n"
+        "    o = o || [];\n"
+        "    try {\n"
+        "      const d = w.document;\n"
+        "      if (d && d.body) {\n"
+        "        o.push(d);\n"
+        "        for (const f of d.querySelectorAll('iframe,frame')) allDocs(f.contentWindow, o);\n"
+        "      }\n"
+        "    } catch (e) {}\n"
+        "    return o;\n"
+        "  };\n"
+        "  const uiDoc = () => allDocs(window).find(x => x.body && x.body.tagName !== 'FRAMESET') || D;\n"
+        "  const clearToast = () => {\n"
+        "    for (const d of allDocs(window)) {\n"
+        "      const t = d.getElementById('sb-sc-toast');\n"
+        "      if (t) t.remove();\n"
+        "    }\n"
+        "  };\n"
         "  const show = (msg, actions) => {\n"
         "    doneMsg = String(msg || doneMsg);\n"
-        "    let box = D.getElementById('sb-sc-toast');\n"
+        "    const UD = uiDoc();\n"
+        "    let box = UD.getElementById('sb-sc-toast');\n"
         "    if (!box) {\n"
-        "      box = D.createElement('div');\n"
+        "      box = UD.createElement('div');\n"
         "      box.id = 'sb-sc-toast';\n"
         "      box.style.cssText = 'position:fixed;left:10px;right:10px;bottom:14px;z-index:2147483647;padding:13px 14px;border-radius:14px;background:#14181f;color:#f3f4f6;border:1px solid #2e3542;font:14px/1.5 -apple-system,sans-serif;box-shadow:0 10px 28px rgba(0,0,0,.38)';\n"
-        "      (D.body || D.documentElement).appendChild(box);\n"
+        "      (UD.body || UD.documentElement).appendChild(box);\n"
         "    }\n"
         "    while (box.firstChild) box.removeChild(box.firstChild);\n"
-        "    const txt = D.createElement('div');\n"
+        "    const txt = UD.createElement('div');\n"
         "    txt.style.cssText = 'white-space:pre-line;margin-bottom:8px';\n"
         "    txt.textContent = doneMsg;\n"
         "    box.appendChild(txt);\n"
-        "    const row = D.createElement('div');\n"
+        "    const row = UD.createElement('div');\n"
         "    row.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px';\n"
         "    const list = Array.isArray(actions) ? actions.slice() : [];\n"
         "    list.push({ label: '닫기', fn: () => box.remove(), ghost: true });\n"
         "    for (const act of list) {\n"
-        "      const b = D.createElement('button');\n"
+        "      const b = UD.createElement('button');\n"
         "      b.type = 'button';\n"
         "      b.textContent = act.label;\n"
         "      b.style.cssText = act.ghost\n"
@@ -571,12 +591,24 @@ def build_shortcut_script(
         "      return;\n"
         "    }\n"
         "    const h = L.hostname, p = L.pathname;\n"
-        "    const isWrite = h === 'blog.naver.com' && /(postwrite|GoBlogWrite|PostWriteForm)/i.test(p + L.search);\n"
+        "    const writeRe = /(postwrite|GoBlogWrite|PostWriteForm|Redirect=Write)/i;\n"
+        "    const hasEditorDom = () => allDocs(window).some(d => { try { return !!d.querySelector('.se-content'); } catch (e) { return false; } });\n"
+        "    const isMobileWrite = h === 'm.blog.naver.com' && writeRe.test(p + L.search);\n"
+        "    const isWrite = h === 'blog.naver.com' && (writeRe.test(p + L.search) || hasEditorDom());\n"
         "    const isStat = /(^|\\.)stat\\.naver\\.com$/.test(h) || h === 'admin.blog.naver.com' || (/(^|\\.)blog\\.naver\\.com$/.test(h) && /\\/(stats?|statistics?)(\\/|$|\\.naver)/i.test(p));\n"
         "    const mPost = /(^|\\.)blog\\.naver\\.com$/.test(h) && (p.match(/^\\/([A-Za-z0-9_-]+)\\/(\\d{4,20})(?:\\/|$)/) || (/PostView\\.naver/i.test(p) && new URLSearchParams(L.search).get('logNo') ? [null, new URLSearchParams(L.search).get('blogId'), new URLSearchParams(L.search).get('logNo')] : null));\n"
-        "    if (isWrite) {\n"
-        "      await runAutopub();\n"
-        "      doneMsg = '하루치 한 번에 실행됨';\n"
+        "    if (isMobileWrite) {\n"
+        "      show(\n"
+        "        '모바일 글쓰기 화면이에요 — 발행은 PC 글쓰기 화면에서 진행합니다.\\n아래 버튼을 눌러 PC 글쓰기 화면을 연 뒤 다시 공유 단추(↑) → 블로그 한 번에를 눌러 주세요.',\n"
+        "        [{ label: 'PC 글쓰기 열기', href: URL_WRITE }]\n"
+        "      );\n"
+        "    } else if (isWrite) {\n"
+        "      show('하루치 한 번에 시작 중… 잠시만 기다려 주세요.');\n"
+        "      doneMsg = '하루치 한 번에 시작됨';\n"
+        "      setTimeout(() => {\n"
+        "        clearToast();\n"
+        "        void runAutopub().catch(e => show('하루치 한 번에 오류: ' + String((e && e.message) || e).slice(0, 140)));\n"
+        "      }, 80);\n"
         "    } else if (mPost && isOurBlogId(mPost[1])) {\n"
         "      const msg = await runPostAudit(CFG);\n"
         "      show(msg, [{ label: '글쓰기 열기', href: URL_WRITE }, { label: '내 통계 열기', href: URL_STAT }]);\n"
@@ -588,16 +620,20 @@ def build_shortcut_script(
         "          [{ label: '글쓰기 열기(발행만)', href: URL_WRITE }]\n"
         "        );\n"
         "      } else {\n"
-        "        await runOne();\n"
-        "        const postWall = scanWall();\n"
-        "        if (postWall) {\n"
-        "          setLock24h();\n"
-        "          show('실행 중 보안·제한 안내 감지(' + postWall + ') → 24시간 안전 잠금했어요.');\n"
-        "        } else if (isStat) {\n"
-        "          doneMsg = '통계 전송 완료 · 이웃새글로 이동하면 공유 단추 한 번 더 눌러 주세요';\n"
-        "        } else {\n"
-        "          show('댓글·서이추 실행 완료 ✓\\n글 발행이 남았다면 아래 버튼으로 글쓰기 화면을 여세요.', [{ label: '글쓰기 열기', href: URL_WRITE }]);\n"
-        "        }\n"
+        "        show(isStat ? '통계 전송 시작 중…' : '댓글·서이추 시작 중…');\n"
+        "        doneMsg = isStat ? '통계 전송 시작됨' : '댓글·서이추 시작됨';\n"
+        "        setTimeout(() => {\n"
+        "          clearToast();\n"
+        "          void runOne().then(() => {\n"
+        "            const postWall = scanWall();\n"
+        "            if (postWall) {\n"
+        "              setLock24h();\n"
+        "              show('실행 중 보안·제한 안내 감지(' + postWall + ') → 24시간 안전 잠금했어요.');\n"
+        "            } else if (!isStat) {\n"
+        "              show('댓글·서이추 실행 완료 ✓\\n글 발행이 남았다면 아래 버튼으로 글쓰기 화면을 여세요.', [{ label: '글쓰기 열기', href: URL_WRITE }]);\n"
+        "            }\n"
+        "          }).catch(e => show('단축어 오류: ' + String((e && e.message) || e).slice(0, 140)));\n"
+        "        }, 80);\n"
         "      }\n"
         "    } else {\n"
         "      show(\n"

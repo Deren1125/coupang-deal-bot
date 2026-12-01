@@ -68,11 +68,14 @@ def test_build_shortcut_script_is_valid_js_without_eval(tmp_path: Path) -> None:
         post_audit_key=shortcut.audit_key(db),
     )
     js = bundle["script"]
-    assert bundle["version"] == shortcut.VERSION == 2
+    assert bundle["version"] == shortcut.VERSION == 3
     assert len(bundle["sha256"]) == 12
     assert "eval(" not in js and "new Function" not in js
     assert "innerHTML" not in Path(shortcut.__file__).read_text(encoding="utf-8")
     assert "completion(" in js
+    assert "await runAutopub()" not in js and "await runOne()" not in js
+    assert "Redirect=Write" in js and "hasEditorDom" in js and "isMobileWrite" in js
+    assert "uiDoc" in js and "FRAMESET" in js and "clearToast" in js
     assert "scanWall()" in js and "WALL_MS" in js
     assert "/dashboard/api/post_audit_snapshot" in js
     assert "/dashboard/api/shortcut/diet_check" in js
