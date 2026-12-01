@@ -779,6 +779,16 @@ def _blog(form: dict[str, str]) -> str:
     return b
 
 
+def _stale_list_text(rv: Any) -> str:
+    """오늘 목록이 아닐 때 왜 없는지 날짜·경과분을 같이 알린다 (12/01 — 대시보드에 어제 목록이 보이는 상황 구분)."""
+    if isinstance(rv, dict) and isinstance(rv.get("day"), str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", rv["day"]):
+        mmdd = f"{int(rv['day'][5:7])}/{int(rv['day'][8:10])}"
+        age = rv.get("age_min")
+        age_s = f" · {age}분 전 기록" if isinstance(age, int) and age >= 15 else ""
+        return f"오늘 할 일 목록이 아직 없어요 (지금은 {mmdd} 목록{age_s}) — 잠시 뒤 다시 눌러 주세요"
+    return "오늘 할 일 목록이 아직 없어요 (블로그 목록 수신 전) — 잠시 뒤 다시 눌러 주세요"
+
+
 def act(db: Any, form: dict[str, str], *, tz: ZoneInfo, now: float | None = None, rv: Any = None, rng: Any = random,
         pub: dict[str, Any] | None = None) -> dict[str, Any]:
     """책갈피가 보낸 폼 하나 (데이터만 — 코드는 내려 주지 않음). rv = routine.view() 값 (호출하는 쪽이 열쇠를 본 뒤 읽어 넘김).
@@ -797,7 +807,7 @@ def act(db: Any, form: dict[str, str], *, tz: ZoneInfo, now: float | None = None
         if not rows:
             fresh = isinstance(rv, dict) and rv.get("today")
             return {"ok": True, "next": None, "left": 0, "wait": 0,
-                    "text": f"{name}: 지금 올릴 준비된 글이 없어요" if fresh else "오늘 할 일 목록이 아직 없어요 — 잠시 뒤 다시 눌러 주세요"}
+                    "text": f"{name}: 지금 올릴 준비된 글이 없어요" if fresh else _stale_list_text(rv)}
         if n >= RUN_MAX:
             return {"ok": True, "next": None, "left": len(rows), "wait": 0,
                     "text": f"{name}: 한 번에 {RUN_MAX}편까지만 올려요 (남은 글 {len(rows)}) — {int(RUN_IDLE_S // 60)}분쯤 뒤에 다시 눌러 주세요"}

@@ -316,10 +316,12 @@ def test_run_cap_weekends_are_normal_days_and_protection_cooldown(bot: DealBot, 
     ts = at(bot, sat, "10:00")
     q = _go(bot, ts, a="next", b="finance")
     assert "weekend" not in q and q["next"] is None  # (드라마는 올릴 글이 없음 — 주말 막이 없음)
-    # 오늘 목록이 아니면 아무것도 주지 않음
+    # 오늘 목록이 아니면 아무것도 주지 않음 + 지금 목록 날짜를 함께 안내 (12/01)
     with_routine(tmp_path, {**rows, "day": "2026-11-17"})
     q = _go(bot, at(bot, "2026-11-19", "12:00"), a="next", b="finance")
-    assert q["next"] is None and q["text"].startswith("오늘 할 일 목록이 아직 없어요")
+    assert q["next"] is None and q["text"].startswith("오늘 할 일 목록이 아직 없어요") and "11/17 목록" in q["text"]
+    q_none = autopub.act(bot.db, {"k": autopub.key(bot.db), "a": "next", "b": "finance"}, tz=TZ, now=at(bot, "2026-11-19", "12:00"), rv=None)
+    assert q_none["next"] is None and q_none["text"].startswith("오늘 할 일 목록이 아직 없어요") and "수신 전" in q_none["text"]
 
 
 # ---------------------------------------------------------------- 3) 대시보드
