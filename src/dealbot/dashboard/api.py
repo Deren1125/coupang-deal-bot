@@ -317,7 +317,7 @@ class DashApi:
         web.route(f"{API}/writebm", self.writebm)
         web.route_post(f"{API}/write_act", self.write_act, max_body=4000, with_headers=True, cross_site=True)
         web.route(f"{API}/autopub", self.autopub)
-        web.route_post(f"{API}/autopub_act", self.autopub_act, max_body=4000, with_headers=True, cross_site=True)
+        web.route_post(f"{API}/autopub_act", self.autopub_act, max_body=24000, with_headers=True, cross_site=True)
         web.route(f"{API}/deal/hot", self.deal_hot)
         web.route(f"{API}/deal/find", self.deal_find)
         web.route(f"{API}/stats.html", self.stats_html)

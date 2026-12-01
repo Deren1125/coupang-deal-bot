@@ -68,7 +68,7 @@ def test_build_shortcut_script_is_valid_js_without_eval(tmp_path: Path) -> None:
         post_audit_key=shortcut.audit_key(db),
     )
     js = bundle["script"]
-    assert bundle["version"] == shortcut.VERSION == 3
+    assert bundle["version"] == shortcut.VERSION == 4
     assert len(bundle["sha256"]) == 12
     assert "eval(" not in js and "new Function" not in js
     assert "innerHTML" not in Path(shortcut.__file__).read_text(encoding="utf-8")
@@ -290,3 +290,23 @@ def test_shortcut_and_chrome_ext_hygiene_and_syntax() -> None:
         assert not re.search(r"duck" r"dns|ng" r"rok|trycloud" r"flare|sk-" r"ant-|gh" r"p_", code, re.I)
         proc = subprocess.run(["node", "--check", str(p)], capture_output=True, text=True, check=False)
         assert proc.returncode == 0, f"{rel}: {proc.stderr}"
+
+
+async def test_autopub_act_accepts_large_calendar_diagnostic(sc_bot) -> None:
+    """실제 달력 진단(a=dg, URL 인코딩 후 12KB 안팎)이 413으로 버려지지 않고 저장돼야 함 (v4)."""
+    bot, _ = sc_bot
+    anon = {":peer": "127.0.0.1", "x-forwarded-for": "203.0.113.9"}
+    dg_payload = "@2026-12-02T09:50,true,2026. 12. 01,null,false,INPUT.input_date__x|B" + ("<div class='cal'>1</div>" * 240)
+    form = urllib.parse.urlencode({"k": autopub.key(bot.db), "b": "issue", "a": "dg", "n": dg_payload}).encode("utf-8")
+    assert 8000 < len(form) < 20000
+    res = await bot.web.dispatch(
+        "POST",
+        "/dashboard/api/autopub_act",
+        {**anon, "origin": "https://blog.naver.com", "content-type": "application/x-www-form-urlencoded"},
+        form,
+    )
+    assert res[0] == 200, res
+    saved = json.loads(bot.db.kv_get(autopub.KV_DG) or "[]")
+    assert isinstance(saved, list) and saved and "INPUT.input_date__x" in str(saved[-1])
+
+

@@ -380,44 +380,42 @@ const bookIn = async at => {
       const cal = () => {
         const N = [...vs()], n = N.filter(e => !pre.has(e)), L = (n.some(dn) || !F ? n : N).filter(e => e.childElementCount < 2 && !e.closest('.se-content') && dn(e)), ds = L.filter(e => !L.some(o => o !== e && e.contains(o)));
         let b, a;
-        for (const one of ds.filter(e => dn(e) === 1)) for (let c = one, k = 0; c && k < 6; k++, c = c.parentElement) { const x = ds.filter(e => c.contains(e)); if (new Set(x.map(dn)).size > 27) { if (!b || b[1].contains(c)) b = [x, c]; break; } }
-        for (let h = b && b[1], j = 0; h && j < 5 && !b[2]; j++, h = h.parentElement) b[2] = (a = /(20\d\d)\D{1,3}([01]?\d)(?!\d)/.exec(T(h).replace(j ? T(b[1]) : '', ''))) && a[1] * 12 + a[2] * 1;
+        for (const one of ds.filter(e => dn(e) === 1)) for (let c = one, k = 0; c && k < 6; k++, c = c.parentNode) { const x = ds.filter(e => c.contains(e)); if (new Set(x.map(dn)).size > 27) { if (!b || b[1].contains(c)) b = [x, c]; break; } }
+        for (let h = b && b[1], j = 0; h && j < 5 && !b[2]; j++, h = h.parentNode) b[2] = (a = /(20\d\d)\D{1,6}([01]?\d)(?!\d)/.exec(T(h).replace(j ? T(b[1]) : '', ''))) && a[1] * 12 + a[2] * 1;
         return b;
       };
       // 그 날을 통째로 적은 이름(aria-label·data-date 등 '2026-11-27' '20261127' '2026년 11월 27일' '11월 27일' 'November 27th')이 붙은 칸을 먼저 — 없으면 그 달일 때만 숫자 글자
       const K = new RegExp(y + '\\D{0,3}0?' + mo + '\\D{0,3}0?' + d + '(?!\\d)|' + mo + '월\\s?' + d + '일|' + new Date(y, mo - 1).toLocaleString('en', {month: 'long'}) + '\\s' + d + '(?!\\d)');
       // 고를 수 없는 날(지난날·다른 달·막힌 날)은 그 칸·감싼 칸 이름에 other·disabled·outside·unselectable (aria-disabled=false 는 빼고)
-      const bad = x => x.disabled || /other|disabled|outside|unselect/i.test(((x.closest('td,[role=gridcell]') || x).outerHTML + x.parentElement.className).replace(/aria-disabled=.false./g, ''));
+      const bad = x => x.disabled || /other|disabled|outside|unselect/i.test(((x.closest('td,[role=gridcell]') || x).outerHTML + x.parentNode.className).replace(/aria-disabled=.false./g, ''));
       const tc = e => e.tagName + '.' + e.getAttribute('class') + (e.getAttribute('aria-label') || '');
       let c, ok = 0, ic, F;
       try {
-        // 날짜 칸을 눌러도 안 뜨면 둘레(세 겹 위까지)의 달력 단추(이름·aria·data-click-area 에 calendar·date·picker·달력) · 없으면 날짜 칸을 한 번 더
+        // 날짜 칸 포커스만으로 달력이 열리면 다시 눌러 닫지 않음 · 안 뜨면 날짜 칸 → 둘레 달력 단추 순으로
         for (let k = 0; !c && k < 2; k++) {
-          D_ = sels()[2];
-          for (let p = D_, j = 0; k && !ic && j < 3; j++) ic = qa(p = p.parentElement, 'button,i,span,[role=button]').find(e => !e.contains(D_) && seen(e) && /calendar|date|picker|달력/i.test(tc(e) + e.getAttribute('data-click-area')));
+          s = sels(); if (s) D_ = s[2];
+          for (let p = D_, j = 0; k && !ic && j < 3; j++) ic = qa(p = p.parentNode, 'button,i,span,[role=button]').find(e => !e.contains(D_) && seen(e) && /calendar|date|picker|달력/i.test(tc(e) + e.getAttribute('data-click-area')));
           D_.focus();
-          await tap(ic || D_);
-          F = k;
-          c = await wait(cal, 2500);
+          if (k || (await S(250), !(c = cal()))) { await tap(ic || D_); F = k; c = await wait(cal, 2500); }
         }
         for (let k = 0; ; k++) {
-          const hit = qa(c[1], '*').find(e => T(e) == d && !bad(e) && K.test([...e.attributes].map(a => a.value))), pl = c[0].filter(e => c[2] === ym && dn(e) === d && !bad(e));
+          const m0 = c[2] || !k && (ymd(D_) - 1) / 31 | 0, hit = qa(c[1], '*').find(e => T(e) == d && !bad(e) && K.test([...e.attributes].map(a => a.value))), pl = c[0].filter(e => m0 === ym && dn(e) === d && !bad(e));
           if (hit || pl[0]) { await tap(hit || pl[d < 15 ? 0 : pl.length - 1]); break; }
           // 다음 달 단추 (달력에서 다섯 겹 위까지 · 이름·aria 에 next·다음) — 두 번까지 · 달을 못 읽은 달력(영어 머리 'November 2026' 등)도 이름 붙은 칸을 찾아 넘김 (숫자 글자로는 누르지 않음)
-          if (c[2] >= ym || k > 1) throw 0;
+          if (m0 >= ym || k > 1) throw 0;
           let nb, was_ = c[1].outerHTML;
-          for (let h = c[1], j = 0; h && !nb && j < 5; j++, h = h.parentElement) nb = qa(h, 'button,a,[role=button]').find(e => seen(e) && /next|다음/i.test(e.outerHTML));
+          for (let h = c[1], j = 0; h && !nb && j < 5; j++, h = h.parentNode) nb = qa(h, 'button,a,[role=button]').find(e => seen(e) && /next|다음/i.test(e.outerHTML));
           await tap(nb);
           c = await wait(() => { const x = cal(); return x && x[1].outerHTML !== was_ && x; }, 2000);
         }
         ok = await wait(() => (s = sels()) && ymd(s[2]) === want, 2500);
       } catch (e) {}
       // v14: 손으로 쓰는 날짜 칸 길(v9)은 뺌 — 실제 발행창 날짜 칸은 읽기 전용 (주소를 짧게)
-      D_ = sels()[2];
+      s = sels(); if (s) D_ = s[2];
       // v14: 못 했으면 R.dg 에 (하루치가 대시보드로 보냄 · 글 없음 — 열 자 넘는 글은 ~ · 주소·style·d 는 뺌): 날짜 칸 이름 · (v15: 11/27 날짜 고르기가 돼서 A 세 겹 위·C 이름 칸 60개는 뺌) · B 누른 뒤 새로 보인 것 6,000자 (주소·style·svg d·빈칸은 대시보드가 지움)
       if (!ok) {
         const nw = [...vs()].filter(e => !pre.has(e)), cl = h => h.replace(/>[^<]{10,}</g, '>~<');
-        R.dg = [at, D_.readOnly, D_.value, c && c[2], !!ic, tc(D_)] + '|B' + cl(nw.filter(e => !nw.includes(e.parentElement)).map(e => e.outerHTML).join('')).slice(0, 6000);
+        R.dg = [at, D_.readOnly, D_.value, c && c[2], !!ic, tc(D_)] + '|B' + cl(nw.filter(e => !nw.includes(e.parentNode)).map(e => e.outerHTML).join('')).slice(0, 6000);
         throw 0;
       } [H, M] = s;
       why = '칸 못 찾음';
