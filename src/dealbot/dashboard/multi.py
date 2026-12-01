@@ -36,8 +36,13 @@ PAGE = "/dashboard/multi/"
 API = "/dashboard/api/multi/"
 KV_KEY = "multi:owner_decisions"
 KV_WATCH = "multi:watch_state"
+KV_CLAUDE_LIMIT = "multi:claude_limit_watch"
 WATCH_EVERY_S = 300.0  # 5분마다 무료 파이썬 확인 (AI 토큰 0원)
 WATCH_PUSH_TAG = "ops-board-watch"
+CLAUDE_LIMIT_PUSH_TAG = "claude-limit-backup"
+CLAUDE_LIMIT_UTIL_PCT = 88
+CLAUDE_LIMIT_TITLE = "클로드 한도 임박/휴식"
+CLAUDE_LIMIT_BODY = "클로드 한도 임박/휴식 — 창 1(Antigravity)에 '오늘 블로그 글 써줘' 하시면 ag-drafts로 바로 채워드려요"
 WATCH_SEEN_MAX = 160
 WATCH_QUIET_START = (23, 0)
 WATCH_QUIET_END = (7, 30)
@@ -635,8 +640,102 @@ class MultiHub:
             return
         db.kv_set(KV_WATCH, json.dumps(state, ensure_ascii=False, separators=(",", ":")))
 
+    def _load_claude_limit_state(self) -> dict[str, Any]:
+        db = getattr(getattr(self.api, "bot", None), "db", None)
+        if db is None:
+            return {}
+        try:
+            raw = json.loads(db.kv_get(KV_CLAUDE_LIMIT) or "{}")
+        except (TypeError, ValueError):
+            return {}
+        return raw if isinstance(raw, dict) else {}
+
+    def _save_claude_limit_state(self, state: dict[str, Any]) -> None:
+        db = getattr(getattr(self.api, "bot", None), "db", None)
+        if db is None:
+            return
+        db.kv_set(KV_CLAUDE_LIMIT, json.dumps(state, ensure_ascii=False, separators=(",", ":")))
+
+    def _load_blogauto_metrics(self) -> dict[str, Any]:
+        """blogauto.json 읽기 전용 로드 (AI 토큰·네트워크 0원)."""
+        settings = getattr(getattr(self.api, "bot", None), "settings", None)
+        dash = getattr(settings, "dashboard", None)
+        raw_path = getattr(dash, "blogauto_metrics_path", "") or ""
+        if not raw_path:
+            return {}
+        p = Path(os.path.expanduser(str(raw_path)))
+        try:
+            if not p.is_file() or p.stat().st_size > 4_000_000:
+                return {}
+            data = json.loads(p.read_text(encoding="utf-8", errors="replace"))
+        except (OSError, ValueError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    async def check_claude_limit_push(
+        self,
+        bot: Any,
+        *,
+        now: float | None = None,
+        metrics_doc: dict[str, Any] | None = None,
+    ) -> str:
+        """blogauto.json 의 ai_cost(주간 사용률 >=88% 또는 클로드 구독 rest) 감지 시 한도 창당 1통 웹 푸시.
+        - 밤 23:00~07:30 KST 무음 시간대에는 pending 보관 후 아침 07:30 이후 전달.
+        - 같은 한도 창(resets_at / limit_until)에서는 최대 1통만 전송(중복 방지)."""
+        ts = float(self.clock() if now is None else now)
+        st = self._load_claude_limit_state()
+        sent_windows: list[str] = [x for x in (st.get("sent_windows") or []) if isinstance(x, str)]
+        sent_set = set(sent_windows)
+        pending = st.get("pending") if isinstance(st.get("pending"), dict) and st["pending"].get("window_key") else None
+
+        doc = self._load_blogauto_metrics() if metrics_doc is None else metrics_doc
+        sig = extract_claude_limit_signal(doc, ts)
+        if sig is not None and sig["window_key"] not in sent_set:
+            pending = sig
+
+        if not pending or pending["window_key"] in sent_set:
+            if st.get("pending") is not None:
+                st["pending"] = None
+                self._save_claude_limit_state(st)
+            return "idle"
+
+        if is_quiet_kst(ts):
+            st["pending"] = pending
+            st["sent_windows"] = sent_windows[-24:]
+            self._save_claude_limit_state(st)
+            return "quiet"
+
+        router = getattr(bot, "router", None)
+        if router is None:
+            st["pending"] = None
+            self._save_claude_limit_state(st)
+            return "no_router"
+
+        has_devices = bool(router.devices()) if hasattr(router, "devices") else True
+        sent = 0
+        try:
+            sent = int(await router.push_event(
+                CLAUDE_LIMIT_TITLE,
+                CLAUDE_LIMIT_BODY,
+                url=PAGE,
+                tag=CLAUDE_LIMIT_PUSH_TAG,
+            ) or 0)
+        except Exception as e:  # noqa: BLE001
+            log.info("claude limit push failed: %s", type(e).__name__)
+        if sent >= 1 or not has_devices:
+            sent_windows.append(str(pending["window_key"]))
+            st["sent_windows"] = sent_windows[-24:]
+            st["pending"] = None
+            st["last_pushed_at"] = ts
+            self._save_claude_limit_state(st)
+            return f"pushed:{sent}"
+        st["pending"] = pending
+        st["sent_windows"] = sent_windows[-24:]
+        self._save_claude_limit_state(st)
+        return "retry"
+
     async def watch_tick(self, bot: Any, *, now: float | None = None) -> str | None:
-        """5분마다 무료 파이썬으로 ops-board 변화를 확인해 클로드 새 글·결정 필요 시 웹 푸시 1통 전송 (AI 토큰 0원).
+        """5분마다 무료 파이썬으로 ops-board 변화 + blogauto.json 클로드 한도를 확인해 웹 푸시 전송 (AI 토큰 0원).
         - 첫 실행은 기준선(init)만 저장해 부팅 스팸 0건.
         - Antigravity 본인이 남긴 줄은 무시.
         - 밤 23:00~07:30 KST 무음 시간대에는 pending 으로 보관했다가 아침 07:30 이후 전달."""
@@ -644,8 +743,16 @@ class MultiHub:
         st = self._load_watch_state()
         if ts - float(st.get("checked_at") or 0) < WATCH_EVERY_S:
             return None
+
+        try:
+            await self.check_claude_limit_push(bot, now=ts)
+        except Exception as e:  # noqa: BLE001
+            log.info("claude limit watch check skipped: %s", type(e).__name__)
+
         repo = self.repo_dir()
         if repo is None:
+            st["checked_at"] = ts
+            self._save_watch_state(st)
             return None
 
         async with self._git_lock:
@@ -729,6 +836,128 @@ def is_quiet_kst(ts: float) -> bool:
     dt = datetime.fromtimestamp(ts, KST)
     hm = (dt.hour, dt.minute)
     return hm >= WATCH_QUIET_START or hm < WATCH_QUIET_END
+
+
+_PCT_RE = re.compile(r"(\d+(?:\.\d+)?)\s*%")
+_RESET_LABEL_RE = re.compile(r"풀림\s*([0-9/\-:T ]{5,19})")
+_ISO_DT_RE = re.compile(r"(20\d{2}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2})?)")
+_MD_HM_RE = re.compile(r"(\d{2})-(\d{2})[T ](\d{2}):(\d{2})")
+
+
+def _parse_kst_dt(raw: Any, ref_dt: datetime) -> datetime | None:
+    s = str(raw or "").strip()
+    if not s:
+        return None
+    if m := _ISO_DT_RE.search(s):
+        try:
+            dt = datetime.fromisoformat(m.group(1).replace(" ", "T"))
+            return dt.replace(tzinfo=KST) if dt.tzinfo is None else dt.astimezone(KST)
+        except ValueError:
+            pass
+    if m := _MD_HM_RE.search(s):
+        month, day, hour, minute = (int(m.group(i)) for i in range(1, 5))
+        year = ref_dt.year
+        if ref_dt.month == 12 and month == 1:
+            year += 1
+        elif ref_dt.month == 1 and month == 12:
+            year -= 1
+        try:
+            return datetime(year, month, day, hour, minute, tzinfo=KST)
+        except ValueError:
+            return None
+    return None
+
+
+def _extract_util_pct(ac: dict[str, Any]) -> tuple[float | None, str]:
+    """ai_cost 에서 주간 사용률(%)과 reset 표기 문자열을 추출한다."""
+    pct: float | None = None
+    reset_label = ""
+    raw_week = ac.get("account_week_util_pct")
+    if isinstance(raw_week, (int, float)) and not isinstance(raw_week, bool):
+        pct = float(raw_week)
+    au = ac.get("account_util")
+    if isinstance(au, (int, float)) and not isinstance(au, bool):
+        val = float(au)
+        cand = val * 100.0 if 0.0 <= val <= 1.0 else val
+        pct = cand if pct is None else max(pct, cand)
+    elif isinstance(au, dict):
+        for key in ("seven_day", "week", "seven_day_sonnet", "seven_day_opus"):
+            v = au.get(key)
+            if v is None:
+                continue
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                val = float(v)
+                cand = val * 100.0 if 0.0 <= val <= 1.0 else val
+                pct = cand if pct is None else max(pct, cand)
+            elif isinstance(v, str):
+                if m := _PCT_RE.search(v):
+                    cand = float(m.group(1))
+                    pct = cand if pct is None else max(pct, cand)
+                if not reset_label and (rm := _RESET_LABEL_RE.search(v)):
+                    reset_label = rm.group(1).strip()
+    return pct, reset_label
+
+
+def extract_claude_limit_signal(metrics_doc: dict[str, Any] | None, now_ts: float) -> dict[str, Any] | None:
+    """blogauto.json 의 `ai_cost` 에서 클로드 한도 임박(>=88%) 또는 휴식(rest/limit_hits) 신호를 추출 (AI 토큰 0원)."""
+    if not isinstance(metrics_doc, dict):
+        return None
+    ac = metrics_doc.get("ai_cost")
+    if not isinstance(ac, dict):
+        return None
+    now_dt = datetime.fromtimestamp(now_ts, KST)
+    util_pct, reset_label = _extract_util_pct(ac)
+
+    resting = bool(ac.get("cli_resting") is True)
+    active_until_dt: datetime | None = None
+
+    lim_dt = _parse_kst_dt(ac.get("limit_until"), now_dt)
+    if lim_dt is not None and lim_dt > now_dt:
+        resting = True
+        active_until_dt = lim_dt
+
+    snap_try = ac.get("snap_try")
+    if isinstance(snap_try, dict) and str(snap_try.get("result") or "").strip().lower() == "rest":
+        st_dt = _parse_kst_dt(snap_try.get("at"), now_dt)
+        if st_dt is None or abs((now_dt - st_dt).total_seconds()) <= 86400:
+            resting = True
+
+    hits = ac.get("limit_hits")
+    if isinstance(hits, list):
+        for h in hits:
+            dt: datetime | None = None
+            if isinstance(h, dict):
+                dt = _parse_kst_dt(h.get("until"), now_dt)
+            elif isinstance(h, str) and "풀림" in h:
+                after = h.split("풀림", 1)[1]
+                dt = _parse_kst_dt(after, now_dt)
+            if dt is not None and dt > now_dt:
+                resting = True
+                if active_until_dt is None or dt > active_until_dt:
+                    active_until_dt = dt
+
+    is_high = util_pct is not None and util_pct >= CLAUDE_LIMIT_UTIL_PCT
+    if not is_high and not resting:
+        return None
+
+    resets_at = ac.get("resets_at")
+    if isinstance(resets_at, (int, float)) and not isinstance(resets_at, bool) and int(resets_at) > 0:
+        window_key = f"reset:{int(resets_at)}"
+    elif reset_label:
+        window_key = f"util:{reset_label}"
+    elif active_until_dt is not None:
+        window_key = f"until:{active_until_dt.strftime('%Y-%m-%dT%H:%M')}"
+    else:
+        iso = now_dt.isocalendar()
+        window_key = f"week:{iso.year}-W{iso.week:02d}"
+
+    return {
+        "window_key": window_key,
+        "reason": "rest" if resting else "util",
+        "util_pct": round(util_pct, 1) if util_pct is not None else None,
+        "resting": resting,
+        "until": active_until_dt.isoformat(timespec="minutes") if active_until_dt is not None else "",
+    }
 
 
 def _fp(tag: str, text: str) -> str:
