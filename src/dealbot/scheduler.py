@@ -395,6 +395,12 @@ async def dashboard_loop(bot: DealBot, stop: asyncio.Event) -> None:
             await stats_remind.check(bot)
         except Exception as e:  # noqa: BLE001
             log.warning("stats reminder failed: %s", type(e).__name__)
+        try:  # 내일 올릴 글 모두 준비 완료 저녁 앱 알림 — 20:00~23:30 하루 한 번 (주인 12/02 — notify/night_ready)
+            from dealbot.notify import night_ready
+
+            await night_ready.check(bot)
+        except Exception as e:  # noqa: BLE001
+            log.warning("night ready alert failed: %s", type(e).__name__)
         try:  # 오늘 X 글 · 큰 사건 바로 알림 (주인 11/15 — dashboard/xtoday.py): 뒤에서 돌림 (AI 초안이 몇 분 걸려도 이 루프는 그대로)
             xt = getattr(getattr(getattr(bot, "dashboard", None), "api", None), "xtoday", None)
             if xt is not None:
