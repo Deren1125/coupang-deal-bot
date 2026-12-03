@@ -68,7 +68,7 @@ def test_build_shortcut_script_is_valid_js_without_eval(tmp_path: Path) -> None:
         post_audit_key=shortcut.audit_key(db),
     )
     js = bundle["script"]
-    assert bundle["version"] == shortcut.VERSION == 4
+    assert bundle["version"] == shortcut.VERSION == 5
     assert len(bundle["sha256"]) == 12
     assert "eval(" not in js and "new Function" not in js
     assert "innerHTML" not in Path(shortcut.__file__).read_text(encoding="utf-8")

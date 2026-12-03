@@ -225,18 +225,18 @@ def test_dashboard_texts_mention_the_auto_fill() -> None:
     assert "it.when ?" in rt and "도 채워 줘요" in rt and "발행 단추만 직접" in rt and "새로 고름" in rt
     assert "예약 시각 자동 채움" in (STATIC / "logins.js").read_text(encoding="utf-8")
     assert "예약 날짜·시각도 채워 줘요" in kkumi.USE and "발행 단추는 직접" in kkumi.USE
-    assert kkumi.version() == 16
+    assert kkumi.version() == 17
 
 
 def test_bookmarklet_never_names_or_presses_the_final_publish_button() -> None:
     js = code()
     book = js[js.index("p2=n=>"):js.index("tagsOf=t=>")]  # 예약 채움 코드
     # 발행을 끝내는 단추를 찾는 선택자가 없고, 누르는 곳은 모두 tap 을 거친다 — 누를 것이나 그것을 감싼 단추·링크의 이름에
-    # confirm·publish·submit 이 들었거나 종류가 submit 이거나 글자에 발행·확인·등록이 있으면 멈춤
+    # confirm·publish·submit 이 들었거나 명시적 type=submit(또는 폼 안 비달력 submit)이거나 글자에 발행·확인·등록이 있으면 멈춤
     for word in ("confirm_btn", "seOnePublishBtn", "button[class*='confirm']", "requestSubmit", ".submit(", ".click("):
         assert word not in js, word
-    assert ("let b=e.closest('button,a')||e;if(/confirm|publish|submit/i.test(b.className+b.getAttribute('data-testid')+b.type)"
-            "||/발행|확인|등록/.test(b.innerText))throw 0;") in book
+    assert ("let b=e.closest('button,a')||e,t=G(b,'type')||b.form&&!/datepicker|ui-state/.test(b.className)&&b.type;"
+            "if(/confirm|publish|submit/i.test(b.className+G(b,'data-testid')+t)||/발행|확인|등록/.test(b.innerText))throw 0;") in book
     assert book.count("press(") == 2 and "press(e);" in book and "press(radio(box,'현재'))" in book  # tap 안 한 번 + 되돌릴 때 '현재' 한 번
     assert "'예약'" in book and "'현재'" in book and "fetch(" not in book
     assert "await S(400+Math.random()*400);" in book  # 클릭 사이 사람 속도

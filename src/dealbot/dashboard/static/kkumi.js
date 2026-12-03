@@ -1,4 +1,4 @@
-/* 꾸미기 책갈피 v15 (v15: 11/27 링크 카드 — 확인 뒤 20초까지·창이 남았으면 확인 한 번 더·안 되면 한 번 더 (아이패드에서 8초 넘게 걸려 '카드 안 생김'·늦은 카드로 차례 어긋남) · 우리 주소 줄 끝 Enter 먼저 · 끝내 안 되면 그 주소 줄만 지우고 원래 차례에서도 빼고 메모 (못 지우면 지워 달라고) · v14: 11/26 실제 발행창(읽기 전용 날짜 칸 · CSS 모듈 이름) — 누른 뒤 새로 보인 달력에서 날 이름(aria-label·data-date)으로 다음 날 고르기 · 달력 단추 · 못 하면 진단 넷 · v12: 11/25 가운데 글 제목 가운데 — 누른 뒤 다시 보고 3번까지 · 정렬 드롭다운이면 열고 누름 · v11: 11/24 사진이 30초 안에 다 안 올라가도 사진 칸이 생겼으면 주소로 또 넣지 않음 (라커룸 김혜성 글 같은 사진 두 장) · 태그는 네이버처럼 글자·숫자·_ 만 남기고 겹친 것 빼고 30개까지 · 안 들어간 태그는 한 번 더, 그래도 없으면 이름을 알림에 · v10: 11/18 카테고리 이름 띄어쓰기·가운뎃점 달라도 찾기 · v9: 11/18 다음 날 예약 날짜 채움 · v8: 11/17 포스트잇 빠져나오기·안 확인 다시 찾기 · v7: 11/16 글 바로 다음 포스트잇도 안에 · v4: 주인 10/29 아이패드 시험 뒤 — 위에서부터 차례로 쌓기 · v6: 11/14 예약 날짜·시각 채움 — 발행 단추는 누르지 않음). 네이버 블로그 글쓰기(아이패드 사파리)에서 본문을 한 번 누른 뒤 누르면:
+/* 꾸미기 책갈피 v17 (v17: 12/03 실제 네이버 달력 진단 — `<button class="ui-state-default">4</button>`·다음달 버튼에 type 속성이 없어 HTML 기본값 b.type==='submit' 으로 tap() 이 차단하던 오류 근본 수정 + focus 후 600ms 대기 + fire() 문서별 창 보정 · v16: 대표 한 장 · v15: 11/27 링크 카드 · v14: 11/26 실제 발행창 · v12: 11/25 가운데 글 제목 가운데 · v11: 11/24 사진·태그 · v10: 11/18 카테고리 · v9: 11/18 다음 날 예약 · v8: 11/17 포스트잇 · v4: 10/29 차례로 쌓기 · v6: 11/14 예약 시각 채움). 네이버 블로그 글쓰기(아이패드 사파리)에서 본문을 한 번 누른 뒤 누르면:
    작은 칸이 뜨고 → 주인이 대시보드에서 복사한 본문을 그 칸에 붙여 넣으면 → 글을 위에서부터 조각마다 에디터에 붙여 넣으며
    구분선 자리(\u2063 만 든 빈 줄)에는 짧은 가운데 구분선 · 주소만 있는 줄 다음엔 링크 카드 · 인용구는 포스트잇 · 끝의 태그 줄(\u2064)은 발행 설정창 태그 칸에.
    아이패드 시험(10/29): 스크립트로 커서를 옮기는 방법 6가지 모두 안 됨 (넣은 것은 늘 글 맨 끝) · 스크립트 붙여넣기 신호는 됨 (맨 끝에).
@@ -7,7 +7,7 @@
 (async () => {
 const S = m => new Promise(r => setTimeout(r, m));
 // 칸 고르기 (v9 · 책갈피 주소를 짧게)
-const qa = (e, q) => [...e.querySelectorAll(q)];
+const qa = (e, q) => [...e.querySelectorAll(q)], G = (e, a) => e.getAttribute(a);
 const look = d => {
   if (d.querySelector('.se-content')) return d;
   for (const f of qa(d, 'iframe,frame')) {
@@ -20,7 +20,7 @@ if (!D) { alert('꾸미기: 글쓰기 화면이 아니에요'); return; }
 const W = D.defaultView;
 if (W.__kkumi) { alert('꾸미기: 도는 중'); return; }
 // 판 번호 (11/14 — 끝 알림에 'v6' · 대시보드가 '책갈피가 바뀌었어요'를 알릴 때 같이 보임 · 고칠 때마다 올림)
-const V = 16;
+const V = 17;
 const ZL = '\u2063', ZT = '\u2064';
 const CARD = '.se-oglink,.se-module-oglink,[class*="se-component-oglink"]';
 const cards = () => qa(content(), CARD).length;
@@ -33,9 +33,9 @@ const vis = q => {
   return null;
 };
 const fire = (e, types, p) => {
-  const o = {bubbles: true, cancelable: true, view: W, clientX: p.x, clientY: p.y, button: 0, pointerId: 1, isPrimary: true};
+  const w = e.ownerDocument.defaultView || W, o = {bubbles: true, cancelable: true, view: w, clientX: p.x, clientY: p.y, button: 0, pointerId: 1, isPrimary: true};
   for (const t of types) {
-    const C = t.startsWith('pointer') && W.PointerEvent ? W.PointerEvent : W.MouseEvent;
+    const C = t.startsWith('pointer') && w.PointerEvent ? w.PointerEvent : w.MouseEvent;
     e.dispatchEvent(new C(t, o));
   }
 };
@@ -318,10 +318,10 @@ const p2 = n => (n < 10 ? '0' : '') + n;
 const num = o => parseInt(/\d+|$/.exec(o.text + ' ' + o.value)[0], 10);
 const ymd = e => { const m = /(\d{4})\D{1,3}(\d{1,2})\D{1,3}(\d{1,2})/.exec(e.value || e.innerText || ''); return m ? m[1] * 372 + m[2] * 31 + m[3] * 1 : 0; };
 // 발행을 끝내는 단추는 어떤 일이 있어도 누르지 않는다: 누를 것(또는 그것을 감싼 단추·링크)의 이름에 confirm·publish·submit 이 들었거나
-// 종류가 submit(종류를 안 적은 단추 포함)이거나 글자에 발행·확인·등록이 있으면 멈춤
+// 명시적 type=submit (또는 폼 안의 비달력 type 없는 button)이거나 글자에 발행·확인·등록이 있으면 멈춤 (v17: 네이버 달력 ui-state-default·ui-datepicker 버튼은 type 속성이 없어 HTML 기본 b.type==='submit' 이 됨)
 const tap = async e => {
-  const b = e.closest('button,a') || e;
-  if (/confirm|publish|submit/i.test(b.className + b.getAttribute('data-testid') + b.type) || /발행|확인|등록/.test(b.innerText)) throw 0;
+  const b = e.closest('button,a') || e, t = G(b, 'type') || b.form && !/datepicker|ui-state/.test(b.className) && b.type;
+  if (/confirm|publish|submit/i.test(b.className + G(b, 'data-testid') + t) || /발행|확인|등록/.test(b.innerText)) throw 0;
   press(e);
   await S(400 + Math.random() * 400);
 };
@@ -345,7 +345,7 @@ const bookIn = async at => {
   const radio = (b, t) => qa(b, 'label,[role=radio]').find(e => seen(e) && e.innerText.replace(/\s/g, '') === t);
   // v9 (11/18 다음 날 예약 '칸 못 찾음'): 날짜를 고르면 발행창이 칸을 새로 그릴 수 있어 예약 칸·고르기 칸은 볼 때마다 새로 찾는다
   const find = () => { let b = tagIn(), r; for (let k = 0; b && !r && k < 12; k++) { b = b.parentElement; r = b && radio(b, '예약'); } return r && [b, r]; };
-  const on = e => e.control ? e.control.checked : e.getAttribute('aria-checked') === 'true';
+  const on = e => e.control ? e.control.checked : G(e, 'aria-checked') === 'true';
   let [box, r1] = find() || [], old, why = '칸 못 찾음';
   if (!r1) return '예약 칸 없음';
   const was = on(r1);
@@ -388,15 +388,15 @@ const bookIn = async at => {
       const K = new RegExp(y + '\\D{0,3}0?' + mo + '\\D{0,3}0?' + d + '(?!\\d)|' + mo + '월\\s?' + d + '일|' + new Date(y, mo - 1).toLocaleString('en', {month: 'long'}) + '\\s' + d + '(?!\\d)');
       // 고를 수 없는 날(지난날·다른 달·막힌 날)은 그 칸·감싼 칸 이름에 other·disabled·outside·unselectable (aria-disabled=false 는 빼고)
       const bad = x => x.disabled || /other|disabled|outside|unselect/i.test(((x.closest('td,[role=gridcell]') || x).outerHTML + x.parentNode.className).replace(/aria-disabled=.false./g, ''));
-      const tc = e => e.tagName + '.' + e.getAttribute('class') + (e.getAttribute('aria-label') || '');
+      const tc = e => e.tagName + '.' + G(e, 'class') + (G(e, 'aria-label') || '');
       let c, ok = 0, ic, F;
       try {
-        // 날짜 칸 포커스만으로 달력이 열리면 다시 눌러 닫지 않음 · 안 뜨면 날짜 칸 → 둘레 달력 단추 순으로
+        // 날짜 칸 포커스만으로 달력이 열리면 다시 눌러 닫지 않음 (600ms 대기) · 안 뜨면 날짜 칸 → 둘레 달력 단추 순으로
         for (let k = 0; !c && k < 2; k++) {
           s = sels(); if (s) D_ = s[2];
-          for (let p = D_, j = 0; k && !ic && j < 3; j++) ic = qa(p = p.parentNode, 'button,i,span,[role=button]').find(e => !e.contains(D_) && seen(e) && /calendar|date|picker|달력/i.test(tc(e) + e.getAttribute('data-click-area')));
+          for (let p = D_, j = 0; k && !ic && j < 3; j++) ic = qa(p = p.parentNode, 'button,i,span,[role=button]').find(e => !e.contains(D_) && seen(e) && /calendar|date|picker|달력/i.test(tc(e) + G(e, 'data-click-area')));
           D_.focus();
-          if (k || (await S(250), !(c = cal()))) { await tap(ic || D_); F = k; c = await wait(cal, 2500); }
+          if (k || !(c = await wait(cal, 600))) { await tap(ic || D_); F = k; c = await wait(cal, 2500); }
         }
         for (let k = 0; ; k++) {
           const m0 = c[2] || !k && (ymd(D_) - 1) / 31 | 0, hit = qa(c[1], '*').find(e => T(e) == d && !bad(e) && K.test([...e.attributes].map(a => a.value))), pl = c[0].filter(e => m0 === ym && dn(e) === d && !bad(e));
@@ -406,7 +406,7 @@ const bookIn = async at => {
           let nb, was_ = c[1].outerHTML;
           for (let h = c[1], j = 0; h && !nb && j < 5; j++, h = h.parentNode) nb = qa(h, 'button,a,[role=button]').find(e => seen(e) && /next|다음/i.test(e.outerHTML));
           await tap(nb);
-          c = await wait(() => { const x = cal(); return x && x[1].outerHTML !== was_ && x; }, 2000);
+          c = await wait(() => { const x = cal(); return x && (x[2] !== m0 || x[1].outerHTML !== was_) && x; }, 2000);
         }
         ok = await wait(() => (s = sels()) && ymd(s[2]) === want, 2500);
       } catch (e) {}
@@ -459,7 +459,7 @@ const pieces = (html, plain) => {
   const out = [];
   let chunk = [];
   const clean = t => t.replace(/[\u2063\u2064\u200c\u200d\u200b\ufeff]/g, '').trim();
-  const mid_ = x => /text-align:\s*center/i.test(x.html.slice(0, 200)) || (!!x.el && ((x.el.getAttribute('align') || '').toLowerCase() === 'center' || [...x.el.classList].some(c => midCls.has(c))));
+  const mid_ = x => /text-align:\s*center/i.test(x.html.slice(0, 200)) || (!!x.el && ((G(x.el, 'align') || '').toLowerCase() === 'center' || [...x.el.classList].some(c => midCls.has(c))));
   const flush = () => {
     if (!chunk.length) return;
     const full = chunk.filter(x => clean(x.text));
@@ -483,7 +483,7 @@ const pieces = (html, plain) => {
       out.push({k: 'quote', html: qp.length ? qp.map(qline).join('') : '<p>' + esc(t) + '</p>', lines: lines_});
     } else if (n.tagName === 'HR' || t === ZL) { flush(); out.push({k: 'rule'}); }
     else if (t.startsWith(ZT)) { flush(); out.push({k: 'tags', ...tagsOf(t)}); }
-    else if (!t && n.el && (n.el.tagName === 'IMG' || n.el.querySelector('img'))) { flush(); out.push({k: 'img', u: (n.el.tagName === 'IMG' ? n.el : n.el.querySelector('img')).getAttribute('src')}); }
+    else if (!t && n.el && (n.el.tagName === 'IMG' || n.el.querySelector('img'))) { flush(); out.push({k: 'img', u: G(n.el.tagName === 'IMG' ? n.el : n.el.querySelector('img'), 'src')}); }
     else {
       chunk.push(n);
       if (isUrl(t)) { flush(); out.push({k: 'card', u: t}); }
@@ -494,9 +494,8 @@ const pieces = (html, plain) => {
 };
 // 붙여넣기 칸 (에디터 문서 안 · 바깥 페이지는 frameset 이라 거기 붙이면 안 보임 — 10/29 아이패드) — 주인이 길게 눌러 붙여넣기 → 그 HTML 을 읽음
 const ask = () => new Promise(res => {
-  const T = D, wrap = T.createElement('div'), box = T.createElement('div'), no = T.createElement('button'), msg = T.createElement('p');
+  const mk = t => D.createElement(t), wrap = mk('div'), box = mk('div'), no = mk('button'), msg = mk('p'), card_ = mk('div');
   wrap.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:16px';
-  const card_ = T.createElement('div');
   card_.style.cssText = 'background:#fff;color:#111;border-radius:16px;padding:20px;width:min(520px,100%);font:16px system-ui;display:grid;gap:12px';
   msg.textContent = '꾸미기: 붙여넣기';
   box.contentEditable = 'true';
@@ -507,15 +506,14 @@ const ask = () => new Promise(res => {
   box.addEventListener('paste', e => {
     e.stopPropagation();
     const dt = e.clipboardData;
-    const h = dt ? dt.getData('text/html') : '', t = dt ? dt.getData('text/plain') : '';
     e.preventDefault();
     wrap.remove();
-    res({h, t});
+    res({h: dt ? dt.getData('text/html') : '', t: dt ? dt.getData('text/plain') : ''});
   }, true);
-  no.addEventListener('click', () => { wrap.remove(); res(null); });
+  no.onclick = () => { wrap.remove(); res(null); };
   card_.append(msg, box, no);
   wrap.append(card_);
-  T.body.append(wrap);
+  D.body.append(wrap);
   setTimeout(() => box.focus(), 50);
 });
 const kind = c => /se-horizontalLine/.test(c.className) ? '선' : /se-quotation/.test(c.className) ? (postit(c) ? '포스트잇' : '인용구') : c.matches(CARD) || c.querySelector(CARD) ? '카드' : /se-image/.test(c.className) ? '사진' : txt(c) ? '글' : '';

@@ -95,7 +95,8 @@ def test_runner_embeds_kkumi_whole_and_never_presses_the_final_button() -> None:
     assert r.startswith("async CFG => {") and "@@KKUMI@@" not in r and shell.count(writebm.SLOT) == 1
     assert "const CORE = async (document, alert, confirm, GOT, PRE) => {" in r and "const got = GOT;" in r and "await ask();" not in r
     # 꾸미기의 막이(tap)가 그대로 들어 있고, 껍데기에는 마지막 발행 단추를 누르는 길이 없다 (지켜보는 선택자만 · 누르기는 k.press·K.tap 뿐)
-    assert "if (/confirm|publish|submit/i.test(b.className + b.getAttribute('data-testid') + b.type) || /발행|확인|등록/.test(b.innerText)) throw 0;" in r
+    assert "const b = e.closest('button,a') || e, t = G(b, 'type') || b.form && !/datepicker|ui-state/.test(b.className) && b.type;" in r
+    assert "if (/confirm|publish|submit/i.test(b.className + G(b, 'data-testid') + t) || /발행|확인|등록/.test(b.innerText)) throw 0;" in r
     for word in (".click(", "requestSubmit", ".submit(", "alert(", "confirm(", "prompt(", "eval(", "document.cookie", "localStorage"):
         assert word not in shell, word
     presses = [ln.strip() for ln in shell.splitlines() if "press(" in ln or ".tap(" in ln]
