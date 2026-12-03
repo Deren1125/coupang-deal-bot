@@ -47,6 +47,14 @@ YT_STALE = 36 * 3600  # 이보다 묵은 값은 'ok' 로 보이지 않음
 YT_FAILS_STALE = 12  # 읽기가 이만큼 잇달아 실패하면 (30분마다 ≈ 6시간) 확인 안 됨으로
 YT_PUSH_TAG = "yt-alive"
 YT_PUSH_URL = "/dashboard/#/sns/shorts"
+ALERTS_KEY = "uploads:alerts"  # {"seeded", "seen": {fp: ts}, "pending": {fp: {...}}} — 주인 손일 푸시 상태 (일정 캐시와 따로)
+OWNER_PUSH_TAG = "shorts-owner"
+OWNER_PUSH_URL = "/dashboard/#/sns/shorts"
+OWNER_PENDING_TTL = 24 * 3600  # 24시간 지난 미전송 알림은 버림
+SEEN_MAX = 300
+VID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
+STATUSES = ("대기", "보냄", "공개", "실패", "완료", "보류", "대체됨")
+CLAIMS = ("확인 필요", "없음", "있음")
 CACHE_KEY = "uploads:cache"
 DONE_KEY = "uploads_done"
 DONE_MAX = 500
@@ -59,7 +67,7 @@ ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
 TODO_IID = "uploads"
 
 PLATFORMS = {"youtube_long": "유튜브 (롱폼)", "youtube_shorts": "유튜브 쇼츠", "instagram_reels": "인스타 릴스", "youtube": "유튜브", "yt": "유튜브", "instagram": "인스타", "ig": "인스타", "reels": "인스타",
-             "naver_clip": "네이버 클립", "clip": "네이버 클립", "naverclip": "네이버 클립", "tiktok": "틱톡", "threads": "스레드"}
+             "naver_clip": "네이버 클립", "clip": "네이버 클립", "naverclip": "네이버 클립", "tiktok": "틱톡", "threads": "스레드", "todo": "확인·결정"}
 WEEK = "월화수목금토일"
 
 
@@ -86,6 +94,11 @@ def _s(v: Any, n: int) -> str:
     return v.strip()[:n] if isinstance(v, str) else ""
 
 
+def _https(v: Any, n: int = 1000) -> str:
+    u = _s(v, n)
+    return u if u.startswith("https://") else ""
+
+
 def _when(v: Any, tz: ZoneInfo) -> float | None:
     if not isinstance(v, str) or not v.strip():
         return None
@@ -110,7 +123,7 @@ def _tags(v: Any) -> list[str]:
 
 
 def clean(raw: Any, tz: ZoneInfo) -> list[dict[str, Any]]:
-    """받은 JSON → 고른 항목 목록 (모르는 필드는 버림 · file_url 은 https 만 · id 겹치면 먼저 온 것만)."""
+    """받은 JSON → 고른 항목 목록 (모르는 필드는 버림 · 주소는 https 만 · id 겹치면 먼저 온 것만)."""
     rows = raw.get("items", raw.get("tasks")) if isinstance(raw, dict) else raw
     if not isinstance(rows, list):
         raise ValueError("no list")
@@ -128,14 +141,32 @@ def clean(raw: Any, tz: ZoneInfo) -> list[dict[str, Any]]:
         if rid in seen:
             continue
         seen.add(rid)
-        fu = _s(r.get("file_url"), 1000)
         order = r.get("order")
-        out.append({"id": rid, "when": when, "platform": plat, "plat": _s(r.get("platform_label"), 30) or PLATFORMS.get(plat.lower(), plat),
-                    "gate": r.get("gate_ok") is not False,
-                    "what": what, "title": title, "desc": _s(r.get("description"), 5000), "tags": _tags(r.get("tags")),
-                    "file_url": fu if fu.startswith("https://") else "",
-                    "order": order if isinstance(order, (int, float)) and not isinstance(order, bool) else 0,
-                    "note": _s(r.get("note"), 600)})
+        st = _s(r.get("status"), 20)
+        pid = _s(r.get("platform_id"), 20)
+        cc = _s(r.get("claim_check"), 20)
+        row: dict[str, Any] = {
+            "id": rid, "when": when, "platform": plat,
+            "plat": _s(r.get("platform_label"), 40) or PLATFORMS.get(plat.lower(), plat),
+            "gate": r.get("gate_ok") is not False,
+            "what": what, "title": title, "desc": _s(r.get("description"), 5000), "tags": _tags(r.get("tags")),
+            "file_url": _https(r.get("file_url")),
+            "order": order if isinstance(order, (int, float)) and not isinstance(order, bool) else 0,
+            "note": _s(r.get("note"), 600),
+            "status": st if st in STATUSES else "",
+            "channel": _s(r.get("channel"), 30),
+            "platform_id": pid if VID_RE.match(pid) else "",
+            "public_url": _https(r.get("public_url")),
+            "action_url": _https(r.get("action_url") or r.get("url")),
+            "upload_note": _s(r.get("upload_note"), 400),
+            "comment": _s(r.get("comment"), 1000),
+            "claim_check": cc if cc in CLAIMS else "",
+            "error": _s(r.get("error"), 300),
+            "publish_failed": _s(r.get("publish_failed"), 40),
+            "delete_needed": bool(r.get("delete_needed")),
+            "public_at": _when(r.get("public_at"), tz),
+        }
+        out.append(row)
     return out
 
 
@@ -316,6 +347,239 @@ def yt_view(db: Any, now: float, tz: ZoneInfo) -> dict[str, Any] | None:
     return out
 
 
+def watch_url(x: dict[str, Any]) -> str:
+    """유튜브 영상 바로 열기 주소 (공개 주소 우선, 없으면 11자리 platform_id 로 생성)."""
+    pu = _https(x.get("public_url"))
+    if pu:
+        return pu
+    pid = str(x.get("platform_id") or "")
+    if str(x.get("platform") or "").lower().startswith("youtube") and VID_RE.match(pid):
+        return f"https://youtu.be/{pid}"
+    return ""
+
+
+def _short_hash(*parts: Any) -> str:
+    raw = "|".join(str(p or "") for p in parts)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:8]
+
+
+def _recent_enough(x: dict[str, Any], now: float, tz: ZoneInfo) -> bool:
+    """7일 넘게 지난 옛 공개 항목은 고정 댓글/수동 알림 대상에서 제외."""
+    ref = x.get("public_at") or x.get("when")
+    if ref is None:
+        return True
+    try:
+        return float(ref) >= (_day(now, tz) - timedelta(days=PAST_DAYS)).timestamp()
+    except (TypeError, ValueError):
+        return True
+
+
+def item_owner_actions(x: dict[str, Any], now: float, tz: ZoneInfo, done: set[str]) -> list[dict[str, Any]]:
+    """항목 1개에서 주인 손이 필요한 일 목록 (고정 댓글 · 확인·결정 · 오류/인증 · 저작권 · 앱 직접 올리기)."""
+    rid = str(x.get("id") or "")
+    if not rid or rid in done:
+        return []
+    plat = str(x.get("platform") or "").lower()
+    st = str(x.get("status") or "")
+    unote = str(x.get("upload_note") or "")
+    err = str(x.get("error") or "")
+    title = str(x.get("title") or x.get("what") or rid)[:60]
+    plat_lbl = str(x.get("plat") or PLATFORMS.get(plat, plat))
+    wurl = watch_url(x)
+    aurl = _https(x.get("action_url")) or wurl or _https(x.get("file_url"))
+    acts: list[dict[str, Any]] = []
+
+    # 1) 쇼츠 총괄 → 주인 확인·결정 할 일 (platform == "todo": 목소리 고르기·컷 수 결정·채널 인증 등)
+    if plat == "todo":
+        if x.get("gate", True) and st not in ("완료", "공개", "대체됨"):
+            hint = str(x.get("note") or "쇼츠 확인·결정이 필요해요")[:80]
+            acts.append({
+                "kind": "owner_todo",
+                "fp": f"{rid}:owner_todo:{_short_hash(title, hint, aurl)}",
+                "id": rid,
+                "badge": "🗳️ 확인·결정 필요",
+                "push_title": "🗳️ 쇼츠 확인·결정 필요",
+                "push_body": f"{title[:40]} — {hint[:55]}",
+                "hint": hint,
+                "url": aurl,
+            })
+        return acts
+
+    # 2) 유튜브 공개 완료 + 고정 댓글 필요 (API 에 고정 기능 없음 → 앱에서 '고정'만 누르기)
+    if plat.startswith("youtube") and st == "공개" and _recent_enough(x, now, tz):
+        if ("고정" in unote or bool(x.get("comment"))) and "고정 완료" not in unote:
+            acts.append({
+                "kind": "pin_comment",
+                "fp": f"{rid}:pin_comment:{x.get('platform_id') or ''}:{int(x.get('public_at') or 0)}",
+                "id": rid,
+                "badge": "📌 고정 댓글 필요",
+                "push_title": "📌 고정 댓글 눌러 주세요",
+                "push_body": f"{title[:45]} 공개 완료! 유튜브 앱에서 첫 댓글 '고정'만 눌러 주세요",
+                "hint": "유튜브 앱에서 첫 댓글 '고정'만 눌러 주세요",
+                "url": wurl,
+            })
+
+    # 3) 업로드 실패 · 공개 실패 · 삭제 필요 · 썸네일 403/전화 인증 필요
+    need_auth_or_thumb = any(k in unote for k in ("전화 인증", "403", "삭제 필요"))
+    if x.get("delete_needed") or st == "실패" or x.get("publish_failed") or (st != "공개" and err) or need_auth_or_thumb:
+        reason = err or unote or ("신고된 영상 삭제 필요" if x.get("delete_needed") else "업로드 확인 필요")
+        acts.append({
+            "kind": "upload_error",
+            "fp": f"{rid}:upload_error:{_short_hash(st, reason, x.get('publish_failed'), x.get('delete_needed'))}",
+            "id": rid,
+            "badge": "⚠️ 확인 필요",
+            "push_title": "⚠️ 쇼츠 업로드 확인 필요",
+            "push_body": f"{title[:40]} — {reason[:60]}",
+            "hint": reason[:120],
+            "url": wurl or aurl,
+        })
+
+    # 4) 저작권 주장 확인 필요 (claim_check == "확인 필요")
+    if x.get("claim_check") == "확인 필요":
+        acts.append({
+            "kind": "claim_check",
+            "fp": f"{rid}:claim_check:{x.get('platform_id') or rid}",
+            "id": rid,
+            "badge": "🛡️ 저작권 확인",
+            "push_title": "🛡️ 쇼츠 저작권 확인 필요",
+            "push_body": f"{title[:45]} — 유튜브 스튜디오에서 저작권 표시 확인해 주세요",
+            "hint": "유튜브 스튜디오에서 저작권 표시 확인 필요",
+            "url": wurl,
+        })
+
+    # 5) 앱에서 직접 올리기 (틱톡 받은편지함 도착 · 네이버 클립 올릴 시각 도래)
+    if st not in ("공개", "완료", "보류", "대체됨") and x.get("gate", True):
+        if plat == "tiktok" and st == "보냄":
+            acts.append({
+                "kind": "manual_publish",
+                "fp": f"{rid}:manual_publish:tiktok:{st}",
+                "id": rid,
+                "badge": "🎬 틱톡 앱 게시",
+                "push_title": "🎬 틱톡 앱에서 게시해 주세요",
+                "push_body": f"{title[:45]} — 틱톡 받은편지함에서 'AI 생성' 켜고 게시",
+                "hint": "틱톡 앱 받은편지함에서 'AI 생성' 켜고 게시",
+                "url": _https(x.get("file_url")),
+            })
+        elif plat == "naver_clip" and x.get("when") is not None:
+            w_ts = float(x["when"])
+            lo = (_day(now, tz) - timedelta(days=PAST_DAYS)).timestamp()
+            if lo <= w_ts <= now + EVERY:
+                acts.append({
+                    "kind": "manual_publish",
+                    "fp": f"{rid}:manual_publish:naver_clip:{int(w_ts)}",
+                    "id": rid,
+                    "badge": "🎬 손 업로드",
+                    "push_title": f"🎬 {plat_lbl} 올려 주세요",
+                    "push_body": f"{title[:45]} — SNS 숏폼 탭에서 파일 받아 올려 주세요",
+                    "hint": "SNS 숏폼 탭에서 파일 받기 → 앱에서 올리고 체크",
+                    "url": _https(x.get("file_url")),
+                })
+
+    return acts
+
+
+def owner_actions(items: list[dict[str, Any]], done: set[str], now: float, tz: ZoneInfo) -> list[dict[str, Any]]:
+    """현재 주인 손이 필요한 쇼츠·롱폼 항목 전체."""
+    out: list[dict[str, Any]] = []
+    for x in items:
+        out.extend(item_owner_actions(x, now, tz, done))
+    return out
+
+
+def alerts_state(db: Any) -> dict[str, Any]:
+    """kv uploads:alerts (주인 손일 푸시 발송 이력 · 중복/부팅 스팸 방지)."""
+    try:
+        v = json.loads(db.kv_get(ALERTS_KEY) or "null")
+    except (ValueError, TypeError):
+        v = None
+    if isinstance(v, dict):
+        return {"seeded": bool(v.get("seeded")),
+                "seen": v.get("seen") if isinstance(v.get("seen"), dict) else {},
+                "pending": v.get("pending") if isinstance(v.get("pending"), dict) else {}}
+    return {"seeded": False, "seen": {}, "pending": {}}
+
+
+def _in_quiet_hours(bot: Any, now: float, tz: ZoneInfo) -> bool:
+    """설정에 push_quiet_hours 가 적혀 있을 때만 조용한 시간 준수 (기본값 비어 있음 = 24시간 즉시 발송)."""
+    spec = getattr(getattr(getattr(bot, "settings", None), "notify", None), "push_quiet_hours", "") or ""
+    if not spec:
+        return False
+    from dealbot.notify.router import _parse_quiet
+
+    rng = _parse_quiet(str(spec))
+    if rng is None:
+        return False
+    s, e = rng
+    t = datetime.fromtimestamp(now, tz)
+    cur = t.hour * 60 + t.minute
+    return (s <= cur < e) if s < e else (cur >= s or cur < e)
+
+
+_KIND_SHORT = {"pin_comment": "📌 고정 댓글", "owner_todo": "🗳️ 확인·결정", "upload_error": "⚠️ 확인 필요",
+               "claim_check": "🛡️ 저작권", "manual_publish": "🎬 직접 올리기"}
+
+
+def _owner_push_payload(pending: list[dict[str, Any]]) -> tuple[str, str]:
+    """1건이면 구체 제목·본문, 2건+이면 한 통으로 묶음 (본문 120자 제한 준수)."""
+    if len(pending) == 1:
+        a = pending[0]
+        return str(a.get("push_title") or "🔔 쇼츠 할 일"), str(a.get("push_body") or "")[:120]
+    counts: dict[str, int] = {}
+    for a in pending:
+        k = str(a.get("kind") or "owner_todo")
+        counts[k] = counts.get(k, 0) + 1
+    parts = [f"{_KIND_SHORT.get(k, '할 일')} {n}" for k, n in counts.items()]
+    body = " · ".join(parts) + " — SNS 숏폼 탭에서 바로 처리하세요"
+    return f"🔔 쇼츠 할 일 {len(pending)}건", body[:120]
+
+
+async def _push_owner_actions(bot: Any, items: list[dict[str, Any]], now: float, tz: ZoneInfo) -> int:
+    """새로 생긴 주인 손일(고정 댓글·확인/결정·오류/인증·저작권·직접 올리기)을 앱 푸시로 발송."""
+    st = alerts_state(bot.db)
+    acts = owner_actions(items, done_ids(bot.db), now, tz)
+    active_by_fp = {a["fp"]: a for a in acts}
+
+    if not st["seeded"]:
+        # 첫 실행 기준선 저장 — 배포 직후 옛 항목 스팸 방지
+        st["seeded"] = True
+        for fp in active_by_fp:
+            st["seen"][fp] = now
+        bot.db.kv_set(ALERTS_KEY, json.dumps(st, ensure_ascii=False, separators=(",", ":")))
+        return 0
+
+    # 이미 끝났거나 24시간 넘은 pending 은 제거
+    for fp in list(st["pending"]):
+        if fp not in active_by_fp or (now - float((st["pending"][fp] or {}).get("ts") or now)) > OWNER_PENDING_TTL:
+            st["pending"].pop(fp, None)
+
+    # 새 항목을 pending 에 적재
+    for fp, a in active_by_fp.items():
+        if fp not in st["seen"] and fp not in st["pending"]:
+            st["pending"][fp] = {"kind": a["kind"], "push_title": a["push_title"],
+                                 "push_body": a["push_body"], "id": a["id"], "ts": now}
+
+    sent = 0
+    router = getattr(bot, "router", None)
+    if st["pending"] and router is not None and not _in_quiet_hours(bot, now, tz):
+        batch = list(st["pending"].values())
+        title, body = _owner_push_payload(batch)
+        try:
+            sent = int(await router.push_event(title, body, url=OWNER_PUSH_URL, tag=OWNER_PUSH_TAG) or 0)
+        except Exception as e:  # noqa: BLE001 — 실패 시 pending 유지 → 다음 틱 재시도
+            sent = 0
+            log.info("shorts owner push failed: %s", type(e).__name__)
+        if sent >= 1:
+            for fp in list(st["pending"]):
+                st["seen"][fp] = now
+            st["pending"] = {}
+            if len(st["seen"]) > SEEN_MAX:
+                keep = sorted(st["seen"].items(), key=lambda kv: float(kv[1] or 0))[-SEEN_MAX:]
+                st["seen"] = dict(keep)
+
+    bot.db.kv_set(ALERTS_KEY, json.dumps(st, ensure_ascii=False, separators=(",", ":")))
+    return sent
+
+
 async def tick(bot: Any, now: float | None = None) -> str | None:
     """1분마다 불림 (scheduler.dashboard_loop). 10분이 안 지났으면 바로 돌아옴. 한 일을 짧게."""
     now = now or time.time()
@@ -327,7 +591,8 @@ async def tick(bot: Any, now: float | None = None) -> str | None:
     c = cache(db)
     if now - float(c.get("tried") or 0) < EVERY:
         return None
-    st, items = await fetch(_tz(bot))
+    tz = _tz(bot)
+    st, items = await fetch(tz)
     c = cache(db)  # tick_yt 가 그 사이 다른 kv 를 썼을 수 있음 — 다시 읽음
     if db.kv_get(YT_KEY):  # 예전 자리(일정 캐시 안)의 yt 는 이제 uploads:yt 에 — 옮겨졌으면 지움
         c.pop("yt", None)
@@ -338,6 +603,11 @@ async def tick(bot: Any, now: float | None = None) -> str | None:
     elif st == "none":
         c["items"] = []
     db.kv_set(CACHE_KEY, json.dumps(c, ensure_ascii=False, separators=(",", ":")))
+    if st == "ok" and items is not None:
+        try:
+            await _push_owner_actions(bot, items, now, tz)
+        except Exception:  # noqa: BLE001 — 푸시 실패가 일정 캐시를 막지 않음
+            log.info("shorts owner actions push check failed")
     return f"{st} {len(c.get('items') or [])}"
 
 
@@ -375,21 +645,32 @@ def view(bot: Any, now: float | None = None, lookbook: dict[str, Any] | None = N
     edges = [("past", "지난 것", None), ("today", "오늘", today + timedelta(days=1)), ("tomorrow", "내일", today + timedelta(days=2)),
              ("week", "이번 주", today + timedelta(days=7)), ("later", "나중", None)]
     groups: dict[str, list[dict[str, Any]]] = {k: [] for k, _, _ in edges}
-    rows = sorted(c.get("items") or [], key=lambda x: (x.get("when") is None, x.get("when") or 0, x.get("order") or 0))
+    all_items = c.get("items") or []
+    rows = sorted(all_items, key=lambda x: (x.get("when") is None, x.get("when") or 0, x.get("order") or 0))
+    action_cards: list[dict[str, Any]] = []
     for x in rows:
+        acts = item_owner_actions(x, now, tz, done)
+        wurl = watch_url(x)
         w = x.get("when")
         if w is not None and w < today.timestamp():
-            if w < (today - timedelta(days=PAST_DAYS)).timestamp():
+            if w < (today - timedelta(days=PAST_DAYS)).timestamp() and not acts:
                 continue
             key = "past"
         elif w is None:
-            key = "later"
+            key = "today" if str(x.get("platform") or "").lower() == "todo" and acts else "later"
         else:
             key = next((k for k, _, e in edges[1:4] if w < e.timestamp()), "later")
         d = datetime.fromtimestamp(w, tz) if w is not None else None
-        groups[key].append({**x, "done": x["id"] in done, "lb": x["id"] in lbs,
-                            "when_text": f"{d.month}/{d.day}({WEEK[d.weekday()]}) {d:%H:%M}" if d else "날짜 미정",
-                            "hm": f"{d:%H:%M}" if d else ""})
+        enriched = {
+            **x, "done": x["id"] in done, "lb": x["id"] in lbs,
+            "watch_url": wurl,
+            "actions": [{"kind": a["kind"], "badge": a["badge"], "hint": a["hint"], "url": a["url"]} for a in acts],
+            "when_text": f"{d.month}/{d.day}({WEEK[d.weekday()]}) {d:%H:%M}" if d else "날짜 미정",
+            "hm": f"{d:%H:%M}" if d else "",
+        }
+        groups[key].append(enriched)
+        if acts and x["id"] not in lbs:
+            action_cards.append(enriched)
     for g in groups.values():
         for x in g:
             x.pop("order", None)
@@ -401,18 +682,31 @@ def view(bot: Any, now: float | None = None, lookbook: dict[str, Any] | None = N
     elif state == "wait":
         err = "쇼츠 서버 일정을 읽는 중이에요 (10분마다)"
     return {"ok": state == "ok", "state": state, "err": err, "yt": yt_view(bot.db, now, tz), "empty": state == "none" or not rows,
+            "owner_actions": action_cards,
             "groups": [{"key": k, "label": lab, "items": groups[k]} for k, lab, _ in edges[1:] + edges[:1] if groups[k]],  # 지난 것은 맨 아래
             "todo": count(bot, now, lookbook)}
 
 
 def count(bot: Any, now: float, lookbook: dict[str, Any] | None = None) -> int:
-    """'지금 할 일' 수: 오늘 끝까지 올릴 차례인데 아직 체크 안 한 것 (밀린 것 7일까지 · 룩북 칸과 같은 편은 빼고)."""
+    """'지금 할 일' 수: 오늘·밀린 올릴 차례 + 주인 손 필요 항목(고정 댓글·확인/결정·오류·저작권, 중복 제외)."""
     tz = _tz(bot)
     today = _day(now, tz)
     lo, hi = (today - timedelta(days=PAST_DAYS)).timestamp(), (today + timedelta(days=1)).timestamp()
     done, lbs = done_ids(bot.db), _lb_ids(lookbook)
-    return sum(1 for x in cache(bot.db).get("items") or []
-               if x.get("when") is not None and lo <= x["when"] < hi and x.get("gate", True) and x["id"] not in done and x["id"] not in lbs)
+    todo_ids: set[str] = set()
+    for x in cache(bot.db).get("items") or []:
+        rid = x.get("id")
+        if not rid or rid in done or rid in lbs:
+            continue
+        acts = item_owner_actions(x, now, tz, done)
+        if acts:
+            todo_ids.add(rid)
+            continue
+        if x.get("status") in ("공개", "완료", "보류", "대체됨"):
+            continue
+        if x.get("when") is not None and lo <= x["when"] < hi and x.get("gate", True):
+            todo_ids.add(rid)
+    return len(todo_ids)
 
 
 def todo_item(bot: Any, now: float, goto: Any, lookbook: dict[str, Any] | None = None) -> dict[str, Any] | None:
@@ -420,6 +714,20 @@ def todo_item(bot: Any, now: float, goto: Any, lookbook: dict[str, Any] | None =
     n = count(bot, now, lookbook)
     if not n:
         return None
-    return {"iid": TODO_IID, "src": "blog", "blog": "", "kind": "uploads", "sev": "todo", "urgent": False,
-            "title": f"숏폼·롱폼 올리기 {n}", "status": "오늘 올릴 영상 · 파일 받기 → 제목·설명 복사 → 앱에서 올리고 체크",
+    tz = _tz(bot)
+    done = done_ids(bot.db)
+    acts = owner_actions(cache(bot.db).get("items") or [], done, now, tz)
+    if acts:
+        counts: dict[str, int] = {}
+        for a in acts:
+            k = a["kind"]
+            counts[k] = counts.get(k, 0) + 1
+        summary = " · ".join(f"{_KIND_SHORT.get(k, '확인')} {cnt}" for k, cnt in counts.items())
+        status = f"{summary} — SNS 숏폼 칸에서 바로 처리하고 체크"
+        urgent = any(a["kind"] in ("upload_error", "pin_comment", "owner_todo") for a in acts)
+    else:
+        status = "오늘 올릴 영상 · 파일 받기 → 제목·설명 복사 → 앱에서 올리고 체크"
+        urgent = False
+    return {"iid": TODO_IID, "src": "blog", "blog": "", "kind": "uploads", "sev": "todo", "urgent": urgent,
+            "title": f"숏폼·롱폼 올리기 {n}", "status": status,
             "since": None, "expires_at": None, "primary": goto("보기", "#/sns/shorts"), "more": [], "detail": {"lines": []}}

@@ -594,3 +594,118 @@ def test_yt_card_fetch_failure_does_not_break(bot: DealBot) -> None:
     out = subprocess.run([node, "-e", YT_SHIM, str(STATIC / "routine.js"), "{}", "fail"], capture_output=True, text=True, timeout=30)
     assert out.returncode == 0, out.stderr
     assert json.loads(out.stdout)["card"] == []
+
+
+# ---------------------------------------------------------------- 7) 주인 손일 앱 푸시 (고정 댓글 · 확인/결정 · 오류 · 저작권 · 직접 올리기)
+async def test_owner_action_pin_comment_pushes_once_and_no_boot_spam(bot: DealBot, monkeypatch: pytest.MonkeyPatch) -> None:
+    pushes: list[dict] = []
+
+    class Router:
+        async def push_event(self, title: str, body: str, *, url: str, tag: str) -> int:
+            pushes.append({"title": title, "body": body, "url": url, "tag": tag})
+            return 1
+
+    bot.router = Router()  # type: ignore[assignment]
+    t0 = _kst(5, 19, 0)
+    old_done = {"id": "old-pub", "when": "2031-03-05T18:00:00+09:00", "platform": "youtube_long", "status": "공개",
+                "platform_id": "AAA111bbb22", "title": "이미 공개된 영상", "upload_note": "첫 댓글 달림 — 고정은 앱에서 손으로"}
+    new_pin = {"id": "sen-ep1", "when": "2031-03-05T19:00:00+09:00", "platform": "youtube_long", "status": "공개",
+               "platform_id": "ABC123def45", "public_at": "2031-03-05T19:05:00+09:00",
+               "title": "사연 한 숟갈 1편", "comment": "여러분이라면 어떻게 하셨을까요?",
+               "upload_note": "첫 댓글 달림 — 고정은 앱에서 손으로"}
+    seq = iter([[old_done], [old_done, new_pin], [old_done, new_pin]])
+
+    async def fake_fetch(tz: ZoneInfo):  # type: ignore[no-untyped-def]
+        return "ok", uploadplan.clean(next(seq), tz)
+
+    monkeypatch.setattr(uploadplan, "fetch", fake_fetch)
+    monkeypatch.setattr(uploadplan, "tick_yt", lambda b, n: _noop_async())
+
+    # 1차 실행: 기준선 시딩만 — 옛 항목 부팅 스팸 0통
+    await uploadplan.tick(bot, now=t0)
+    assert pushes == [] and uploadplan.alerts_state(bot.db)["seeded"] is True
+
+    # 2차 실행(10분 뒤): 새 공개 영상 고정 댓글 필요 → 즉시 푸시 1통!
+    await uploadplan.tick(bot, now=t0 + 600)
+    assert len(pushes) == 1
+    assert pushes[0]["title"] == "📌 고정 댓글 눌러 주세요"
+    assert "사연 한 숟갈 1편" in pushes[0]["body"] and "고정" in pushes[0]["body"]
+    assert pushes[0]["url"] == "/dashboard/#/sns/shorts" and pushes[0]["tag"] == "shorts-owner"
+
+    # 3차 실행(20분 뒤): 같은 항목은 중복 발송 0통
+    await uploadplan.tick(bot, now=t0 + 1200)
+    assert len(pushes) == 1
+
+    # view() 에는 watch_url(youtu.be) · owner_actions · todo_item 요약 반영
+    v = uploadplan.view(bot, now=t0 + 1200)
+    ep1 = next(x for x in v["owner_actions"] if x["id"] == "sen-ep1")
+    assert ep1["watch_url"] == "https://youtu.be/ABC123def45"
+    assert ep1["actions"][0]["kind"] == "pin_comment" and ep1["comment"] == "여러분이라면 어떻게 하셨을까요?"
+    row = uploadplan.todo_item(bot, t0 + 1200, lambda label, route: {"label": label, "goto": route})
+    assert row is not None and "고정 댓글" in row["status"] and row["urgent"] is True
+
+
+async def _noop_async() -> None:
+    return None
+
+
+async def test_owner_actions_bundle_retry_done_and_quiet_hours(bot: DealBot, monkeypatch: pytest.MonkeyPatch) -> None:
+    results: list[object] = [0, 1]
+    pushes: list[dict] = []
+
+    class Router:
+        async def push_event(self, title: str, body: str, *, url: str, tag: str) -> int:
+            pushes.append({"title": title, "body": body, "url": url, "tag": tag})
+            r = results.pop(0)
+            return int(r)  # type: ignore[call-overload]
+
+    bot.router = Router()  # type: ignore[assignment]
+    t0 = _kst(5, 10, 0)
+    batch = [
+        {"id": "todo-voices", "platform": "todo", "what": "목소리 선택", "title": "시니어 2편 새 인물 목소리 고르기",
+         "action_url": "https://example.test/ep2_voices/index.html", "note": "명희 M-A2 · 두식 D-B2 추천"},
+        {"id": "err-thumb", "when": "2031-03-05T09:00:00+09:00", "platform": "youtube_long", "status": "실패",
+         "title": "1편 썸네일", "error": "썸네일 403 — 채널 전화 인증 필요"},
+        {"id": "claim-1", "when": "2031-03-05T09:30:00+09:00", "platform": "youtube_shorts", "status": "보냄",
+         "platform_id": "ZZZ111yyy22", "title": "배경음 확인", "claim_check": "확인 필요"},
+        {"id": "tt-1", "when": "2031-03-05T09:40:00+09:00", "platform": "tiktok", "status": "보냄",
+         "title": "틱톡 1편", "upload_note": "틱톡 앱 받은편지함에 들어갔어요"},
+    ]
+    seq = iter([[], batch, batch, batch])
+
+    async def fake_fetch(tz: ZoneInfo):  # type: ignore[no-untyped-def]
+        return "ok", uploadplan.clean(next(seq), tz)
+
+    monkeypatch.setattr(uploadplan, "fetch", fake_fetch)
+    monkeypatch.setattr(uploadplan, "tick_yt", lambda b, n: _noop_async())
+
+    # 1) 빈 상태로 기준선 시딩
+    await uploadplan.tick(bot, now=t0)
+    assert pushes == []
+
+    # 2) 4건 동시 발생 → 1통으로 묶음 · 첫 시도는 기기 0대(실패) → pending 유지
+    await uploadplan.tick(bot, now=t0 + 600)
+    assert len(pushes) == 1 and pushes[0]["title"] == "🔔 쇼츠 할 일 4건" and len(pushes[0]["body"]) <= 120
+    assert len(uploadplan.alerts_state(bot.db)["pending"]) == 4
+
+    # 3) 사용자가 todo-voices 를 먼저 체크 완료 → 재시도 때 3건만 묶여 발송되고 seen 으로 이동!
+    uploadplan.set_done(bot.db, "todo-voices", True)
+    await uploadplan.tick(bot, now=t0 + 1200)
+    assert len(pushes) == 2 and pushes[1]["title"] == "🔔 쇼츠 할 일 3건"
+    assert uploadplan.alerts_state(bot.db)["pending"] == {}
+
+    # 4) quiet_hours 설정 시 조용한 시간엔 보관했다가 풀리면 발송
+    bot.settings.notify.push_quiet_hours = "00:00-07:00"
+    results.append(1)
+    q_todo = [{"id": "todo-night", "platform": "todo", "title": "새벽 확인 건", "note": "아침에 확인"}]
+
+    async def fake_night(tz: ZoneInfo):  # type: ignore[no-untyped-def]
+        return "ok", uploadplan.clean(q_todo, tz)
+
+    monkeypatch.setattr(uploadplan, "fetch", fake_night)
+    await uploadplan.tick(bot, now=_kst(6, 2, 0))
+    assert len(pushes) == 2 and len(uploadplan.alerts_state(bot.db)["pending"]) == 1  # 새벽 2시엔 대기
+    await uploadplan.tick(bot, now=_kst(6, 7, 10))
+    assert len(pushes) == 3 and "새벽 확인 건" in pushes[2]["body"]
+    assert uploadplan.alerts_state(bot.db)["pending"] == {}
+
