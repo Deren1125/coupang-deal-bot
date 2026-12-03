@@ -111,7 +111,7 @@ async def test_auto_pace_counts_add_and_visit_together(monkeypatch: pytest.Monke
     assert got["comment"] == DRAFT
     # 한 시간 상한: 서이추 + 들르기 합쳐 HOUR_CAP → 자동은 그 한 시간이 지날 때까지 (어느 한 종류만으로는 상한에 안 닿음)
     monkeypatch.setattr(seoi, "ADD_BREAK_EVERY", 10**6)  # 한 시간 상한만 보는 시험 (10번마다 쉼은 따로)
-    monkeypatch.setenv(seoi.ENV_ADD_CAP, "30")  # 하루 상한(기본 20)에 먼저 닿지 않게
+    monkeypatch.setenv(seoi.ENV_ADD_CAP, "35")  # 하루 상한(기본 20)에 먼저 닿지 않게
     db, cap = FakeDb(), seoi.HOUR_CAP
     step = max(hi, seoi.GAP["visit"][1]) + 5
     adds = (cap + 1) // 2
@@ -238,7 +238,7 @@ def test_todo_line_says_how_long_the_auto_run_takes() -> None:
     assert by["hotdeal"]["auto"] == {"add": 20, "visit": 5, "min": m}  # 하루 서이추 20 (11/18 — 30 → 20) + 들르기 5
     assert by["hotdeal"]["line"] == f"오늘 이웃 들르기 0 (세 블로그 합쳐 0/40) · 서이추 0/20 · 서이추 자동: 내 블로그에서 책갈피 → 시작 · 탭 켜 두기 · 약 {m}분"
     assert by["issue"]["line"] == "오늘 이웃 들르기 0 (세 블로그 합쳐 0/40) · 서이추 0/20" and by["issue"]["auto"]["min"] == 0
-    assert seoi._minutes(20, 20) == seoi._minutes(20) + 5  # 서이추 10번마다 3~7분 쉼 (가운데 5분) 한 번
+    assert seoi._minutes(20, 20) == math.ceil((20 * seoi.AUTO_AVG_S + sum(seoi.ADD_BREAK_S) / 2) / 60)  # 서이추 10번마다 1~2분 쉼 (가운데 90초) 한 번
     cap, one = seoi.HOUR_CAP, math.ceil(seoi.AUTO_AVG_S / 60)
     assert [seoi._minutes(n) for n in (0, 1, cap, cap + 1)] == [0, one, math.ceil(cap * seoi.AUTO_AVG_S / 60), 60 + one]  # 한 시간 상한을 넘으면 한 시간 쉼
     assert 20 <= seoi._minutes(28 + 3) <= 35  # 주인 11/15 — 서이추 28 + 들르기 3 이 30분쯤 (예전 122분)
@@ -905,9 +905,11 @@ async def test_mobile_heart_already_filled_or_not_drawn_is_never_pressed(bot: De
     assert ("공감이 눌렸는지 알 수 없어 누르지 않았어요" if kind == "unloaded" else "공감은 이미 눌러져 있어요") in a and got["state"]["box"] == DRAFT
 
 
-# ---------------------------------------------------------------- 11/18 네이버 '한도/제한 안내' 뒤 — 더 적게·더 천천히·24시간 쉼
+# ---------------------------------------------------------------- 11/18 네이버 '한도/제한 안내' 뒤 — 더 적게·더 천천히·24시간 쉼 (12/03 안 1 속도 조정)
 def test_add_cap_is_lower_and_configurable_but_never_near_navers_limit() -> None:
-    assert seoi.ADD_DAY_CAP == seoi.add_cap({}) == 20 and seoi.GAP["add"] == (20, 60)
+    assert seoi.ADD_DAY_CAP == seoi.add_cap({}) == 20
+    assert seoi.GAP == {"add": (15, 35), "visit": (10, 20)} and seoi.SKIP_GAP == (5, 12)
+    assert seoi.ADD_BREAK_S == (60, 120) and seoi.HOUR_CAP == 60
     assert seoi.add_cap({seoi.ENV_ADD_CAP: "35"}) == 35 and seoi.add_cap({seoi.ENV_ADD_CAP: "x"}) == 20
     assert seoi.add_cap({seoi.ENV_ADD_CAP: "100"}) == seoi.ADD_CAP_MAX == 50 and seoi.add_cap({seoi.ENV_ADD_CAP: "0"}) == 1
 
@@ -933,8 +935,8 @@ async def test_every_tenth_add_gets_a_long_random_break() -> None:
     assert rng.seen == [seoi.GAP["add"]] * seoi.ADD_BREAK_EVERY + [seoi.ADD_BREAK_S]
     last = t - lo
     assert seoi.hold(db, last + lo) == b_lo - lo
-    got = await seoi.act(db, q(db), tz=TZ, now=last + 30, rows=[nb_row("issue", "nbx", "m")], done=set(), day=DAY)
-    assert got["wait"] == b_lo - 30 and f"서이추 {seoi.ADD_BREAK_EVERY}명마다 잠깐 쉬어요" in got["text"] and "(오늘 10/20)" in got["text"]
+    got = await seoi.act(db, q(db), tz=TZ, now=last + 10, rows=[nb_row("issue", "nbx", "m")], done=set(), day=DAY)
+    assert got["wait"] == b_lo - 10 and f"서이추 {seoi.ADD_BREAK_EVERY}명마다 잠깐 쉬어요" in got["text"] and "(오늘 10/20)" in got["text"]
     # 쉰 뒤 다시 10번까지는 보통 간격
     r2 = Rng("lo")
     await seoi.act(db, {**add_form(db, "issue", "nbx"), "au": "1"}, tz=TZ, now=last + b_lo, rng=r2)

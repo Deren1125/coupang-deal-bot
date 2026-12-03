@@ -17,21 +17,22 @@ kv: "seoi:day:<날 KST>" = {add: {블로그: n}, visit: {블로그: n}, stop: {a
   "seoi:cool" = {add|visit: {블로그: {until, at}}} (11/18 — 네이버 한도·제한 안내 뒤 24시간 · a=stop w=add|visit · 그동안 그 종류는 차례·허락 모두 없음) ·
   "seoi:recent:<블로그>" = 최근 초안 12개 (비슷한 댓글 막기). 남의 글 본문은 저장·기록하지 않는다 (기록엔 글 주소 해시·글자 수뿐).
 댓글 초안: 서버 claude CLI (llm_json.JsonAsker — 한줄평과 같은 길). 올라가는 글이라 주인 11/14 '글 쓰는 AI 는 Opus 5.5 가 최대 · Fable 은 안 씀':
-  CLI 기본 모델에 맡기지 않고 늘 --model 을 넘긴다 — 기본은 CLI 별칭 'sonnet' (그때의 Sonnet · 버전 붙은 이름은 저장소에 두지 않음, test_config),
+  CLI 기본 모델에 맡기지 않고 늘 --model 을 넘긴다 — 기본은 CLI 별칭 'haiku' (주인 12/03 변경, 이전 'sonnet' · 버전 붙은 이름은 저장소에 두지 않음, test_config),
   정확한 이름은 서버 .env DEALBOT_MODEL_NEIGHBOR_COMMENT (Sonnet·Opus·Haiku 이름만 — comment_model() 이 Fable·Mythos 는 받지 않고 기본으로).
 today(): 할 일 탭·연결 탭이 읽는 오늘 수 ('오늘 이웃 들르기 n').
 자동 (주인 11/15 09:1x — '서이추 30명을 일일이 들어가 하기 귀찮다 · 한 번 켜 놓으면 이웃 가서 공감·댓글까지, 대신 시간 간격은 있게' · 보호조치 위험이
   올라간다는 설명을 듣고 고름): 책갈피를 m.blog 의 내 블로그·이웃새글 화면에서 누르면 떠 있는 칸 [시작] → 주인 브라우저가 한 명·한 편씩 (서버는 여전히 네이버를 열지 않음).
   a=queue  그 블로그의 오늘 남은 차례 {next: {id, msg} | {id, no} | None, wait(초), add, visit, min, text} — 오늘 할 일의 서로이웃 줄(nb-add)·이웃 글 들르기 줄(nb-visit)
            가운데 체크 안 된 것 · 오늘 이미 해 본 것(tried) 빼고 · 하루 상한까지만. 서이추와 들르기를 번갈아 (방금 한 종류가 아닌 쪽 먼저).
-  a=add / a=visit 에 au=1  자동이 묻는 것 — 간격·한 시간 상한을 두 종류 합쳐서 본다 (hold: 서이추·들르기 25~45초 가운데 늦은 쪽 · 합쳐 한 시간 40).
+  a=add / a=visit 에 au=1  자동이 묻는 것 — 간격·한 시간 상한을 두 종류 합쳐서 본다 (hold: 서이추·들르기 간격 가운데 늦은 쪽 · 합쳐 한 시간 HOUR_CAP).
            허락하는 그때 tried 에 적는다 (a=done 이 안 와도 오늘은 다시 안 줌) · 방금 허락한 대상을 또 물으면 409 dup (탭 둘·다시 시작 — 같은 글 댓글 두 번 막기).
   a=done   한 명·한 편의 결과 r: ok(서이추 줄 체크 + 블로그 프로그램에 nb_requested — 손으로 체크할 때와 같은 길 routine.set_done·relay_add) ·
-           skip(이미 이웃·신청 중·받지 않음 — 줄은 체크하되 하루 센 것은 되돌림 · 세기 전에 건너뛴 것은 다음까지 20~40초, '확인'을 누른 뒤면 간격 그대로) · 그 밖(fail·unsure·login·stop — 적기만 · 다음까지 적어도 20~40초).
+           skip(이미 이웃·신청 중·받지 않음 — 줄은 체크하되 하루 센 것은 되돌림 · 세기 전에 건너뛴 것은 다음까지 SKIP_GAP, '확인'을 누른 뒤면 간격 그대로) · 그 밖(fail·unsure·login·stop — 적기만 · 다음까지 적어도 SKIP_GAP).
            무엇이든 tried 에 넣어 오늘은 다시 안 줌. l·c = 그 글의 공감·댓글 결과 낱말 (없으면 옛 책갈피 — 아래 '오늘 자동 결과').
   a=stop w=all  서이추·들르기 둘 다 그날 쉼 (로그인 화면·두 번 잇달아 안 됨).
   a=stop w=add|visit  네이버 한도·제한 안내 → 그 블로그 그 종류 24시간 쉼 (KV_COOL · 할 일 칸·연결 탭 '오늘은 이웃 신청 한도 — 내일 다시 (블로그)').
   11/18 서이추 속도: GAP 20~60초 · ADD_BREAK_EVERY(10)번마다 ADD_BREAK_S(3~7분) · 하루 add_cap() (기본 20 · .env DEALBOT_SEOI_ADD_DAY_CAP · 50까지).
+  12/03 주인 안 1(책갈피 재설치 없이 서버 대기 단축 + haiku): GAP add 15~35초 · visit 10~20초 · SKIP_GAP 5~12초 · ADD_BREAK_S 1~2분 · HOUR_CAP 60 · DEFAULT_MODEL haiku.
 오늘 자동 결과 (주인 11/15 14:1x — '한 바퀴 끝난 뒤 좋아요가 잘 눌렸는지·댓글이 잘 달렸는지 대시보드에서 검수'): a=done 마다 한 줄을
   kv "seoi:res:<날 KST>" = {items: [{b 블로그, k add|visit, t 이웃 아이디, n 글 번호, r 결과, l 공감, c 댓글, at 시각}]} 에 (30일 · 하루 RES_MAX 줄 ·
   같은 사람·글은 마지막 것만). 남의 글 본문·제목·내 댓글 글은 적지 않는다 — 아이디·글 번호·결과 낱말·시각뿐.
@@ -80,7 +81,7 @@ BLOGS: tuple[tuple[str, str, str], ...] = tuple((nid, b, statscap.BLOG_NAMES[b])
 NAMES = {b: n for _i, b, n in BLOGS}
 KINDS = ("add", "visit")
 RESULTS = ("ok", "skip", "fail", "unsure", "login", "stop")  # a=done 의 r
-SKIP_GAP = (20, 40)  # 건너뛴 뒤 (이미 이웃 등 — 화면만 열어 봄) 다음까지
+SKIP_GAP = (5, 12)  # 건너뛴 뒤 (이미 이웃 등 — 화면만 열어 봄) 다음까지 (주인 12/03 안 1 · 예전 20~40)
 TRIED_MAX = 300
 RES_MAX = 400  # 하루 자동 결과 줄 (서이추 30×3 + 들르기 40 보다 넉넉히)
 # a=done 의 l(공감)·c(댓글) 낱말 → 표에 보일 글자 · 문제인지 · 결과 칸에 붙일 까닭 ('?' = 모름 — 옛 책갈피의 실패 줄 · '-' = 거기까지 안 감)
@@ -99,20 +100,21 @@ RES_TEXT = {
     "visit": {"ok": "들르기 완료", "skip": "건너뜀", "fail": "실패", "unsure": "확인 필요"},
     "*": {"login": "로그인 화면이 나와 멈춤", "stop": "네이버 제한 안내 — 오늘 쉼"},
 }
-AUTO_AVG_S = 55  # 자동 한 번에 드는 시간 어림 (간격 + 화면 열기·읽기·누르기 · 서이추 ~55초(11/18 간격 20~60) · 들르기 ~85초) — '약 n분'
+AUTO_AVG_S = 40  # 자동 한 번에 드는 시간 어림 (간격 + 화면 열기·읽기·누르기 · 12/03 서이추 ~35초 · 들르기 ~60초 가중평균) — '약 n분'
 # 11/18 주인이 '한 번에'로 돌리다 네이버 '한도/제한 안내'를 봄 → 서이추만 더 천천히·더 적게 (들르기는 그대로):
-#   간격 25~45 → 20~60초 (더 고르지 않게) · 서이추 ADD_BREAK_EVERY 번마다 ADD_BREAK_S 쉼 · 하루 블로그마다 30 → 20 (서버 .env ENV_ADD_CAP 로 1~ADD_CAP_MAX)
+#   간격 25~45 → 20~60초 · 서이추 ADD_BREAK_EVERY 번마다 ADD_BREAK_S 쉼 · 하루 블로그마다 30 → 20 (서버 .env ENV_ADD_CAP 로 1~ADD_CAP_MAX)
 #   네이버 한도·제한 안내 → 그 블로그 그 종류를 COOL_S(24시간) 쉼 (kv KV_COOL — 날이 바뀌어도 24시간은 그대로)
-GAP = {"add": (20, 60), "visit": (25, 45)}  # 다음 허용까지 (초) — 받을 때마다 이 사이에서 무작위 · 주인 11/15 '122분은 너무 길어, 30분쯤' (예전 60~120·45~90)
+# 12/03 주인 안 1(속도 개선 · 책갈피 재설치 없음): 서이추 15~35초 · 들르기 10~20초 · 건너뜀 5~12초 · 10명 쉼 1~2분 · 한 시간 60 · 댓글 초안 기본 haiku
+GAP = {"add": (15, 35), "visit": (10, 20)}  # 다음 허용까지 (초) — 받을 때마다 이 사이에서 무작위 (12/03 안 1 · 예전 20~60·25~45)
 ADD_DAY_CAP = 20  # 블로그마다 기본 (주인 11/12 30 → 11/18 네이버 한도 안내 뒤 20 · 네이버 한도 100) — 실제 값은 add_cap()
 ENV_ADD_CAP = "DEALBOT_SEOI_ADD_DAY_CAP"
 ADD_CAP_MAX = 50  # .env 로 올려도 네이버 한도(100)의 절반까지만
 ADD_BREAK_EVERY = 10  # 서이추 이만큼마다 (사이 15분 넘게 쉬었으면 처음부터 셈)
-ADD_BREAK_S = (180, 420)  # 길게 쉼 (3~7분 · 무작위)
+ADD_BREAK_S = (60, 120)  # 길게 쉼 (1~2분 · 무작위 · 12/03 안 1 · 예전 3~7분)
 COOL_S = 86400  # 네이버 한도·제한 안내 뒤 쉼
 KV_COOL = "seoi:cool"  # {add|visit: {블로그: {until, at}}}
 VISIT_DAY_CAP = 40  # 세 블로그 합쳐
-HOUR_CAP = 40  # 한 시간 (주인 11/15 — 서이추 28 + 들르기 3 이 30분쯤에 끝나게 · 예전 15)
+HOUR_CAP = 60  # 한 시간 (주인 12/03 안 1 — 2~3블로그 연달아 돌릴 때 중간 멈춤 해소 · 예전 40)
 TICKET_S = 600  # 같은 대상 이어 하기
 READ_S = 20  # 글을 연 뒤 (책갈피 seoi.js 와 같게)
 READ_SCROLL_S = 8  # 가운데까지 내려 봤으면
@@ -120,7 +122,7 @@ KEEP_DAYS = 30
 RECENT_N = 12
 COMMENT_MAX = 160
 ENV_MODEL = "DEALBOT_MODEL_NEIGHBOR_COMMENT"
-DEFAULT_MODEL = "sonnet"  # claude CLI 별칭 (버전 붙은 모델 이름은 저장소에 두지 않음 — 서버 .env 에서)
+DEFAULT_MODEL = "haiku"  # claude CLI 별칭 (주인 12/03 변경, 예전 sonnet · 버전 붙은 모델 이름은 저장소에 두지 않음 — 서버 .env 에서)
 DRAFT_TIMEOUT = 60.0
 _MODEL_OK = re.compile(r"sonnet|opus|haiku", re.I)
 _MODEL_NO = re.compile(r"fable|mythos", re.I)
@@ -135,10 +137,10 @@ STEPS = (
     f"그 화면 안 작은 창에서 서로이웃 신청(멘트·확인까지)과 이웃 글 들르기(읽기·공감·댓글 등록까지)를 차례로 해요 (서이추 {GAP['add'][0]}~{GAP['add'][1]}초 간격 · "
     f"{ADD_BREAK_EVERY}명마다 {ADD_BREAK_S[0] // 60}~{ADD_BREAK_S[1] // 60}분 쉼). "
     "화면을 켜 둔 채 그 탭에 두세요 — 네이버가 한도·제한 안내나 로그인 화면을 보이면 바로 멈추고, 한도 안내면 그 블로그 그것은 24시간 쉬어요. '멈춤'으로 언제든 멈춰요.",
-    "천천히 해요: 서이추·들르기 모두 30초쯤 사이를 둬요 — 너무 빨리 누르면 '조금 쉬었다가' 알림만 뜨고 아무것도 하지 않아요. "
+    f"천천히 해요: 서이추는 {GAP['add'][0]}~{GAP['add'][1]}초·들르기는 {GAP['visit'][0]}~{GAP['visit'][1]}초 사이를 둬요 — 너무 빨리 누르면 '조금 쉬었다가' 알림만 뜨고 아무것도 하지 않아요. "
     f"하루 서이추는 블로그마다 @cap@개, 들르기는 모두 합쳐 {VISIT_DAY_CAP}개까지. 로그인한 네이버 계정이 어느 블로그인지 스스로 알아봐요 (못 알아보면 한 번 물어요).",
 )
-HOW = "이웃새글에서 글을 열어 읽고 책갈피 '이웃 관리' → 공감 + 댓글 초안 (등록은 직접) · 사이는 30초쯤"
+HOW = f"이웃새글에서 글을 열어 읽고 책갈피 '이웃 관리' → 공감 + 댓글 초안 (등록은 직접) · 사이는 {GAP['visit'][0]}~{GAP['visit'][1]}초쯤"
 HOW_AUTO = "자동: '이웃새글 열기' 화면에서 책갈피 '이웃 관리' → 시작 · 탭 켜 두기"
 NEW = "'이웃 관리' 책갈피가 바뀌었어요 (v{v} · 서이추·들르기 자동) — 연결 탭에서 코드를 다시 복사해 깔아 주세요"
 FEED_URL = "https://m.blog.naver.com/FeedList.naver"  # 이웃새글 (주인 브라우저에서 엶 — 서버는 열지 않음)
@@ -679,7 +681,7 @@ def stop(db: Any, kind: str, blog: str, *, now: float, tz: ZoneInfo) -> list[str
 
 # ---------------------------------------------------------------- 댓글 초안
 def comment_model(env: Mapping[str, str] | None = None) -> str:
-    """초안 쓰는 모델 — 늘 이름을 넘긴다 (CLI 기본 모델에 맡기지 않음). Fable·Mythos 는 받지 않고 기본(CLI 별칭 sonnet)으로."""
+    """초안 쓰는 모델 — 늘 이름을 넘긴다 (CLI 기본 모델에 맡기지 않음). Fable·Mythos 는 받지 않고 기본(CLI 별칭 haiku)으로."""
     m = str((os.environ if env is None else env).get(ENV_MODEL) or "").strip()
     return m if m and _MODEL_OK.search(m) and not _MODEL_NO.search(m) else DEFAULT_MODEL
 
@@ -736,7 +738,7 @@ class Drafter:
         self.model = model or comment_model()
         if _MODEL_NO.search(self.model):
             raise ValueError("댓글 초안에 쓸 수 없는 모델")
-        self.asker = JsonAsker(None, cli_model=self.model, timeout=timeout, task="seoi")  # API 키 방식 먼저 (주인 11/22)
+        self.asker = JsonAsker(None, cli_model=self.model, timeout=timeout, task="seoi", posted=False)  # API 키 방식 먼저 (주인 11/22) · 주인 12/03 haiku 허용 (Fable·Mythos 는 위에서 차단)
 
     async def draft(self, blog: str, title: str, text: str, recent: list[str]) -> dict[str, Any]:
         system = SYSTEM.format(voice=VOICE[blog], comment_max=COMMENT_MAX - 20)

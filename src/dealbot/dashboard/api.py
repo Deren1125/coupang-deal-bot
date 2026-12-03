@@ -110,7 +110,7 @@ KEYZARD_PREFIX = "/dashboard/keyzard/"  # Blog-Auto tools/keyzard_indexer (127.0
 KEYZARD_PORT = 8110
 THUMB_RE = re.compile(r"^[a-z0-9-]{1,64}\.(jpg|webp)$")
 PIC_MAX_BYTES = 8_000_000
-SEOI_RATE_N = 120  # 이웃 관리 책갈피 손님마다 10분에 (자동 한 번 = 묻기 3~4번 · 간격 25~45초 → 10분 70번 안팎 · 주인 11/15 예전 40)
+SEOI_RATE_N = 180  # 이웃 관리 책갈피 손님마다 10분에 (자동 한 번 = 묻기 3~4번 · 12/03 간격 15~35초·건너뜀 5~12초 → 10분 100~120번 안팎 · 예전 120)
 # 룩북 릴스 (주인 10/25): /dashboard/lookbook/<id>/video.mp4 · cover.jpg — 이름은 번호에서 정해짐 (붙여 넣은 경로를 그대로 쓰지 않음)
 LB_FILE_RE = re.compile(r"^(lb-[0-9]{8}-[0-9]{4})/(video\.mp4|cover\.jpg)$")
 LB_FILES = {"video.mp4": ("reels", "{id}.mp4", "video/mp4"), "cover.jpg": ("thumbs", "{id}-c.jpg", "image/jpeg")}

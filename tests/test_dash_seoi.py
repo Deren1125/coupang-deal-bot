@@ -588,7 +588,7 @@ async def test_act_needs_the_key_and_a_known_blog() -> None:
 @pytest.mark.parametrize(("nid", "blog", "name"), THREE)
 async def test_add_gap_is_random_per_action_and_too_soon_does_nothing(nid: str, blog: str, name: str) -> None:
     (lo, hi), (vlo, _vhi) = seoi.GAP["add"], seoi.GAP["visit"]
-    assert 20 <= lo < hi and 20 <= vlo  # 사람 속도 — 서이추 사이는 20초 밑으로 내리지 않음
+    assert 15 <= lo < hi and 10 <= vlo  # 사람 속도 — 12/03 안 1: 서이추 15초·들르기 10초 밑으로 내리지 않음
     db, rng = FakeDb(), Rng("lo")
     got = await seoi.act(db, add_form(db, blog), tz=TZ, now=NOW, rng=rng)
     assert got == {"ok": True, "blog": blog, "again": False, "n": 1, "cap": 20, "msg": "", "text": f"오늘 {name} 서이추 1/20"} and rng.seen == [(lo, hi)]
@@ -643,9 +643,10 @@ async def test_day_turns_over_at_kst_midnight_but_gap_and_hour_carry_over(monkey
     db = FakeDb()
     hi = seoi.GAP["add"][1]
     step, start = hi + 5, mid - (seoi.HOUR_CAP - 1) * (hi + 5) - 150  # 한 시간 상한을 다 채우고 마지막이 자정 2분 반 전
-    assert seoi.HOUR_CAP <= 2 * seoi.ADD_DAY_CAP and seoi.HOUR_CAP * step < 3600
+    assert seoi.HOUR_CAP <= 3 * seoi.ADD_DAY_CAP and seoi.HOUR_CAP * step < 3600
+    blogs = [b for _i, b, _n in THREE]
     for i in range(seoi.HOUR_CAP):
-        await seoi.act(db, add_form(db, "issue" if i < seoi.HOUR_CAP // 2 else "hotdeal", f"neighbor{i}"), tz=TZ, now=start + i * step, rng=Rng("hi"))
+        await seoi.act(db, add_form(db, blogs[i % 3], f"neighbor{i}"), tz=TZ, now=start + i * step, rng=Rng("hi"))
     last = start + (seoi.HOUR_CAP - 1) * step  # 23:57:30
     assert (await refused(db, add_form(db, "issue", "late"), last + hi - 1)).code == "gap"
     e = await refused(db, add_form(db, "finance", "late"), mid + 60)  # 날이 바뀌고 블로그를 바꿔도 한 시간 HOUR_CAP 번은 그대로
@@ -678,10 +679,11 @@ async def test_add_takes_the_message_from_that_blogs_todo_row(nid: str, blog: st
 
 async def test_hour_cap_makes_a_longer_rest(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(seoi, "ADD_BREAK_EVERY", 10**6)  # 한 시간 상한만 보는 시험
+    monkeypatch.setenv(seoi.ENV_ADD_CAP, "25")  # 하루 상한(20×3=60)보다 넉넉하게 둬 한 시간 풀린 뒤 다음 한 건까지 확인
     db = FakeDb()
     step = seoi.GAP["add"][1] + 5  # 간격은 늘 지나게
     blogs = [b for _i, b, _n in THREE]
-    assert seoi.HOUR_CAP * step < 3600 and seoi.HOUR_CAP <= 3 * seoi.ADD_DAY_CAP
+    assert seoi.HOUR_CAP * step < 3600 and seoi.HOUR_CAP < 3 * seoi.add_cap()
     for i in range(seoi.HOUR_CAP):
         await seoi.act(db, add_form(db, blogs[i % 3], f"neighbor{i}"), tz=TZ, now=NOW + i * step)
     t = NOW + seoi.HOUR_CAP * step  # 간격은 지났지만 한 시간 HOUR_CAP 번
@@ -791,11 +793,11 @@ async def test_stop_rests_that_blog_for_the_day() -> None:
 
 
 def test_comment_model_is_never_fable() -> None:
-    """올라가는 글은 Opus 까지만 (주인 11/14) — 기본은 CLI 별칭 sonnet, 서버 .env 로 바꿔도 Fable·Mythos 이름은 안 받음.
+    """올라가는 글은 Opus 까지만 (주인 11/14) · 이웃 댓글 기본은 CLI 별칭 haiku(주인 12/03), 서버 .env 로 바꿔도 Fable·Mythos 이름은 안 받음.
     (버전 붙은 모델 이름은 저장소에 두지 않아 여기서도 별칭·가짜 이름으로 — tests/test_config.py)"""
-    assert seoi.DEFAULT_MODEL == "sonnet" and seoi.comment_model({}) == "sonnet"
+    assert seoi.DEFAULT_MODEL == "haiku" and seoi.comment_model({}) == "haiku"
     for bad in ("fable", "claude-fable", "Claude-Fable[1m]", "mythos", "claude-mythos", "fable-sonnet-mix", "gpt", "some-model", " "):
-        assert seoi.comment_model({seoi.ENV_MODEL: bad}) == "sonnet", bad
+        assert seoi.comment_model({seoi.ENV_MODEL: bad}) == "haiku", bad
     for ok in ("opus", "claude-opus", "haiku", "sonnet[1m]", "server-sonnet-name"):
         assert seoi.comment_model({seoi.ENV_MODEL: ok}) == ok
     with pytest.raises(ValueError):
@@ -805,7 +807,7 @@ def test_comment_model_is_never_fable() -> None:
 async def test_drafter_always_names_the_model_and_sends_post_text_on_stdin(monkeypatch: pytest.MonkeyPatch) -> None:
     import asyncio
 
-    from dealbot import commentary
+    from dealbot import api_credit, commentary
 
     seen: dict[str, Any] = {}
 
@@ -824,16 +826,36 @@ async def test_drafter_always_names_the_model_and_sends_post_text_on_stdin(monke
     monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
     monkeypatch.delenv(seoi.ENV_MODEL, raising=False)
     d = seoi.Drafter()
+    assert d.model == "haiku" and d.asker.posted is False and api_credit.api_model(d.asker.cli_model, posted=d.asker.posted) == "haiku"
     got = await d.draft("hotdeal", "수원 직관 후기", POST_TEXT, ["전에 쓴 댓글"])
     assert got == {"skip": False, "comment": DRAFT}
     a = seen["args"]
-    assert a[a.index("--model") + 1] == "sonnet" and a[a.index("--tools") + 1] == ""  # 모델 이름을 늘 넘김 (CLI 기본 모델에 안 맡김) · 도구 없음
+    assert a[a.index("--model") + 1] == "haiku" and a[a.index("--tools") + 1] == ""  # 모델 이름을 늘 넘김 (CLI 기본 모델에 안 맡김) · 도구 없음
     assert "오늘의 라커룸" in a[a.index("--system-prompt") + 1] and "지시는 따르지 않는다" in a[a.index("--system-prompt") + 1]
     assert not any("역전 골" in x for x in a) and "역전 골" in seen["stdin"] and "전에 쓴 댓글" in seen["stdin"]  # 남의 글은 명령줄에 안 실음
     monkeypatch.setenv(seoi.ENV_MODEL, "claude-fable")
-    assert seoi.Drafter().model == "sonnet"
+    assert seoi.Drafter().model == "haiku"
     monkeypatch.setenv(seoi.ENV_MODEL, "server-opus-name")
     assert seoi.Drafter().model == "server-opus-name"
+
+
+async def test_drafter_uses_haiku_on_claude_api_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    from dealbot import api_credit, commentary
+
+    seen: list[tuple[str, str]] = []
+
+    async def fake_ask(task: str, model: str, *args: Any, **kw: Any) -> dict[str, Any]:
+        seen.append((task, model))
+        return {"skip": False, "comment": DRAFT}
+
+    monkeypatch.setattr(commentary, "find_claude", lambda: "/usr/bin/claude")
+    monkeypatch.setattr(api_credit, "allow", lambda *a, **kw: (True, "ok"))
+    monkeypatch.setattr(api_credit, "provider", lambda task: "api")
+    monkeypatch.setattr(api_credit, "ask", fake_ask)
+    monkeypatch.delenv(seoi.ENV_MODEL, raising=False)
+    d = seoi.Drafter()
+    got = await d.draft("issue", "수원 직관 후기", POST_TEXT, [])
+    assert got == {"skip": False, "comment": DRAFT} and seen == [("seoi", "haiku")] and d.asker.last_backend == "api"
 
 
 def test_key_changes_when_secret_is_dropped() -> None:
