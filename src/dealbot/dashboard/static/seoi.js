@@ -35,7 +35,7 @@
    seoi.py 가 kkumi.minify 로 줄이고 한글이 든 글은 Z('…') 로 짧게 바꿔(pack — 책갈피 길이) javascript: 주소로 만든다
    — 줄마다 문장이 끝나게 (// 주석은 줄 맨 앞에만 · 정규식 안에 공백·따옴표 없음 · 글 안에 역슬래시 없음). */
 (async function () {
-const V = 4;
+const V = 5;
 // 한글 글 풀기 (seoi.py pack 이 '…' → Z('…') 로 바꿈)
 const Z = s => s.replace(/([A-I])(..)|J(....)|\.(..)|_/g, (m, a, b, c, d) => a ? String.fromCharCode(44032 + (a.charCodeAt(0) - 65) * 1296 + parseInt(b, 36)) : c || d ? String.fromCharCode(parseInt(c || d, 16)) : ' ');
 const U = '@@URL@@', K = '@@KEY@@', BL = JSON.parse('@@BLOGS@@'), W = window, D = document, L = location, SB = '이웃 관리: ', MINE = ' — 마지막 단추는 직접 눌러 주세요';
@@ -113,14 +113,16 @@ const where = () => {
   }
   return o;
 };
-// 로그인한 네이버 아이디 (글 화면 전역 userId · 블로그 첫 화면은 화면 데이터)
+// 로그인한 네이버 아이디 (글 화면 전역 userId · 블로그 첫 화면 데이터 · cmtcap __sbme · 새 홈 '내블로그' 링크)
+const MYL = /내\s*블로그/;
 let off = 0;
 const me = () => {
   let v = '';
   off = 0;
   for (const x of wins()) {
-    try { v = v || x.w.userNaverId || x.w.userId || ''; if (x.w.bLoginUser === false) off = 1; } catch (e) {}
-    try { for (const q of x.w.__REACT_QUERY_STATE__.queries) { const s = q.state.data, r = s && (s.result || s); if (r && r.loggedIn && r.userId) v = v || r.userId; } } catch (e) {}
+    try { v = v || x.w.__sbme || x.w.userNaverId || x.w.userId || ''; if (x.w.bLoginUser === false) off = 1; } catch (e) {}
+    try { for (const q of x.w.__REACT_QUERY_STATE__.queries) { const s = q.state.data, r = s && (s.result || s); if (r && r.loggedIn && (r.userId || r.blogId || r.domainIdOrBlogId)) v = v || r.userId || r.blogId || r.domainIdOrBlogId; else if (r && !v) { const c = String(r.myBlogId || r.userBlogId || '').toLowerCase(); if (ours(c)) v = c; } } } catch (e) {}
+    if (!v) try { for (const a of Array.from(x.d.querySelectorAll('a[href]'))) { if (MYL.test(tx(a))) { const u = new URL(a.getAttribute('href'), x.l.href), id = (u.searchParams.get('blogId') || (u.pathname.split('/')[1] || '')).toLowerCase(); if (ours(id)) { v = id; break; } } } } catch (e) {}
   }
   return String(v).toLowerCase();
 };
@@ -368,7 +370,8 @@ const visit = async () => {
 // ---------------------------------------------------------------- ④ 자동 (주인 11/15 — 켜 두면 서이추·들르기를 차례로 · 간격은 대시보드가)
 const auto = async () => {
   if (L.hostname !== 'm.blog.naver.com') { A('서이추·들르기 자동은 m.blog.naver.com 화면(이웃새글이나 내 블로그)에서 눌러 주세요 — 남의 블로그 화면에서는 한 단계씩이에요'); return; }
-  const w = await who((BL.find(x => x[0] === P.id) || [])[1]);
+  const sb1 = H.get('sb1') || '', bh = (BL.find(x => x[0] === P.id) || BL.find(x => sb1.indexOf('통계 보냄 ✓ ' + x[2]) >= 0) || [])[1] || H.get('bmb');
+  const w = await who(bh);
   if (!w.b) return;
   let q = await ask({a: 'queue', b: w.b});
   if (!q) { A(DOWN); return; }

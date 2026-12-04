@@ -15,6 +15,21 @@ if (W.__sbc1) return;
 W.__sbc1 = 1;
 let ov = null;
 try {
+// 12/04: 모바일 블로그 새 홈(홈·탐색·이웃목록·내소식·내블로그)에서 window.userId 가 빠져 이웃 관리가 계정을 못 알아보던 문제 — /MyBlog.naver 로 로그인 블로그 아이디 확인 (우리 셋만)
+try {
+  const p0 = (location.pathname.split('/')[1] || '').toLowerCase();
+  if (!W.__sbme && !BL.some(x => x[0] === p0)) {
+    const mr = await fetch('/MyBlog.naver', {credentials: 'include'});
+    const mu = new URL(mr.url || '', location.origin);
+    let mid = (mu.searchParams.get('blogId') || (mu.pathname.split('/')[1] || '')).toLowerCase();
+    if (!BL.some(x => x[0] === mid) && mr.ok) {
+      const mt = (await mr.text()).toLowerCase();
+      const hit = BL.find(x => mt.includes('/' + x[0]) || mt.includes('"' + x[0] + '"') || mt.includes("'" + x[0] + "'") || mt.includes('=' + x[0]));
+      if (hit) mid = hit[0];
+    }
+    if (BL.some(x => x[0] === mid)) W.__sbme = mid;
+  }
+} catch (e) {}
 const td = new Date().toDateString();
 let ls = '';
 try { ls = W.localStorage.getItem('sbc1') || ''; } catch (e) {}

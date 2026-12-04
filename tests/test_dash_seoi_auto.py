@@ -221,7 +221,7 @@ async def test_stop_all_rests_both_kinds_and_queue_says_so() -> None:
 
 async def test_new_version_note_goes_away_once_the_new_bookmarklet_asks() -> None:
     db = FakeDb()
-    assert seoi.is_new(db) and seoi.view(db, "https://dash.example", tz=TZ)["note"].startswith("'이웃 관리' 책갈피가 바뀌었어요 (v4")
+    assert seoi.is_new(db) and seoi.view(db, "https://dash.example", tz=TZ)["note"].startswith("'이웃 관리' 책갈피가 바뀌었어요 (v5")
     await seoi.act(db, add_form(db, "issue", "nb1"), tz=TZ, now=NOW)  # 예전 책갈피 (v 없음) — 되긴 하지만 안내는 그대로
     assert seoi.is_new(db) and seoi.today(db, NOW, TZ)["how"].startswith("'이웃 관리' 책갈피가 바뀌었어요")
     await seoi.act(db, q(db), tz=TZ, now=NOW, rows=[], done=set(), day=DAY)
@@ -612,7 +612,7 @@ async def test_auto_sends_thirty_mutual_requests_slowly_and_ticks_every_row(bot:
     assert routine.done_ids(bot.db, got["day"]) == {f"nb-add:issue:nb{i:02d}" for i in range(cap)}
     assert sorted(r["rid"] for r in routine.relay_rows(bot.db)) == sorted(f"nb-add:issue:nb{i:02d}" for i in range(cap))
     assert [r["form"]["r"] for r in acts(got, "done")] == ["ok"] * cap and acts(got, "stop") == []
-    assert all(r["form"].get("au") == "1" and r["form"]["v"] == "4" for r in acts(got, "add")) and len(acts(got, "add")) == cap
+    assert all(r["form"].get("au") == "1" and r["form"]["v"] == "5" for r in acts(got, "add")) and len(acts(got, "add")) == cap
     assert max_per_window([r["t"] for r in got["reqs"]], 600) <= api_mod.SEOI_RATE_N  # 대시보드의 손님마다 10분 SEOI_RATE_N 번 안
     assert got["last"]["line"] == "오늘 할 것을 다 했어요 ✓" and got["last"]["title"] == f"오늘 데런픽 자동으로 할 것은 다 했어요 (서이추 {cap}/{cap} · 들르기 0)"
     assert "서로이웃을 신청하였습니다" in got["frame"] and got["closed"] is True and got["busy"] == 0
@@ -1095,5 +1095,55 @@ console.log(JSON.stringify([
     # routine.js '쉼 풀기' 단추 연결 확인
     rt = (Path(seoi.__file__).parent / "static" / "routine.js").read_text(encoding="utf-8")
     assert "action: 'seoi.resume'" in rt and "sv.rest ? el('button'" in rt and "'쉼 풀기'" in rt
+
+
+@needs_node
+def test_account_detection_works_on_redesigned_naver_mobile_home() -> None:
+    """12/04: 네이버 모바일 새 홈(홈·탐색·이웃목록·내소식·내블로그)에서 window.userId 없이도 __sbme·내블로그 링크·__REACT_QUERY_STATE__·#sb1 로 계정을 알아봄."""
+    from test_dash_seoi import run
+
+    db = FakeDb()
+    # 1) cmtcap.js 가 /MyBlog.naver 리다이렉트·본문으로 W.__sbme 를 채운 경우 (세 블로그 모두)
+    for nid, blog in (("demiyum", "hotdeal"), ("derenpick", "issue"), ("derenlog", "finance")):
+        got = run(
+            {"url": "https://m.blog.naver.com/FeedList.naver", "body": [], "win": {"__sbme": nid},
+             "replies": [{"ok": False, "text": "끝"}]},
+            db,
+        )
+        assert got["asks"] == [{"a": "queue", "b": blog, "k": seoi.key(db)}]
+    # 2) DOM '내블로그' 링크(<a href="/demiyum">내블로그</a>)만 있는 새 홈 화면
+    got = run(
+        {"url": "https://m.blog.naver.com/FeedList.naver",
+         "body": [["nav", {}, [["a", {"href": "/demiyum", "text": "내블로그"}]]]],
+         "win": {}, "replies": [{"ok": False, "text": "끝"}]},
+        db,
+    )
+    assert got["asks"] == [{"a": "queue", "b": "hotdeal", "k": seoi.key(db)}]
+    # 3) 통계 화면에서 넘어온 #sb1=통계 보냄 ✓ 라커룸 ... 해시 힌트
+    got = run(
+        {"url": "https://m.blog.naver.com/FeedList.naver#sb1=" + "%ED%86%B5%EA%B3%84%20%EB%B3%B4%EB%83%84%20%E2%9C%93%20%EB%9D%BC%EC%BB%A4%EB%A3%B8%2028%EA%B0%9C",
+         "body": [], "win": {}, "replies": [{"ok": False, "text": "끝"}]},
+        db,
+    )
+    assert got["asks"] == [{"a": "queue", "b": "hotdeal", "k": seoi.key(db)}]
+    # 4) cmtcap.js 가 /MyBlog.naver 로 W.__sbme 를 채운 뒤 오늘 이미 보낸 날(sbc1 === td)이어도 정상 종료
+    cmt_src = (Path(seoi.__file__).parent / "static" / "cmtcap.js").read_text(encoding="utf-8")
+    assert "fetch('/MyBlog.naver', {credentials: 'include'})" in cmt_src and "W.__sbme = mid" in cmt_src
+    # 5) 실제 cmtcap.js 실행 검증: 오늘 이미 보낸 상태에서도 /MyBlog.naver 리다이렉트 → W.__sbme='demiyum'
+    chk = r"""
+const fs = require('fs');
+let src = fs.readFileSync(process.argv[1], 'utf8');
+src = src.replaceAll('@@CURL@@', 'https://dash.example/api').replaceAll('@@SKEY@@', 'k').replaceAll('@@BLOGS@@', '[["derenpick","issue","데런픽"],["derenlog","finance","드라마"],["demiyum","hotdeal","라커룸"]]');
+const td = new Date().toDateString();
+global.location = new URL('https://m.blog.naver.com/FeedList.naver');
+global.window = {localStorage: {getItem: () => td, setItem: () => {}}};
+global.document = {body: {appendChild: () => {}}, createElement: () => ({style: {}, remove: () => {}})};
+global.fetch = async () => ({ok: true, url: 'https://m.blog.naver.com/demiyum', text: async () => ''});
+(async () => { await eval(src); console.log(JSON.stringify({me: window.__sbme, cl: window.__sbcl})); })();
+"""
+    out = subprocess.run([NODE, "-e", chk, str(Path(seoi.__file__).parent / "static" / "cmtcap.js")], capture_output=True, text=True, timeout=30)
+    assert out.returncode == 0, out.stderr
+    assert json.loads(out.stdout) == {"me": "demiyum", "cl": "오늘 보냈어요"}
+
 
 
