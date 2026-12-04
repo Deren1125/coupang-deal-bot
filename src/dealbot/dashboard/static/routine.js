@@ -314,9 +314,15 @@ function nbv(k) {
 const TOP = new Set(['issue', 'finance', 'hotdeal']);  // 블로그 셋 — 할 일 맨 위 (주인 11/14)
 // 종류마다 남은 일·급한 수 (todohub.js 의 종류 목록이 읽음 — 주인 11/14 '할 일 첫 화면은 종류별 목록만')
 const cnt = {};
-// 이웃 들르기 한 줄 (주인 11/14) — 책갈피 '이웃 관리'로 한 오늘 수 (routine.view seoi · 체크 없음 · 남은 일에 안 셈)
+// 이웃 들르기 한 줄 (주인 11/14) — 책갈피 '이웃 관리'로 한 오늘 수 (routine.view seoi · 체크 없음 · 남은 일에 안 셈) · 12/04 쉼 풀기 단추
+async function unstop(k) {
+  const [s, d] = await send({action: 'seoi.resume', args: {blog: k}, cid: rid(), ctoken: null});
+  toast(s === 200 && d.status === 'ok' ? d.text : why(s, d, '풀지 못했어요 — 잠시 뒤 다시'));
+  if (s === 200 && d.status === 'ok') load();
+}
 const seoiRow = (k, sv, v) => el('div', {class: 'it mi', 'data-id': 'seoi:' + k}, el('span', {class: 'cb', style: 'opacity:.35'}),
   el('div', {class: 'grow'}, el('span', {class: 't'}, sv.line), el('span', {class: 's'}, v.how), el('div', {class: 'bt'},
+    sv.rest ? el('button', {class: 'sm', type: 'button', onclick: () => unstop(k)}, '쉼 풀기') : null,
     v.feed ? el('a', {class: 'sm', href: sf(v.feed), target: '_blank', rel: 'noopener noreferrer'}, '이웃새글 열기 ↗') : null, el('a', {class: 'sm', href: '#/connect'}, '책갈피 설치'))));
 // 하루치 한 번에 (발행까지) 진행 한 줄 (주인 11/23 — routine.view autopub · 체크 없음 · 남은 일에 안 셈)
 const apRow = (k, t) => el('div', {class: 'it mi', 'data-id': 'autopub:' + k}, el('span', {class: 'cb', style: 'opacity:.35'}),

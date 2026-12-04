@@ -133,6 +133,7 @@ DEAL_ACTIONS = ("deal.link", "deal.skip", "deal.nolink", "deal.sc_forget", "deal
                 "routine.done",  # 오늘 할 일 체크 (주인 10/27 — 하루 5번 손으로 하는 블로그·SNS 일, 봇 DB 에만 적음 · routine.py)
                 "uploads.done",  # 올리기 할 일 체크 (주인 11/08 — 쇼츠 서버 일정, 봇 DB 에만 적음 · 쇼츠 서버에 쓰지 않음 · uploadplan.py)
                 "kkumi.installed",  # 꾸미기 책갈피 '설치했어요' (주인 11/14 — {ver} 지금 판 지문 · 봇 DB kv 에만 · kkumi.py)
+                "seoi.resume",  # 이웃 쉼 풀기 (주인 12/04 — 이웃 그룹 초과 오분류 등으로 걸린 그날 쉼·24시간 쉼 해제 · 봇 DB kv 에만 · seoi.py)
                 "earn.save", "earn.delete",  # 제휴 수익 직접 넣기 (주인 10/23 — 토스쇼핑·에이블리·지그재그·무신사·29CM·기타)
                 "x.stats", "x.handles")  # X 진행률 숫자·계정 이름 직접 넣기 (주인 10/25 — X API 없음, 크리에이터 스튜디오 숫자를 주인이 주마다)
 # 다 했어요 (todo.dismiss): 밖에서 끝내는 일만. 링크·확인·사진·답·발행·직접 고친 글 같은 진짜 일은 일을 해야 닫힌다
@@ -616,6 +617,11 @@ def clean_args(action: str, args: dict[str, Any], *, blog_ids: dict[str, str] | 
         if not isinstance(ver, str) or not re.fullmatch(r"[0-9a-f]{10}", ver):
             raise ActionError("bad_args")
         return {"ver": ver}
+    if action == "seoi.resume":  # {blog: finance|issue|hotdeal} — 실수로 걸린 이웃 쉼 해제 (주인 12/04)
+        blog = g("blog")
+        if blog not in BLOGS:
+            raise ActionError("bad_args")
+        return {"blog": blog}
     if action == "uploads.done":  # {id: 올리기 할 일 id, done: 참/거짓}
         from dealbot.dashboard.uploadplan import ID_RE as UP_ID_RE
 
@@ -1694,6 +1700,14 @@ class ActionDesk:
             if not kkumi.ack(db, args["ver"]):
                 raise ActionError("failed", 409, "그새 책갈피가 또 바뀌었어요 — 설치 칸을 다시 열어 새 코드를 복사해 주세요")
             return "done", f"적었어요 — 꾸미기 v{kkumi.version()} 설치됨"
+        if action == "seoi.resume":  # 실수로 걸린 이웃 쉼 해제 — 봇 DB kv 만 (네이버 접속 없음 · 주인 12/04)
+            from dealbot.dashboard import seoi
+
+            cleared = seoi.resume(db, args["blog"], now=self.clock(), tz=ZoneInfo(bot.settings.app.timezone))
+            name = seoi.NAMES[args["blog"]]
+            if not cleared:
+                return "done", f"{name} 이웃은 지금 쉬고 있지 않아요"
+            return "done", f"{name} {'·'.join(cleared)} 쉼을 풀었어요 — 지금 다시 할 수 있어요"
         if action == "uploads.done":  # 올리기 할 일 체크 — 봇 DB 만 (쇼츠 서버에 쓰지 않음)
             from dealbot.dashboard import uploadplan
 

@@ -35,7 +35,7 @@
    seoi.py 가 kkumi.minify 로 줄이고 한글이 든 글은 Z('…') 로 짧게 바꿔(pack — 책갈피 길이) javascript: 주소로 만든다
    — 줄마다 문장이 끝나게 (// 주석은 줄 맨 앞에만 · 정규식 안에 공백·따옴표 없음 · 글 안에 역슬래시 없음). */
 (async function () {
-const V = 3;
+const V = 4;
 // 한글 글 풀기 (seoi.py pack 이 '…' → Z('…') 로 바꿈)
 const Z = s => s.replace(/([A-I])(..)|J(....)|\.(..)|_/g, (m, a, b, c, d) => a ? String.fromCharCode(44032 + (a.charCodeAt(0) - 65) * 1296 + parseInt(b, 36)) : c || d ? String.fromCharCode(parseInt(c || d, 16)) : ' ');
 const U = '@@URL@@', K = '@@KEY@@', BL = JSON.parse('@@BLOGS@@'), W = window, D = document, L = location, SB = '이웃 관리: ', MINE = ' — 마지막 단추는 직접 눌러 주세요';
@@ -44,15 +44,16 @@ if (!/(^|\.)blog\.naver\.com$/.test(L.hostname)) { alert(SB + '네이버 블로�
 W.__sbnb = 1;
 // au = 자동으로 도는 중 (알림은 칸에 · 화면은 작은 창 fr 안만 봄) · fx = 자동의 블로그 · cur = 지금 사람·글 · res = 그 결과 · dl = 작은 창이 띄우려던 알림 글
 // lr·cr = 그 글의 공감·댓글 결과 낱말 (a=done 의 l·c — 대시보드 '오늘 자동 결과' 표 · seoi.py LIKES·CMTS · '-' = 거기까지 안 감)
-let ov = null, au = 0, fr = null, fx = '', cur = {}, res = '', said = '', gc = '', dl = [], t0 = 0, lr = '-', cr = '-';
+let ov = null, au = 0, fr = null, fx = '', cur = {}, res = '', said = '', gc = '', dl = [], t0 = 0, lr = '-', cr = '-', gi = 0, gnext = 0, na = 0;
 try {
 const NO = /확인|등록|신청|보내기|완료|다음|취소|삭제|차단|submit/i;
 const FULL = /하루|초과|비정상|보호조치|일시적|한도|제한|잠시후|스팸|차단|정지|자동입력|연속|도배|나중에|운영/;
+const GRP = /선택그룹의?이웃수?가?초과|다른그룹을?선택|그룹의?이웃수?가?초과/;
 const HAVE = /상대방|이미(서로)?이웃|이미추가|신청중|진행중|이미신청/, SENT = /신청(이|을)?(완료|하였|했|되었)/;
 const fc = t => (t.replace(/\s/g, '').match(RegExp(FULL.source, 'g')) || []).length;
 const LY = '#_alertLayer,.lyr_popup', BODY = '.se-main-container,#postViewArea,.post_ct,#viewTypeSelector';
-// 네이버가 보인 글: full = 한도·제한 안내 (그날 쉼) · have = 이미 이웃·신청 중·받지 않음 (건너뜀)
-const kind = t => { t = t.replace(/\s/g, ''); return !/상대방/.test(t) && FULL.test(t) ? 'full' : HAVE.test(t) ? 'have' : ''; };
+// 네이버가 보인 글: grp = 내 이웃 그룹 500명 초과(제한 아님) · full = 한도·제한 안내 (그날 쉼) · have = 이미 이웃·신청 중·받지 않음 (건너뜀)
+const kind = t => { t = t.replace(/\s/g, ''); return GRP.test(t) ? 'grp' : !/상대방/.test(t) && FULL.test(t) ? 'full' : HAVE.test(t) ? 'have' : ''; };
 // 알림: 한 단계는 알림 창 · 자동은 칸에 (r = 자동의 결과)
 const A = (t, r) => { said = t; if (r) res = r; if (!au) alert(SB + t); };
 const sl = t => new Promise(r => setTimeout(r, t));
@@ -191,6 +192,7 @@ const form = async () => {
   const alt = rs.length ? [] : qa('label,a,button,[role=radio]').filter(n => vis(n) && sq(tx(n)).replace(/\s/g, '') === '서로이웃');
   if (ly || (!rs.length && alt.length !== 1 && !ta0)) {
     const k = kind(ly || page());
+    if (k === 'grp') { A('선택한 이웃 그룹이 500명 꽉 찼어요 — 다른 그룹을 고르거나 새 그룹을 만들어 주세요 (네이버 제한 아님)', 'grp'); return; }
     if (k === 'full') { await ask({a: 'stop', b: fx || st.b || H.get('bmb') || '', w: 'add'}); A('네이버가 한도·제한 안내를 보여요 — 오늘 서이추는 그만해요', 'stop'); return; }
     if (k === 'have') { A('이미 이웃이거나 신청 중이에요 — 아무것도 하지 않았어요', 'skip'); return; }
     A(ly ? '네이버 알림이 떠 있어요 (' + ly.slice(0, 60) + ') — 아무것도 하지 않았어요' : '서로이웃 고르는 칸을 못 찾았어요 (고르는 칸 ' + qa('input[type=radio]').length + '개 · 글 칸 0개) — 직접 해 주세요');
@@ -219,7 +221,9 @@ const form = async () => {
   if (au) {
     // 자동: 서로이웃이 골라졌고 멘트 칸이 보일 때만 '확인'(a.btn_ok 하나) → 네이버가 보이는 글을 읽음
     const ok = qa('a.btn_ok').filter(n => vis(n) && sq(tx(n)) === '확인');
+    const sel = qa('select').filter(vis)[0];
     if ((r0 ? !r0.checked : alt.length) || !ta || ok.length !== 1) { A('신청 화면이 예상과 달라 누르지 않았어요 (' + did.join(' · ') + ' · 확인 단추 ' + ok.length + '개)'); return; }
+    if (gi && sel && sel.options && sel.options.length > gi) { sel.selectedIndex = gi; fire(sel, 'change'); }
     await sl(1500);
 // 11/18 — 누르기 전 화면의 한도·제한 낱말 수 (누른 뒤 화면 본문에 새로 생기면 안내 창이 아니어도 한도 안내로 봄)
     const l0 = fc(page());
@@ -230,7 +234,15 @@ const form = async () => {
       const p = page(), t = sq(qa(LY).filter(vis).map(tx).concat(dl).join(' ')) || (fc(p) > l0 && !SENT.test(p.replace(/\s/g, '')) ? p : ''), k = kind(t);
       // 신청 완료 글은 화면에든 안내 창·알림에든 — 한도·이미 이웃 글이 먼저
       if (!k && SENT.test((p + t).replace(/\s/g, ''))) { A(tg + ' 서로이웃 신청 ✓ (' + g.text + ')', 'ok'); return; }
-      if (t) { A(k === 'full' ? '네이버가 한도·제한 안내를 보여요 (' + t.slice(0, 60) + ')' : k === 'have' ? '이미 이웃이거나 신청 중이에요' : '네이버 알림: ' + t.slice(0, 60), k === 'full' ? 'stop' : k === 'have' ? 'skip' : 'fail'); return; }
+      if (t) {
+        if (k === 'grp') {
+          if (sel && sel.options && gi + 1 < sel.options.length) { gi++; gnext = 1; A('선택한 이웃 그룹이 500명 꽉 차서 다음 그룹으로 바꿔 이어가요', 'grp'); return; }
+          A('선택한 이웃 그룹이 500명 꽉 찼어요 — 새 그룹을 만들어 맨 위로 올린 뒤 다시 해 주세요 (네이버 제한 아님)', 'grp');
+          return;
+        }
+        A(k === 'full' ? '네이버가 한도·제한 안내를 보여요 (' + t.slice(0, 60) + ')' : k === 'have' ? '이미 이웃이거나 신청 중이에요' : '네이버 알림: ' + t.slice(0, 60), k === 'full' ? 'stop' : k === 'have' ? 'skip' : 'fail');
+        return;
+      }
     }
     A('확인을 눌렀는데 신청 완료 글을 못 봤어요', 'unsure');
     return;
@@ -362,6 +374,8 @@ const auto = async () => {
   if (!q) { A(DOWN); return; }
   if (!q.ok) { A(q.text); return; }
   fx = w.b;
+  gi = 0;
+  na = 0;
   let go = 0, busy = 0, bad = 0, n = 0, end = null;
   const pn = ov = card(q.text), ln = D.createElement('div');
   ln.style.cssText = 'margin-top:6px;font-size:14px;color:#ccc';
@@ -395,17 +409,18 @@ const auto = async () => {
     fr.style.display = 'block';
     try {
       while (go) {
-        q = await ask({a: 'queue', b: fx});
+        q = await ask(na ? {a: 'queue', b: fx, na: 1} : {a: 'queue', b: fx});
         if (!q) { say(DOWN); break; }
         pn.firstChild.textContent = q.text;
         cur = q.next;
-        if (!q.ok || !cur) { say(q.ok ? '오늘 할 것을 다 했어요 ✓' : '멈췄어요'); break; }
+        if (!q.ok || !cur) { say(!q.ok ? '멈췄어요' : na ? '들르기는 다 했어요 ✓ · 이웃 그룹이 500명 꽉 차서 서이추만 건너뛰었어요 (새 그룹을 추가해 주세요 · 제한 아님)' : '오늘 할 것을 다 했어요 ✓'); break; }
         await rest(q.wait, '다음: ' + cur.id);
         if (!go) break;
         res = 'fail';
         lr = cr = '-';
         said = '';
         dl = [];
+        gnext = 0;
         say(cur.id + (cur.no ? ' 글을 여는 중' : ' 이웃추가 화면을 여는 중'));
         if (!(await load(cur.no ? '/' + cur.id + '/' + cur.no : '/BuddyAddForm.naver?blogId=' + cur.id))) res = 'login';
         else if (cur.no) { await read(); if (!go) break; look(); await visit(); }
@@ -416,11 +431,12 @@ const auto = async () => {
         if (res === 'login' && !said) said = '로그인 화면이 나왔거나 화면을 읽지 못했어요 — 네이버에 로그인한 뒤 책갈피를 다시 눌러 주세요';
         if (res !== 'srv') await ask({a: 'done', b: fx, w: cur.no ? 'visit' : 'add', t: cur.id, n: cur.no || '', r: res, l: lr, c: cr});
         say(said);
-        bad = /ok|skip/.test(res) ? 0 : bad + 1;
+        if (res === 'grp' && !gnext) na = 1;
+        bad = /ok|skip|grp/.test(res) ? 0 : bad + 1;
         // 바로 멈춤: 한도·제한 안내 · 로그인 화면 · 두 번 잇달아 안 됨 → 대시보드에 알려 그날 쉼 (첫 화면부터 로그인이면 쉼 없이 멈춤만)
         if (res === 'srv' || /stop|login/.test(res) || bad > 1) {
 // 11/18 — 한도·제한 안내(stop)는 그 종류만 24시간 (대시보드가 쉬는 글을 돌려줌) · 로그인·두 번 실패는 그날 모두
-          if (res !== 'srv' && (res !== 'login' || n)) { const g = await ask({a: 'stop', b: fx, w: res === 'stop' ? cur.no ? 'visit' : 'add' : 'all'}); said += ' · ' + (g ? g.text : ''); }
+          if (res !== 'srv' && (res !== 'login' || n)) { const g = await ask({a: 'stop', b: fx, w: res === 'stop' ? cur.no ? 'visit' : 'add' : 'all', m: said.slice(0, 80)}); said += ' · ' + (g ? g.text : ''); }
           say('멈췄어요 — ' + said);
           b1.remove();
           break;

@@ -221,7 +221,7 @@ async def test_stop_all_rests_both_kinds_and_queue_says_so() -> None:
 
 async def test_new_version_note_goes_away_once_the_new_bookmarklet_asks() -> None:
     db = FakeDb()
-    assert seoi.is_new(db) and seoi.view(db, "https://dash.example", tz=TZ)["note"].startswith("'이웃 관리' 책갈피가 바뀌었어요 (v3")
+    assert seoi.is_new(db) and seoi.view(db, "https://dash.example", tz=TZ)["note"].startswith("'이웃 관리' 책갈피가 바뀌었어요 (v4")
     await seoi.act(db, add_form(db, "issue", "nb1"), tz=TZ, now=NOW)  # 예전 책갈피 (v 없음) — 되긴 하지만 안내는 그대로
     assert seoi.is_new(db) and seoi.today(db, NOW, TZ)["how"].startswith("'이웃 관리' 책갈피가 바뀌었어요")
     await seoi.act(db, q(db), tz=TZ, now=NOW, rows=[], done=set(), day=DAY)
@@ -293,10 +293,12 @@ if (KIND === 'login') location.replace('https://nid.naver.com/nidlogin.login'); 
 if (KIND === 'closed') both.disabled = true;
 if (KIND === 'already') { $('#ct').style.display = 'none'; $('.head').style.display = 'none'; alertLayer('이미 추가한 이웃입니다.'); }
 if (KIND === 'weird') { $('#ct').remove(); }
+if (KIND === 'grpfull2') { const o = document.createElement('option'); o.value = '2'; o.textContent = '새 그룹 2'; $('#buddyGroupSelect').appendChild(o); }
 $('.btn_ok').addEventListener('click', e => {
   e.preventDefault();
-  const rel = both.checked ? '1' : '2';
+  const rel = both.checked ? '1' : '2', grp = $('#buddyGroupSelect').value;
   if (KIND === 'limit') { ev({k: 'tried', rel: rel}); alertLayer('하루에 신청 가능한 서로이웃 수를 초과하였습니다.<br>내일 다시 시도해 주세요.'); return; }
+  if (KIND === 'grpfull' || (KIND === 'grpfull2' && grp === '1')) { ev({k: 'tried', rel: rel, grp: grp}); alertLayer('선택 그룹의 이웃수가 초과되어 이웃을 추가할 수 없습니다.<br>다른 그룹을 선택해주세요.'); return; }
   if (KIND === 'later') { alertLayer('잠시 후 다시 시도해 주세요'); return; }
   if (KIND === 'pending') { alertLayer('서로이웃 신청 진행중입니다.'); return; }
   if (KIND === 'blocked') { alertLayer('상대방이 이웃 관계를 제한하여,<br>이웃/서로이웃을 신청하실 수 없습니다.'); return; }
@@ -305,7 +307,7 @@ $('.btn_ok').addEventListener('click', e => {
   if (KIND === 'donealert') { ev({k: 'submit', rel: rel, msg: ta.value}); alert('서로이웃 신청이 완료되었습니다.'); return; }
   if (KIND === 'crowded') { alertLayer('상대방의 이웃 수가 초과되어 더 이상 이웃을 추가할 수 없습니다.'); return; }
   if (KIND === 'flood') { alertLayer('연속해서 신청할 수 없습니다.'); return; }
-  ev({k: 'submit', rel: rel, msg: ta.value});
+  ev({k: 'submit', rel: rel, msg: ta.value, grp: grp});
   setTimeout(() => { document.body.innerHTML = rel === '1' ? '<div class="head type1"><h2 class="title">서로이웃 신청 완료</h2><a href="#" class="btn_close">닫기</a></div><div id="ct"><p class="txt"><strong><em>' + ID + '</em></strong>님에게<br>서로이웃을 신청하였습니다.</p></div>'
     : '<div class="head type1"><h2 class="title">이웃추가 완료</h2></div><div id="ct"><p class="txt">이웃으로 추가하였습니다.</p></div>'; }, 300);
 });
@@ -610,7 +612,7 @@ async def test_auto_sends_thirty_mutual_requests_slowly_and_ticks_every_row(bot:
     assert routine.done_ids(bot.db, got["day"]) == {f"nb-add:issue:nb{i:02d}" for i in range(cap)}
     assert sorted(r["rid"] for r in routine.relay_rows(bot.db)) == sorted(f"nb-add:issue:nb{i:02d}" for i in range(cap))
     assert [r["form"]["r"] for r in acts(got, "done")] == ["ok"] * cap and acts(got, "stop") == []
-    assert all(r["form"].get("au") == "1" and r["form"]["v"] == "3" for r in acts(got, "add")) and len(acts(got, "add")) == cap
+    assert all(r["form"].get("au") == "1" and r["form"]["v"] == "4" for r in acts(got, "add")) and len(acts(got, "add")) == cap
     assert max_per_window([r["t"] for r in got["reqs"]], 600) <= api_mod.SEOI_RATE_N  # 대시보드의 손님마다 10분 SEOI_RATE_N 번 안
     assert got["last"]["line"] == "오늘 할 것을 다 했어요 ✓" and got["last"]["title"] == f"오늘 데런픽 자동으로 할 것은 다 했어요 (서이추 {cap}/{cap} · 들르기 0)"
     assert "서로이웃을 신청하였습니다" in got["frame"] and got["closed"] is True and got["busy"] == 0
@@ -992,3 +994,106 @@ def test_bookmarklet_sends_the_notice_kind_and_reads_a_limit_page_body() -> None
     out = subprocess.run([NODE, "-e", js], capture_output=True, text=True, timeout=30)
     a, b, c = json.loads(out.stdout)
     assert a == 0 and b >= 2 and c >= 2
+
+
+# ---------------------------------------------------------------- 12/04 이웃 그룹 500명 초과 분리 + 쉼 풀기 (seoi.resume)
+async def test_group_full_switches_to_next_group_and_never_sets_limit_stop(bot: DealBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """12/04: 1번 그룹이 500명 꽉 차고 2번 그룹이 있으면 자동으로 다음 그룹으로 바꿔 이어감 — a=stop·24시간 쉼 안 검."""
+    rows = [nb_row("finance", f"nb{i}", "멘트") for i in range(3)] + [visit_row("finance", "vv1", POST_NO)]
+    got = await drive(bot, monkeypatch, tmp_path, rows, {"me": "derenlog", "buddies": {"nb0": "grpfull2", "nb1": "grpfull2", "nb2": "grpfull2"}})
+    assert acts(got, "stop") == []
+    assert [r["form"]["r"] for r in acts(got, "done")] == ["grp", "ok", "ok", "ok"]
+    subs = ev(got, "submit")
+    assert [(s["id"], s["grp"]) for s in subs] == [("nb1", "2"), ("nb2", "2")]
+    assert [e["id"] for e in ev(got, "comment")] == [f"vv1/{POST_NO}"]
+    t = seoi.today(bot.db, got["base"] + 3000, TZ)["by"]["finance"]
+    assert t["add"] == 2 and t["visit"] == 1 and t["rest"] is False and t["cool"] == {}
+    assert routine.done_ids(bot.db, got["day"]) == {"nb-add:finance:nb1", "nb-add:finance:nb2", f"nb-visit:finance:vv1:{POST_NO}"}
+
+
+async def test_group_full_with_single_group_skips_add_continues_visit_and_sets_no_cooldown(bot: DealBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """12/04: 그룹이 하나뿐이고 500명 초과면 서이추만 건너뛰고 들르기는 끝까지 계속 — 제한 쉼(stop·cool) 안 검 · 센 수 되돌림."""
+    rows = [nb_row("finance", f"nb{i}", "멘트") for i in range(3)] + [visit_row("finance", "vv1", POST_NO)]
+    got = await drive(bot, monkeypatch, tmp_path, rows, {"me": "derenlog", "buddies": {"nb0": "grpfull", "nb1": "grpfull", "nb2": "grpfull"}})
+    assert acts(got, "stop") == []
+    assert [r["form"]["r"] for r in acts(got, "done")] == ["grp", "ok"]
+    assert [e["id"] for e in ev(got, "comment")] == [f"vv1/{POST_NO}"]
+    assert "들르기는 다 했어요 ✓" in got["last"]["line"] and "500명 꽉 차서" in got["last"]["line"] and "제한 아님" in got["last"]["line"]
+    t = seoi.today(bot.db, got["base"] + 3000, TZ)["by"]["finance"]
+    assert t["add"] == 0 and t["visit"] == 1 and t["rest"] is False and t["cool"] == {}
+    assert routine.done_ids(bot.db, got["day"]) == {f"nb-visit:finance:vv1:{POST_NO}"}  # 서이추 줄은 체크되지 않음
+    # 제한 쉼이 걸리지 않았으므로 새 그룹을 만든 뒤 같은 날 다시 실행 가능
+    q_again = await seoi.act(bot.db, q(bot.db, "finance"), tz=TZ, now=got["base"] + 4000, rows=rows, done=routine.done_ids(bot.db, got["day"]), day=got["day"])
+    assert q_again["ok"] is True and q_again["next"]["id"] == "nb1"
+
+
+async def test_stop_with_group_full_message_never_rests_and_seoi_resume_clears_stop_and_cool(bot: DealBot, tmp_path: Path) -> None:
+    """12/04: 서버 a=stop 도 그룹 초과 문구면 쉼을 안 걸고, 실수로 걸린 stop·cool 은 seoi.resume 액션으로 바로 해제."""
+    from dash_helpers import post_json, session_headers
+
+    db = bot.db
+    now = tz_now(bot).timestamp()
+    tz = ZoneInfo(bot.settings.app.timezone)
+    day = tz_now(bot).date().isoformat()
+    # 1) 서버 방어: a=stop 에 그룹 초과 문구가 실려 오면 stop·cool 을 걸지 않음
+    got = await seoi.act(
+        db,
+        {"k": seoi.key(db), "a": "stop", "b": "finance", "w": "all",
+         "m": "선택 그룹의 이웃수가 초과되어 이웃을 추가할 수 없습니다. 다른 그룹을 선택해주세요."},
+        tz=tz, now=now,
+    )
+    assert got["ok"] is True and got["group_full"] is True
+    assert seoi.today(db, now + 1, tz)["by"]["finance"]["rest"] is False
+    assert seoi.cooled(db, now + 1)["add"] == {}
+
+    # 2) 이미 걸려 있는 그날 쉼(stop) + 24시간 쉼(cool)을 대시보드 액션 seoi.resume 으로 한 번에 해제
+    await seoi.act(db, {"k": seoi.key(db), "a": "stop", "b": "finance", "w": "all"}, tz=tz, now=now)
+    await seoi.act(db, {"k": seoi.key(db), "a": "stop", "b": "finance", "w": "add"}, tz=tz, now=now)
+    assert seoi.today(db, now + 1, tz)["by"]["finance"]["rest"] is True
+    with pytest.raises(seoi.CaptureError):
+        await seoi.act(db, q(db, "finance"), tz=tz, now=now + 2, rows=[nb_row("finance", "nb1", "멘트")], done=set(), day=day)
+
+    st, resp, _hd = await post_json(
+        bot, "/dashboard/api/action",
+        {"action": "seoi.resume", "args": {"blog": "finance"}, "cid": "c_seoi_resume_1", "ctoken": None},
+        session_headers(bot),
+    )
+    assert st == 200
+    assert resp["status"] == "ok" and "쉼을 풀었어요" in resp["text"]
+    assert seoi.today(db, now + 3, tz)["by"]["finance"]["rest"] is False
+    assert seoi.cooled(db, now + 3)["add"] == {}
+    q_ok = await seoi.act(db, q(db, "finance"), tz=tz, now=now + 4, rows=[nb_row("finance", "nb1", "멘트")], done=set(), day=day)
+    assert q_ok["ok"] is True and q_ok["next"] == {"id": "nb1", "msg": "멘트"}
+    # 3) no_add=1 (na=1) 은 이번 요청에서만 서이추를 건너뛰고 들르기만 돌려줌 (DB 쉼 상태 변경 없음)
+    q_na = await seoi.act(
+        db, {**q(db, "finance"), "na": "1"}, tz=tz, now=now + 5,
+        rows=[nb_row("finance", "nb1", "멘트"), visit_row("finance", "vv1", POST_NO)], done=set(), day=day,
+    )
+    assert q_na["ok"] is True and q_na["add"] == 0 and q_na["visit"] == 1 and q_na["next"] == {"id": "vv1", "no": str(POST_NO)}
+    assert seoi.today(db, now + 6, tz)["by"]["finance"]["rest"] is False
+
+
+@needs_node
+def test_seoi_kind_distinguishes_group_full_from_rate_limit_and_other_side_full() -> None:
+    """12/04: node 에서 seoi.js 의 GRP/FULL/HAVE/kind 분류 검증 (Playwright 없이도 항상 실행)."""
+    src = (Path(seoi.__file__).parent / "static" / "seoi.js").read_text(encoding="utf-8")
+    lines = [ln for ln in src.splitlines() if ln.startswith(("const FULL =", "const GRP =", "const HAVE =", "const kind ="))]
+    assert len(lines) == 4
+    js = "\n".join(lines) + r"""
+console.log(JSON.stringify([
+  kind('선택 그룹의 이웃수가 초과되어 이웃을 추가할 수 없습니다. 다른 그룹을 선택해주세요.'),
+  kind('그룹의 이웃 수가 초과되었습니다'),
+  kind('하루에 신청 가능한 서로이웃 수를 초과하였습니다. 내일 다시 시도해 주세요.'),
+  kind('상대방의 이웃 수가 초과되어 더 이상 이웃을 추가할 수 없습니다.'),
+  kind('이미 추가한 이웃입니다.'),
+  kind('잠시 후 다시 시도해 주세요'),
+]));
+"""
+    out = subprocess.run([NODE, "-e", js], capture_output=True, text=True, timeout=30)
+    assert out.returncode == 0, out.stderr
+    assert json.loads(out.stdout) == ["grp", "grp", "full", "have", "have", "full"]
+    # routine.js '쉼 풀기' 단추 연결 확인
+    rt = (Path(seoi.__file__).parent / "static" / "routine.js").read_text(encoding="utf-8")
+    assert "action: 'seoi.resume'" in rt and "sv.rest ? el('button'" in rt and "'쉼 풀기'" in rt
+
+

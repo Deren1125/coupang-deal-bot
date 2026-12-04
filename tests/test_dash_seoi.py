@@ -67,7 +67,7 @@ def test_bookmarklet_is_one_javascript_url_within_safari_limit_and_has_endpoint_
     assert "'https://dash.example/dashboard/api/seoi_act'" in js and f"'{seoi.key(db)}'" in js and "@@" not in js
     assert seoi.blogs_json() in js and "/*" not in js and "\n//" not in js
     assert len(v["steps"]) == len(seoi.STEPS) == 7 and "확인" in v["steps"][3] and "등록" in v["steps"][4]
-    assert v["steps"][5].startswith("자동 (켜 두면 알아서)") and "멈춤" in v["steps"][5] and v["version"] == seoi.version() == 3 and v["new"] is True
+    assert v["steps"][5].startswith("자동 (켜 두면 알아서)") and "멈춤" in v["steps"][5] and v["version"] == seoi.version() == 4 and v["new"] is True
     with pytest.raises(ValueError):
         seoi.bookmarklet("https://x.example/a'b", "k")
 
@@ -899,9 +899,9 @@ async def test_api_code_needs_login_and_act_takes_key_only(bot: DealBot, monkeyp
     assert (await bot.web.dispatch("GET", "/dashboard/api/seoi", anon))[0] == 401
     status, v, hd = await get_json(bot, "/dashboard/api/seoi", session_headers(bot))
     assert status == 200 and v["steps"] == seoi.steps(seoi.STEPS) and seoi.key(bot.db) in unquote(v["code"]) and hd["Cache-Control"] == "no-store"
-    new = "'이웃 관리' 책갈피가 바뀌었어요 (v3 · 서이추·들르기 자동) — 연결 탭에서 코드를 다시 복사해 깔아 주세요 · "
+    new = "'이웃 관리' 책갈피가 바뀌었어요 (v4 · 서이추·들르기 자동) — 연결 탭에서 코드를 다시 복사해 깔아 주세요 · "
     assert v["note"].startswith(new + "오늘 이웃 들르기 0/40 (데런픽 0 · 드라마 0 · 라커룸 0)") and set(v["today"]["by"]) == {"issue", "finance", "hotdeal"}
-    assert v["new"] is True and v["version"] == 3
+    assert v["new"] is True and v["version"] == 4
     d = FakeDrafter()
     monkeypatch.setattr(seoi, "get_drafter", lambda: d)
     res = await _post(bot, add_form(bot.db, "hotdeal"), origin="https://m.blog.naver.com")
@@ -937,7 +937,7 @@ def test_routine_view_carries_todays_counts_per_blog(bot: DealBot, tmp_path: Pat
     seoi.gate(bot.db, "visit", "finance", "abc", now=now.timestamp(), tz=TZ)
     r = routine.view(bot, now=now.timestamp())["seoi"]
     assert r["by"]["hotdeal"]["add"] == 1 and r["by"]["finance"]["visit"] == 1 and r["visit"] == 1 and r["feed"] == seoi.FEED_URL
-    assert r["how"] == seoi.NEW.format(v=3) + " · " + seoi.HOW + " · " + seoi.HOW_AUTO  # 새 판 책갈피가 한 번 물어 오면 앞의 안내는 사라짐
+    assert r["how"] == seoi.NEW.format(v=4) + " · " + seoi.HOW + " · " + seoi.HOW_AUTO  # 새 판 책갈피가 한 번 물어 오면 앞의 안내는 사라짐
     assert r["by"]["hotdeal"]["auto"] == {"add": 0, "visit": 0, "min": 0}
     assert r["by"]["finance"]["line"] == "오늘 이웃 들르기 1 (세 블로그 합쳐 1/40) · 서이추 0/20" and set(r["by"]) == {"issue", "finance", "hotdeal"}
 
@@ -1039,3 +1039,15 @@ console.log(JSON.stringify(out));
     assert got[:3] == [["https://m.blog.naver.com/neighbor1", msg, b] for b in ("issue", "finance", "hotdeal")]
     assert got[3] == "https://m.blog.naver.com/neighbor1#bmb=issue" and got[4] == "https://evil.example/x"  # 네이버 블로그 주소에만 붙임
     assert got[5] == "https://blog.naver.com/neighbor1/223456789012#bmb=hotdeal"  # 공감·댓글 줄 '글 열기'에는 블로그만
+
+
+@needs_node
+def test_form_page_group_full_layer_does_not_call_stop() -> None:
+    """12/04: '선택 그룹의 이웃수가 초과되어...' 알림은 네이버 제한이 아님 — a=stop 을 보내지 않음."""
+    db = FakeDb()
+    body = [["div", {"id": "_alertLayer"}, [["p", {"text": "선택 그룹의 이웃수가 초과되어 이웃을 추가할 수 없습니다. 다른 그룹을 선택해주세요."}]]]]
+    got = run({"url": "https://m.blog.naver.com/BuddyAddForm.naver?blogId=neighbor1", "body": body,
+               "win": {"userId": "derenlog", "bLoginUser": True}, "ls": stored("finance")}, db)
+    assert got["asks"] == []
+    assert got["alerts"] and "500명 꽉 찼어요" in got["alerts"][0] and "네이버 제한 아님" in got["alerts"][0]
+

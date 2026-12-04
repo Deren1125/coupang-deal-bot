@@ -389,6 +389,9 @@ LOGINS_JS_MAX += 256
 LOGINS_JS_GZIP_MAX += 128
 ROUTINE_JS_MAX += 512
 ROUTINE_JS_GZIP_MAX += 128
+# 12/04: 이웃 쉼 풀기(seoi.resume) 단추 — 그룹 500명 초과 오분류 등 실수로 걸린 쉼을 대시보드에서 바로 해제 (app.js 무접촉)
+ROUTINE_JS_MAX += 512
+ROUTINE_JS_GZIP_MAX += 192
 
 
 def test_asset_budgets() -> None:
