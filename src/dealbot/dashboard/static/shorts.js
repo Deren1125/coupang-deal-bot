@@ -106,7 +106,14 @@ function draw() {
   if (V === null) { B.replaceChildren(el('p', {class: 'note'}, '불러오는 중…')); return; }
   if (V === false) { B.replaceChildren(el('p', {class: 'note'}, '올리기 할 일을 불러오지 못했어요 — 새로고침해 주세요')); return; }
   const acts = Array.isArray(V.owner_actions) ? V.owner_actions : [];
+  const quick = (V.inbox_url || V.upload_url)
+    ? el('section', {class: 'itm'},
+        el('div', {class: 'upb', style: 'margin-top:0'},
+          V.inbox_url ? el('a', {class: 'pb', href: V.inbox_url, target: '_blank', rel: 'noopener noreferrer'}, '📥 클립 올리기 (Grok·정책)') : null,
+          V.upload_url ? el('a', {class: 'pb', href: V.upload_url, target: '_blank', rel: 'noopener noreferrer'}, '📤 쇼츠 업로드 화면') : null))
+    : null;
   B.replaceChildren(el('div', {class: 'upw'},
+    quick,
     el('p', {class: 'note', style: 'margin:0'}, '쇼츠 총괄이 정한 일정이에요 · 고정 댓글·확인 할 일이 생기면 앱 알림이 와요'),
     V.err ? el('p', {class: 'note', style: 'margin:0;color:var(--red)'}, V.err) : null,
     acts.length ? actionBox(acts) : null,

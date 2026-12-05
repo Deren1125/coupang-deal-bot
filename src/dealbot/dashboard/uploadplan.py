@@ -681,7 +681,10 @@ def view(bot: Any, now: float | None = None, lookbook: dict[str, Any] | None = N
         err = "쇼츠 서버 응답 없음" + (f" — {datetime.fromtimestamp(at, tz):%m/%d %H:%M} 목록을 보여 줘요" if at else "")
     elif state == "wait":
         err = "쇼츠 서버 일정을 읽는 중이에요 (10분마다)"
+    base = (YT_BASE or "").rstrip("/")
     return {"ok": state == "ok", "state": state, "err": err, "yt": yt_view(bot.db, now, tz), "empty": state == "none" or not rows,
+            "inbox_url": f"{base}/inbox.html" if base else "",
+            "upload_url": f"{base}/upload.html" if base else "",
             "owner_actions": action_cards,
             "groups": [{"key": k, "label": lab, "items": groups[k]} for k, lab, _ in edges[1:] + edges[:1] if groups[k]],  # 지난 것은 맨 아래
             "todo": count(bot, now, lookbook)}
