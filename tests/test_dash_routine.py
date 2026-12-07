@@ -754,3 +754,34 @@ async def test_checks_wait_for_blogauto_and_survive_the_night(bot: DealBot, sett
     assert routine.relay_tick(bot, now=tz_now(bot).timestamp() + 3 * 86400 + 1)["dropped"] == 1 and routine.relay_rows(bot.db) == []
     src = (Path(routine.__file__).parents[2] / "dealbot" / "scheduler.py").read_text(encoding="utf-8")
     assert "routine.relay_tick(bot)" in src  # 1분마다 (dashboard_loop)
+
+
+def test_ready_now_sorted_by_freshness_and_stale_dropped(bot: DealBot, tmp_path: Path) -> None:
+    """12/07 주인 결정 '지금 발행할 글' 신선도순 맨 위 + '식어서 뺌' 한 줄 표시."""
+    from dealbot.dashboard.blogauto import _routine, _routine_item
+
+    assert _routine_item(item("rsv:issue:1", group="발행", fresh=0.873))["fresh"] == 0.87
+    assert "fresh" not in _routine_item(item("rsv:issue:1", group="발행", fresh=1.5))
+    assert "fresh" not in _routine_item(item("nb:issue:1", fresh=0.9))
+
+    day = tz_now(bot).date().isoformat()
+    rt = {
+        "day": day, "slots": SLOTS, "overflow": 0,
+        "stale_dropped": "식어서 뺌 1편: [라커룸] 식은 속보 (신선도 0.34)",
+        "items": [
+            item("rsv:issue:10", "s1", group="발행", blog="issue", pubnow=True, fresh=0.62, score=90, paste=READY),
+            item("rsv:hotdeal:11", "s1", group="발행", blog="hotdeal", pubnow=True, fresh=0.94, score=50, paste=READY),
+            item("rsv:finance:12", "s1", group="예약", blog="finance", fresh=0.88, score=80, paste=READY),
+        ],
+    }
+    assert _routine(rt)["stale_dropped"] == "식어서 뺌 1편: [라커룸] 식은 속보 (신선도 0.34)"
+    with_routine(tmp_path, rt)
+    v = routine.view(bot, now=at(bot, day, "10:00"))
+    its = v["slots"][0]["items"]
+    assert [i["id"] for i in its] == ["rsv:hotdeal:11", "rsv:issue:10", "rsv:finance:12"]
+    assert v["stale_dropped"] == "식어서 뺌 1편: [라커룸] 식은 속보 (신선도 0.34)"
+    rjs = (STATIC / "routine.js").read_text(encoding="utf-8")
+    tjs = (STATIC / "todohub.js").read_text(encoding="utf-8")
+    assert "⚡ 지금 발행할 글" in rjs and "groupNow" in rjs and "frCmp" in rjs and "stale_dropped" in rjs
+    assert "stale_dropped" in tjs and "블로그별 신선도순" in tjs
+

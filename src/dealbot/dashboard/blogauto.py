@@ -1532,10 +1532,13 @@ def _routine_item(x: Any, slot_keys: tuple[str, ...] | set[str] = ROUTINE_SLOT_K
     if gate is not None and not gate["ok"] and paste is not None and not paste["stale"]:
         # 점검에 걸린 묶음도 html 을 싣지 않는다 (11/14 마지막 검토 — 화면이 단추를 막아도, 열어 둔 옛 화면·캐시된 옛 routine.js 는 그대로 복사함)
         paste = _paste_stale(paste["title"], {"tags": paste["tags"], "photos": paste["photos"]}, why="failed", reason=gate["text"])
+    fr = x.get("fresh")
+    fresh = round(float(fr), 2) if x["group"] in PASTE_GROUPS and isinstance(fr, int | float) and not isinstance(fr, bool) and math.isfinite(fr) and 0.0 <= float(fr) <= 1.0 else None
     return {"id": x["id"], "slot": x["slot"], "group": x["group"], "blog": x.get("blog") if x.get("blog") in ROUTINE_BLOGS else "",
             "title": title, "note": note, "min": mins, "copy": copy, "links": links, "paste": paste,
             **({"score": sc, "popular": x.get("popular") is True} if sc is not None else {}), **({"gate": gate} if gate is not None else {}),
             **({"direction": dr} if dr is not None else {}),  # 새 방향 판정 (주인 11/23 — 없으면 칸 없음)
+            **({"fresh": fresh} if fresh is not None else {}),  # 신선도 0~1 (주인 12/07 — 없으면 칸 없음)
             **({"pubnow": True} if x.get("pubnow") is True and x["group"] in PASTE_GROUPS else {})}  # 지금 바로 발행 줄 (주인 11/16 · 없으면 칸 없음)
 
 
@@ -1568,8 +1571,10 @@ def _routine(v: Any, media_base: str | None = None) -> dict[str, Any] | None:
     for x in v["items"][:ROUTINE_ITEMS_MAX]:
         if (it := _routine_item(x, keys, media_base=media_base)) is not None and not any(i["id"] == it["id"] for i in items):
             items.append(it)
+    sd = _rt_line(v.get("stale_dropped"), ROUTINE_NOTE_MAX)
     return {"day": v["day"], "slots": slots, "items": items, "overflow": _count(v.get("overflow"), top=1000) or 0,
-            "times": _routine_times(v.get("times")), "gate": _gate_summary(v.get("gate"))}
+            "times": _routine_times(v.get("times")), "gate": _gate_summary(v.get("gate")),
+            **({"stale_dropped": sd} if sd else {})}
 
 
 _ROUTINE_TIME_RE = re.compile(r"^(?:(?:[01][0-9]|2[0-3]):[0-5][0-9]|바로)$")

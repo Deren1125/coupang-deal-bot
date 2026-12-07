@@ -387,8 +387,12 @@ def with_score(it: dict[str, Any], scores: dict[tuple[str, int], tuple[int, bool
 
 
 def by_score(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """같은 시간대 안: '지금 바로 발행' 줄(pubnow — 주인 11/16) 맨 위 → 점수 있는 글 줄 높은 순 → 점수 모르는 줄은 원래 차례 그대로 뒤에 (안정 정렬)."""
-    return sorted(items, key=lambda i: (not i.get("pubnow"), -i["sco"] if isinstance(i.get("sco"), int) else 1))
+    """같은 시간대 안: '지금 바로 발행' 줄(pubnow — 주인 11/16·12/07) 맨 위(신선도 높은 순) → 점수 있는 글 줄 높은 순 → 점수 모르는 줄은 원래 차례 그대로 뒤에."""
+    return sorted(items, key=lambda i: (
+        not i.get("pubnow"),
+        -(float(i["fresh"]) if i.get("pubnow") and isinstance(i.get("fresh"), int | float) and not isinstance(i.get("fresh"), bool) else -1.0),
+        -i["sco"] if isinstance(i.get("sco"), int) else 1,
+    ))
 
 
 def view(bot: Any, now: float | None = None) -> dict[str, Any]:
@@ -471,9 +475,11 @@ def view(bot: Any, now: float | None = None) -> dict[str, Any]:
     except Exception as e:  # noqa: BLE001 — 못 읽어도 할 일은 보이게
         log.warning("routine nbvisit failed: %s", type(e).__name__)
         nb = None
+    sd = str(r.get("stale_dropped") or "")
     return {"day": r["day"], "today": r["day"] == today(bot, now), "slots": slots, "overflow": r["overflow"],
             "done": sum(s["done"] for s in slots), "total": sum(s["total"] for s in slots), "ably": ably,
-            "times": list(r.get("times") or []), "gate": gate_view(r, _tz(bot)), "nb": nb, **ex}
+            "times": list(r.get("times") or []), "gate": gate_view(r, _tz(bot)), "nb": nb,
+            **({"stale_dropped": sd} if sd else {}), **ex}
 
 
 def gate_view(r: dict[str, Any], z: ZoneInfo) -> dict[str, Any] | None:

@@ -209,7 +209,6 @@ function paste(it) {
 
 function item(it) {
   if (by() && it.group === '이웃') return mini(it);
-  // Pick '사진 N장 필요' 카드는 이 붙여넣기 줄에 한 마디로 (주인 11/09 대시보드 줄이기 ④) — 누르면 그 글 화면에서 사진 올리기
   const m = /^(?:pub|rsv):(\w+):(\d+)$/.exec(it.id), ph = m && (W.SBPh || {})[`post-${m[1]}-${m[2]}`], pk = ph && ph.kind === 'photos' ? ph : null;
   const btns = it.done ? [] : [pk ? el('button', {class: 'sm', type: 'button', onclick: () => { location.hash = '#/i/' + pk.iid; }}, '사진 올리기') : [],
     it.copy.map(c => el('button', {class: 'sm', type: 'button', onclick: () => copy(c.text)}, c.label)),
@@ -218,13 +217,12 @@ function item(it) {
     el('button', {class: 'cb', type: 'button', role: 'checkbox', 'aria-checked': it.done ? 'true' : 'false', 'aria-label': it.title,
       onclick: () => check(it)}, it.done ? '✓' : ''),
     el('div', {class: 'grow'}, el('span', {class: 't'}, it.pubnow && !it.done ? el('i', {class: 'sc now'}, '⚡ 지금 발행') : null, it.title, it.sc ? el('i', {class: 'sc' + (it.hot ? ' h' : '')}, it.sc) : null,
+      typeof it.fresh==='number'&&!it.done?el('i',{class:'sc'},`신선도 ${it.fresh.toFixed(2)}`):null,
       !it.pubnow&&!it.done&&it.when?el('i',{class:'sc h'},`📅 ${it.when.label} 예약`):null,it.paste&&it.gate&&it.gate.ok&&!nr(it)?el('i',{class:'sc ok'},'점검 통과'):null),
       el('span', {class: 's'}, [by() ? it.group : it.tag, `${it.min}분`, it.note, pk && pk.status.split(' · ')[0]].filter(Boolean).join(' · ')),
       it.paste && !it.done ? paste(it) : null, btns.length ? el('div', {class: 'bt'}, btns) : null));
 }
 
-// 이웃 줄은 짧게 (11/09) · 서로이웃은 이유·멘트도 (11/14) · 여는 주소 뒤에 멘트·블로그(#bmmsg=…&bmb=…) — 책갈피 '이웃 관리'가 읽음
-// 11/15 홈 화면 대시보드 앱(아이패드 standalone)에서 네이버 블로그 링크는 앱 안 창이 아니라 사파리로 — 책갈피가 사파리에 있어서 (주인 11/15). iOS 17+ x-safari-https
 const sf = u => (navigator.standalone === true && /^https:\/\/(m\.)?blog\.naver\.com\//.test(u || '')) ? 'x-safari-' + u : u;
 const nbUrl = (it, u, msg) => /^https:\/\/(m\.)?blog\.naver\.com\/[\w-]+(\/\d+)?$/.test(u) ? u + '#' + (msg ? 'bmmsg=' + encodeURIComponent(msg) + '&' : '') + 'bmb=' + it.blog : u;
 function mini(it) {
@@ -246,14 +244,24 @@ function slot(s) {
     onclick: () => { open[s.key] = !open[s.key]; draw(); }}, el('b', {}, `${open[s.key] ? '▾' : '▸'} ${s.label} ${s.at}`), el('span', {}, tail)),
     open[s.key] ? s.items.filter(i => !(i.paste && !i.done)).map(item) : null];
 }
-// 붙여넣기 대기 (주인 10/30) — 시간대 칸과 상관없이 맨 위에 모두 (안 한 것만 · 체크하면 제 칸으로) · 꾸미기 설치는 연결 탭
+const frCmp = (a, b) => (b.fresh ?? -1) - (a.fresh ?? -1);
+const BNM = {hotdeal: '라커룸', issue: '데런픽', finance: '트로트'};
+function groupNow(ns) {
+  const m = new Map();
+  ns.forEach(i => { const k = i.blog || ''; (m.get(k) || m.set(k, []).get(k)).push(i); });
+  return [...m.entries()].sort((a, b) => frCmp(a[1][0], b[1][0]))
+    .flatMap(([b, g]) => [sh(BNM[b] || b || '기타', g.length), g.map(item)]);
+}
 function pasteBox() {
-  const ps = data && data.slots ? data.slots.flatMap(s => s.items.filter(i => i.paste && !i.done)).sort((a, b) => nr(a) - nr(b) || !!b.pubnow - !!a.pubnow) : [], mk = ps.filter(nr).length;
-  return ps.length ? [el('div', {class: 'top', style: 'margin:4px 0 6px'}, el('h2', {}, `붙여넣기 대기 (준비 ${ps.length - mk} · 만드는 중 ${mk})`),
-    el('a', {class: 'lnk', href: '#/connect'}, '꾸미기 설치')), el('div', {class: 'box'}, ps.map(item))] : [];
+  const ps = data && data.slots ? data.slots.flatMap(s => s.items.filter(i => i.paste && !i.done)).sort((a, b) => nr(a) - nr(b) || !!b.pubnow - !!a.pubnow || frCmp(a, b)) : [],
+    now = ps.filter(i => !nr(i) && i.pubnow), rest = now.length ? ps.filter(i => nr(i) || !i.pubnow) : ps, mk = rest.filter(nr).length, out = [];
+  if (now.length) out.push(el('div', {class: 'top', style: 'margin:4px 0 6px'}, el('h2', {}, `⚡ 지금 발행할 글 (${now.length} · 블로그별 신선도순)`),
+    el('a', {class: 'lnk', href: '#/connect'}, '꾸미기 설치')), el('div', {class: 'box'}, groupNow(now)));
+  if (rest.length) out.push(el('div', {class: 'top', style: 'margin:4px 0 6px'}, el('h2', {}, `붙여넣기 대기 (준비 ${rest.length - mk} · 만드는 중 ${mk})`),
+    now.length ? null : el('a', {class: 'lnk', href: '#/connect'}, '꾸미기 설치')), el('div', {class: 'box'}, rest.map(item)));
+  return out;
 }
 
-// ⚡ 막 뜨는 중 (주인 10/30) — 키워드마다 단추: 누르면 그 키워드로 Pick 글 쓰기 (blog.issue · 11/09 '눌러도 연결이 안 돼' — 예전엔 화면만 옮김)
 function rising() {
   const xs = data && data.rising || [];
   return xs.length ? el('div', {class: 'bn rz', style: 'display:flex;flex-wrap:wrap;gap:6px;align-items:center'}, '⚡ 막 뜨는 중 — 누르면 Pick 글 쓰기', xs.map(k => el('button', {class: 'sm', type: 'button', onclick: e => write(k, e)}, k))) : null;
@@ -263,20 +271,16 @@ async function write(k, e) {
   const [s, d] = await send({action: 'blog.issue', args: {keyword: k}, cid: rid(), ctoken: null});
   toast(s === 202 || s === 200 ? `'${k}' Pick 글 쓰기 시작 — 몇 분 뒤 발행 대기에 떠요` : why(s, d, '시작하지 못했어요 — 잠시 뒤 다시'));
 }
-// 블로그별 (주인 11/09) — 할 일 탭(app.js)이 블로그마다 part(블로그, 이름, 그 블로그 할 일 카드) 를 붙임: 손일 체크(붙여넣기·발행·예약·이웃) + 카드
 const by = () => { try { return W.localStorage.getItem('rt-by') !== 'slot'; } catch (e) { return true; } };
 function setBy(v) { try { W.localStorage.setItem('rt-by', v); } catch (e) { /* 이번만 */ } draw(); bump(); }
 const bump = () => by() && W.dispatchEvent && W.dispatchEvent(new Event('sb-routine'));
 const ORD = {'발행': 0, '예약': 1, '이웃': 2, 'SNS': 3};
 const mine = k => data && data.slots ? data.slots.flatMap(s => s.items).filter(i => (i.blog || (i.group === 'SNS' ? 'sns' : '')) === k)
   .sort((a, b) => a.done - b.done || nr(a) - nr(b) || (b.sco + 1 || 0) - (a.sco + 1 || 0) || !!b.paste - !!a.paste || ORD[a.group] - ORD[b.group]) : [];
-// 블로그 칸 (주인 11/09 '직관적으로') — 색 점·남은 일·막대 · 펼치면 올리기 / 이웃 글 들르기 / 서로이웃 신청 / 확인할 것 순서로 작은 제목
 const DOT = {issue: '#F2B400', finance: '#3B82F6', hotdeal: '#EF4444', deals: '#F97316', sns: '#10B981', shorts: '#A855F7', '': '#94A3B8'};
 const SEC = [['올리기', i => i.group === '발행' || i.group === '예약'], ['이웃 글 들르기 (공감·댓글)', i => i.id.startsWith('nb-visit')],
   ['서로이웃 신청', i => i.id.startsWith('nb-add')], ['그 밖', i => true]];
 const sh = (t, n) => el('p', {class: 'sg'}, t, n ? el('i', {}, n) : null);
-// 칸 안 (주인 11/09 '중요도 순'): 급한 것 → 올리기 → 확인할 것 → 이웃 글 들르기 → 서로이웃 신청 → 그 밖
-// 영상 올리기 줄: 밀린 것·오늘·내일 (룩북 칸과 같은 편은 그 카드로) · 체크 = uploads.done
 const UG = {past: '밀린 영상', today: '오늘 올릴 영상', tomorrow: '내일 올릴 영상'};
 const urows = () => up && up.groups ? up.groups.filter(g => UG[g.key]).flatMap(g => g.items.filter(x => !x.lb && !(g.key === 'past' && x.done)).map(x => Object.assign(x, {g: g.key}))) : [];
 async function udone(x) {
@@ -295,7 +299,6 @@ function vid(x) {
         x.gate && x.title ? el('button', {class: 'sm', type: 'button', onclick: () => copy(x.title)}, '제목 복사') : null,
         x.gate && d ? el('button', {class: 'sm', type: 'button', onclick: () => copy(d)}, '설명·태그 복사') : null)));
 }
-// 유튜브 받기 계정 (11/14 쇼츠 총괄) — 숏폼 칸 안 작은 카드. 로그인 풀리면 급함 1 · '다시 로그인' 은 주인이 누를 때만 새 탭
 const ytc = () => up && up.yt && up.yt.kind ? up.yt : null;
 function ytcard(y) {
   const ok = y.kind === 'ok', lg = y.kind === 'login', hm = y.hm ? ` · ${y.hm}` : '';
@@ -304,17 +307,13 @@ function ytcard(y) {
       el('span', {class: 's' + (lg ? ' er' : '')}, (ok ? '✅ 정상' : lg ? '❗다시 로그인 필요' : '⚠ 서버 문제 — 총괄이 보고 있어요' + (y.why ? ` (${y.why})` : '')) + hm),
       lg && /^https:\/\//.test(y.login_url || '') ? el('div', {class: 'bt'}, el('a', {class: 'sm', href: y.login_url, target: '_blank', rel: 'noopener noreferrer'}, '다시 로그인')) : null));
 }
-// 이웃 글 들르기 시작 (주인 11/14 '공감·댓글도 책갈피로'): 아직 안 한 첫 글을 새 탭에 — 거기서 책갈피 '이웃 관리'(공감 + 댓글 초안 · 등록은 직접).
-// 누를 때마다 한 편 · 책갈피가 들른 글의 줄은 대시보드가 체크 (nbvisit.py) → 돌아오면 다음 글
 function nbv(k) {
   const b = data && data.nb && data.nb.by[k];
   return b && b.left ? [b.next ? el('div', {class: 'bt nbv'}, el('a', {class: 'sm ac', href: sf(b.next.url), target: '_blank', rel: 'noopener noreferrer'}, `이웃 글 들르기 시작 (${b.left}) ↗`)) : null,
     el('span', {class: 's'}, "열린 글을 읽고(20초쯤) 책갈피 '이웃 관리' → 공감 + 댓글 초안 · 등록은 직접 · 줄은 저절로 체크")] : null;
 }
-const TOP = new Set(['issue', 'finance', 'hotdeal']);  // 블로그 셋 — 할 일 맨 위 (주인 11/14)
-// 종류마다 남은 일·급한 수 (todohub.js 의 종류 목록이 읽음 — 주인 11/14 '할 일 첫 화면은 종류별 목록만')
+const TOP = new Set(['issue', 'finance', 'hotdeal']);
 const cnt = {};
-// 이웃 들르기 한 줄 (주인 11/14) — 책갈피 '이웃 관리'로 한 오늘 수 (routine.view seoi · 체크 없음 · 남은 일에 안 셈) · 12/04 쉼 풀기 단추
 async function unstop(k) {
   const [s, d] = await send({action: 'seoi.resume', args: {blog: k}, cid: rid(), ctoken: null});
   toast(s === 200 && d.status === 'ok' ? d.text : why(s, d, '풀지 못했어요 — 잠시 뒤 다시'));
@@ -324,13 +323,11 @@ const seoiRow = (k, sv, v) => el('div', {class: 'it mi', 'data-id': 'seoi:' + k}
   el('div', {class: 'grow'}, el('span', {class: 't'}, sv.line), el('span', {class: 's'}, v.how), el('div', {class: 'bt'},
     sv.rest ? el('button', {class: 'sm', type: 'button', onclick: () => unstop(k)}, '쉼 풀기') : null,
     v.feed ? el('a', {class: 'sm', href: sf(v.feed), target: '_blank', rel: 'noopener noreferrer'}, '이웃새글 열기 ↗') : null, el('a', {class: 'sm', href: '#/connect'}, '책갈피 설치'))));
-// 하루치 한 번에 (발행까지) 진행 한 줄 (주인 11/23 — routine.view autopub · 체크 없음 · 남은 일에 안 셈)
 const apRow = (k, t) => el('div', {class: 'it mi', 'data-id': 'autopub:' + k}, el('span', {class: 'cb', style: 'opacity:.35'}),
   el('div', {class: 'grow'}, el('span', {class: 't'}, t), el('div', {class: 'bt'}, el('a', {class: 'sm', href: '#/connect'}, '책갈피 설치'))));
 function part(k, label, extra, hot) {
   hot = hot || [];
   const ur = k === 'shorts' ? urows() : [], ul = ur.filter(x => x.gate && !x.done), yt = k === 'shorts' && by() ? ytc() : null, yl = yt && yt.kind === 'login' ? 1 : 0;
-  // 만드는 중인 글은 남은 일로 세지 않음 (주인이 지금 할 수 없는 일 — 11/14) · w = 그 수
   const xs = by() ? mine(k) : [], left = xs.filter(i => !i.done && !nr(i)), w = xs.filter(i => !i.done && nr(i)).length, n = left.length + extra.length + hot.length + ul.length + yl, m = left.reduce((a, i) => a + i.min, 0) + ul.length * 3;
   const hn = hot.length + yl + ur.filter(x => x.g === 'past' && x.gate && !x.done).length, rz = k === 'issue' && by() ? rising() : null;
   cnt[k] = {n, m, u: hn, w};
@@ -342,11 +339,13 @@ function part(k, label, extra, hot) {
   if (o) {
     const used = new Set(), sec = (t, f, pre) => { const g = xs.filter(i => !used.has(i) && f(i)); g.forEach(i => used.add(i)); const d = g.filter(i => !i.done), q = d.filter(nr).length;
       if (g.length) body.push(sh(t, q ? `준비 ${d.length - q} · 만드는 중 ${q}` : d.length || '끝'), pre ? pre() : null, g.map(item)); };
-    if (rz) body.push(rz);  // ⚡ 막 뜨는 중은 데런픽 칸 안에 (11/14)
+    if (rz) body.push(rz);
     if (hot.length) body.push(sh('급한 것', hot.length), hot);
     if (yt) body.push(ytcard(yt));
     Object.keys(UG).forEach(g => { const r = ur.filter(x => x.g === g); if (r.length) body.push(sh(UG[g], r.filter(x => x.gate && !x.done).length || '끝'), r.map(vid)); });
     if (data && data.autopub && data.autopub[k]) body.push(apRow(k, data.autopub[k]));
+    const pn = xs.filter(i => i.pubnow && !i.done && !nr(i)).sort(frCmp);
+    if (pn.length) { pn.forEach(i => used.add(i)); body.push(sh('⚡ 지금 발행할 글 (신선도순)', pn.length), pn.map(item)); }
     sec(...SEC[0]);
     if (extra.length) body.push(sh('확인할 것', extra.length), extra);
     SEC.slice(1).forEach((x, i) => sec(x[0], x[1], i ? null : () => nbv(k)));
@@ -360,19 +359,20 @@ function part(k, label, extra, hot) {
 
 function draw() {
   if (!box) return;
-  const ok = !!(data && data.slots && data.total), ab = ably(), top = by() ? null : rising(), st = data && data.stats && el('p', {class: 'note'}, '📊 ' + data.stats);
-  box.hidden = !ok && !ab.length && !top && !st;
+  const ok = !!(data && data.slots && data.total), ab = ably(), top = by() ? null : rising(), st = data && data.stats && el('p', {class: 'note'}, '📊 ' + data.stats),
+    sd = data && data.stale_dropped && el('p', {class: 'note'}, '🧹 ' + data.stale_dropped);
+  box.hidden = !ok && !ab.length && !top && !st && !sd;
   if (box.hidden) { box.replaceChildren(); return; }
   const bar = el('i');
   if (ok) bar.style.width = Math.round(100 * data.done / data.total) + '%';
-  box.replaceChildren(...[top, st, ok ? [...(by() ? [] : pasteBox()),
+  box.replaceChildren(...[top, st, ok ? [...(by() ? [] : pasteBox()), sd,
     el('div', {class: 'top', style: 'margin:4px 0 6px'}, el('h2', {}, by() ? `오늘 손일 ${data.done}/${data.total} 끝냄` : `오늘 할 일 · ${data.done}/${data.total}`),
       el('button', {class: 'lnk', type: 'button', onclick: () => setBy(by() ? 'slot' : 'blog')}, by() ? '시간대별로' : '블로그별로'),
       el('button', {class: 'lnk', type: 'button', onclick: load}, '다시 보기')),
     el('div', {class: 'bar'}, bar),
     data.today ? null : el('p', {class: 'note'}, `${data.day} 목록이에요 — 오늘 목록이 아직 안 왔어요`),
     by() ? null : el('div', {class: 'box'}, data.slots.map(slot)),
-    data.overflow ? el('p', {class: 'note', style: 'margin:-6px 0 12px'}, `오늘은 여기까지 — 나머지 ${data.overflow}개는 다음에`) : null] : [], ab].flat().filter(Boolean));
+    data.overflow ? el('p', {class: 'note', style: 'margin:-6px 0 12px'}, `오늘은 여기까지 — 나머지 ${data.overflow}개는 다음에`) : null] : [sd], ab].flat().filter(Boolean));
 }
 
 function mount() {
@@ -385,9 +385,9 @@ function mount() {
     box.hidden = true;
     draw();
   }
-  const h = m.firstChild && m.firstChild.id === 'tdh' ? m.firstChild : null, f = h ? h.nextSibling : m.firstChild,  // 종류 목록(todohub.js) 다음
-    u = f && f !== box && f.className === 'bn bad' ? f : h;  // 급한 알림(app.js) 바로 아래
-  const tp = [...m.children].filter(c => / tpb/.test(c.className)), a = tp.length ? tp[tp.length - 1] : u;  // 블로그 셋이 맨 위 (11/14) — 오늘 손일 칸은 그 아래
+  const h = m.firstChild && m.firstChild.id === 'tdh' ? m.firstChild : null, f = h ? h.nextSibling : m.firstChild,
+    u = f && f !== box && f.className === 'bn bad' ? f : h;
+  const tp = [...m.children].filter(c => / tpb/.test(c.className)), a = tp.length ? tp[tp.length - 1] : u;
   if (a ? a.nextSibling !== box : f !== box) a ? a.after(box) : m.prepend(box);
   if (!data || Date.now() - at > 30000) load();
 }
@@ -402,8 +402,8 @@ function start() {
   if (rf) rf.addEventListener('click', () => { if (on() && !busy) setTimeout(load, 300); });
   mount();
 }
-// todohub.js 가 읽는 값 (11/14): 목록 날짜·오늘 것인지·기록이 쓰인 지 몇 분·자동 점검 한 줄·꾸미기 새 판·못 전한 체크 수 · 받기 전이면 null
-const meta = () => data ? {day: data.day, today: !!data.today, age_min: data.age_min, gate: data.gate || null, kkumi_new: !!data.kkumi_new, kkumi_v: data.kkumi_v || 0, relay: data.relay || 0, at} : null;
+const nowList = () => data && data.slots ? data.slots.flatMap(s => s.items).filter(i => i.pubnow && !i.done && !nr(i)).sort(frCmp).slice(0, 6).map(i => ({blog: i.blog, title: i.title, fresh: i.fresh})) : [];
+const meta = () => data ? {day: data.day, today: !!data.today, age_min: data.age_min, gate: data.gate || null, kkumi_new: !!data.kkumi_new, kkumi_v: data.kkumi_v || 0, relay: data.relay || 0, stale_dropped: data.stale_dropped || '', now: nowList(), at} : null;
 W.SBRoutine = {load, mount, ids, by, part, cnt, meta};
 if (D.readyState === 'loading') D.addEventListener('DOMContentLoaded', start); else start();
 })();
