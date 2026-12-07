@@ -218,7 +218,7 @@ function item(it) {
     el('button', {class: 'cb', type: 'button', role: 'checkbox', 'aria-checked': it.done ? 'true' : 'false', 'aria-label': it.title,
       onclick: () => check(it)}, it.done ? '✓' : ''),
     el('div', {class: 'grow'}, el('span', {class: 't'}, it.pubnow && !it.done ? el('i', {class: 'sc now'}, '⚡ 지금 발행') : null, it.title, it.sc ? el('i', {class: 'sc' + (it.hot ? ' h' : '')}, it.sc) : null,
-      it.paste && it.gate && it.gate.ok && !nr(it) ? el('i', {class: 'sc ok'}, '점검 통과') : null),
+      !it.pubnow&&!it.done&&it.when?el('i',{class:'sc h'},`📅 ${it.when.label} 예약`):null,it.paste&&it.gate&&it.gate.ok&&!nr(it)?el('i',{class:'sc ok'},'점검 통과'):null),
       el('span', {class: 's'}, [by() ? it.group : it.tag, `${it.min}분`, it.note, pk && pk.status.split(' · ')[0]].filter(Boolean).join(' · ')),
       it.paste && !it.done ? paste(it) : null, btns.length ? el('div', {class: 'bt'}, btns) : null));
 }
