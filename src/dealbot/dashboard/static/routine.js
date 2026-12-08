@@ -203,7 +203,7 @@ function paste(it) {
   // 태그는 '꾸미기'가 발행 설정창에 넣어 줘서 따로 복사 단추 없음 (주인 11/06 '태그 복사 안 해도 들어가는데')
   return [el('div', {class: 'bt pp'}, big('제목 복사', () => copy(p.title)), big('본문 복사', () => body(p))),
   el('span', {class: 's'}, "본문은 글쓰기에 바로 붙이지 말고 — 빈 본문을 한 번 누르고 책갈피 '꾸미기' → 뜨는 칸에 붙여넣기 (태그도 저절로)"
-    + (it.pubnow ? ' · 예약 칸은 그대로(현재) — 지금 바로 발행' : '')
+    + (it.pubnow && !it.when ? ' · 예약 칸은 그대로(현재) — 지금 바로 발행' : '')
     + (it.when ? ` · 예약 ${it.when.label}${it.when.rule ? ' (새로 고름)' : ''} 도 채워 줘요 — 발행 단추만 직접` : ''))];
 }
 
@@ -218,7 +218,7 @@ function item(it) {
       onclick: () => check(it)}, it.done ? '✓' : ''),
     el('div', {class: 'grow'}, el('span', {class: 't'}, it.pubnow && !it.done ? el('i', {class: 'sc now'}, '⚡ 지금 발행') : null, it.title, it.sc ? el('i', {class: 'sc' + (it.hot ? ' h' : '')}, it.sc) : null,
       typeof it.fresh==='number'&&!it.done?el('i',{class:'sc'},`신선도 ${it.fresh.toFixed(2)}`):null,
-      !it.pubnow&&!it.done&&it.when?el('i',{class:'sc h'},`📅 ${it.when.label} 예약`):null,it.paste&&it.gate&&it.gate.ok&&!nr(it)?el('i',{class:'sc ok'},'점검 통과'):null),
+      !it.done&&it.when?el('i',{class:'sc h'},`📅 ${it.when.label} 예약`):null,it.paste&&it.gate&&it.gate.ok&&!nr(it)?el('i',{class:'sc ok'},'점검 통과'):null),
       el('span', {class: 's'}, [by() ? it.group : it.tag, `${it.min}분`, it.note, pk && pk.status.split(' · ')[0]].filter(Boolean).join(' · ')),
       it.paste && !it.done ? paste(it) : null, btns.length ? el('div', {class: 'bt'}, btns) : null));
 }

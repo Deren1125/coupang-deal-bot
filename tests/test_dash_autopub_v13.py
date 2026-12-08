@@ -139,11 +139,11 @@ def test_autopub_schedule_preserves_explicit_dashboard_when_time() -> None:
     now = datetime(2026, 12, 8, 10, 0, tzinfo=KST).timestamp()
     rows = [
         _row(401, blog="finance", group="예약", when={"at": "2026-12-08T15:20", "label": "12/8 15:20", "rule": False}),
-        _row(402, blog="finance", group="예약", when={"at": "2026-12-08T18:40", "label": "12/8 18:40", "rule": False}),
+        _row(402, blog="finance", group="예약", when={"at": "2026-12-08T17:20", "label": "12/8 17:20", "rule": False}),
     ]
     slots = autopub.schedule(db, "finance", rows, now, KST)
     assert slots["rsv:finance:401"] == "2026-12-08T15:20"
-    assert slots["rsv:finance:402"] == "2026-12-08T18:40"
+    assert slots["rsv:finance:402"] == "2026-12-08T17:20"
 
 
 def test_routine_view_overlays_live_autopub_plan_time(settings: Settings, tmp_path: Path) -> None:

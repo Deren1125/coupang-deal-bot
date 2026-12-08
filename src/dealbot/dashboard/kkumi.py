@@ -272,8 +272,9 @@ def pick_when(blog: str, now: datetime, mine: list[datetime], others: list[datet
     busy, out = list(mine), []
     prev: datetime | None = None
     prev_gap: float | None = None
+    end_hm = autopub.day_end(blog)
     for _ in range(n):
-        d = autopub._place(rng, base, prev, prev_gap, spread, busy, list(others))
+        d = autopub._place(rng, base, prev, prev_gap, spread, busy, list(others), end_hm=end_hm)
         prev_gap = (d - prev).total_seconds() / 60 if prev is not None and prev.date() == d.date() else None
         prev = d
         busy.append(d)

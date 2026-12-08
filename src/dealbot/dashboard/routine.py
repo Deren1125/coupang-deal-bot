@@ -468,6 +468,22 @@ def view(bot: Any, now: float | None = None) -> dict[str, Any]:
                 plan.pop(i["id"], None)
             elif (ap_at := (ap.get("slots") or {}).get(i["id"])) and (ap_d := autopub._dt(ap_at)) and ap_d > late:
                 plan[i["id"]] = {"at": ap_at, "label": f"{ap_d.month}/{ap_d.day} {ap_d:%H:%M}", "rule": False, "ap": True}
+        # 실시간 즉시·속보 글 개수 추적 & 최적 업로드 시각 세팅 (주인 12/08 — 1번 글 지금, 2번째~ 40~50분 자동 간격)
+        if r["day"] == today(bot, now):
+            rv_tmp = {"today": True, "slots": slots}
+            live_near: dict[str, list[str]] = {}
+            for b in autopub.NAMES:
+                b_ready = autopub.ready(rv_tmp, b)
+                if not any(autopub.is_live(x) for x in b_ready):
+                    continue
+                other_slots = [t for ob, ts in live_near.items() if ob != b for t in ts]
+                lp = autopub.live_plan(bot.db, b, b_ready, now, _tz(bot), taken=autopub._taken(rv_tmp, b), near=other_slots)
+                live_near[b] = [t for t in lp["slots"].values() if t]
+                for rid, at_s in lp["slots"].items():
+                    if not at_s:
+                        plan.pop(rid, None)
+                    elif rid not in plan and (d := autopub._dt(at_s)):
+                        plan[rid] = {"at": at_s, "label": f"{d.month}/{d.day} {d:%H:%M}", "rule": False, "live": True}
         for i in rows:
             if (w := plan.get(i["id"])) and (h := kkumi.stamp(i["paste"]["html"], w["at"])) != i["paste"]["html"]:
                 i["paste"] = {**i["paste"], "html": h, "text": kkumi.stamp(i["paste"]["text"], w["at"])}
