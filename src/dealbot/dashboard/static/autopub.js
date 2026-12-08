@@ -11,7 +11,7 @@
    네이버가 자동입력 방지·보호조치·이용 제한·한도 안내를 보이면 풀지 않고 그 자리에서 멈춘다 → 대시보드가 그 블로그를 24시간 쉬게 함.
    알림·확인·입력 창은 쓰지 않는다 (사파리에서 멈춤 — 모두 화면의 한 줄과 단추 하나로). */
 async CFG => {
-const V = 12;
+const V = 13;
 const W = window, D0 = document, S = m => new Promise(r => setTimeout(r, m));
 // 한글 글은 autopub.py 가 Z('…') 로 줄여 넣는다 (seoi.pack — 한 번에 책갈피 one.js 와 같은 Z · 껍데기만 · 정규식 안에 따옴표 없음 · 한글 글 안에 역슬래시 없음)
 const Z = s => s.replace(/([A-I])(..)|J(....)|\.(..)|_/g, (m, a, b, c, d) => a ? String.fromCharCode(44032 + (a.charCodeAt(0) - 65) * 1296 + parseInt(b, 36)) : c || d ? String.fromCharCode(parseInt(c || d, 16)) : ' ');
@@ -304,7 +304,8 @@ const pits = (src, P) => {
     else if (out) P.push(h + '글이 포스트잇 밖에도 있어요 — 밖의 줄을 지워요');
   });
 };
-const lite = (it, R) => {
+const noC = s => s.replace(/(^|\s)카드(?=\s|$)/g, '').replace(/\s+/g, ' ').replace(/(^|\s)글(\s글)+(?=\s|$)/g, '$1글').trim();
+const lite = (it, R, re) => {
   const P = [], T = tt(), bt = sp(K.body_().map(p => p.textContent).join(' ')), src = new DOMParser().parseFromString(it.html, 'text/html').body;
   const ls = QA(src, 'p').map(p => sp(p.textContent.replace(/[⁣⁤​-‍﻿]/g, ''))).filter(t => t && !/^https?:/.test(t));
   const im = QA(K.D, '.se-component.se-image img').filter(i => !/\/media\/blog_/.test(i.src)).length, need = Math.max(it.photos, R.pics[1]);
@@ -320,8 +321,9 @@ const lite = (it, R) => {
   if (off) (off > 1 ? P : nt).push('가운데 아닌 줄 ' + off + (off > 1 ? ' — 본문 「전체 선택」 → 위 가운데 단추' : ''));
   if (K.quotes().length < R.quotes[1]) P.push('포스트잇 ' + K.quotes().length + '/' + R.quotes[1]);
   else pits(src, P);
-  if (K.cards() < R.cards[1]) P.push('링크 카드 ' + K.cards() + '/' + R.cards[1]);
-  if (K.shape() !== R.want) P.push('글 차례가 원고와 달라요');
+  if (!re && K.cards() < R.cards[1]) P.push('링크 카드 ' + K.cards() + '/' + R.cards[1]);
+  const sh = K.shape();
+  if (sh !== R.want && !(re && noC(sh) === noC(R.want))) P.push('글 차례가 원고와 달라요');
   if (!!it.disc !== DISC.test(bt)) P.push(it.disc ? '제휴 고지가 빠졌어요' : '원고에 없는 제휴 고지');
   return P;
 };
@@ -335,7 +337,7 @@ const chk = (it, R) => {
   if (!R.tagList) P.push(NT);
   else tg(R, R.tags[0], P);
   if (R.tagList && w) P.push(w);
-  return [...P, ...lite(it, R)];
+  return [...P, ...lite(it, R, 0)];
 };
 const again = async (it, R) => {
   const P = [];
@@ -349,7 +351,7 @@ const again = async (it, R) => {
       if (c) P.push('카테고리 ' + c);
       if (w) P.push(w);
     }
-    return [...P, ...lite(it, R)];
+    return [...P, ...lite(it, R, 1)];
   } catch (e) { return ['다시 점검 못 함 (' + e + ')']; }
 };
 // 마지막 발행 단추 (발행 설정창 안 — 창을 여는 위쪽 '발행' 단추가 아님)

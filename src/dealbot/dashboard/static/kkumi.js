@@ -20,7 +20,7 @@ if (!D) { alert('꾸미기: 글쓰기 화면이 아니에요'); return; }
 const W = D.defaultView;
 if (W.__kkumi) { alert('꾸미기: 도는 중'); return; }
 // 판 번호 (11/14 — 끝 알림에 'v6' · 대시보드가 '책갈피가 바뀌었어요'를 알릴 때 같이 보임 · 고칠 때마다 올림)
-const V = 17;
+const V = 18;
 const ZL = '\u2063', ZT = '\u2064';
 const CARD = '.se-oglink,.se-module-oglink,[class*="se-component-oglink"]';
 const cards = () => qa(content(), CARD).length;
@@ -174,19 +174,13 @@ const card1 = async (u, ok) => {
   }
   return 1;
 };
-// v15: 우리가 방금 붙인 주소 줄(본문 끝 · 글이 그 주소 하나) 끝에서 Enter 먼저 (네이버가 주소를 카드로 바꿀 수 있음) → 툴바 두 번까지 →
-// 끝내 안 되면 그 줄만 골라 지움 (다른 줄은 안 건드림) · '' 됨 · 'x' 줄 지움 · 'u' 줄 남음
+// v18 (주인 12/08 '링크 카드 밖에 링크가 생성됨'·'카드 안 생김 · 글 차례가 원고와 달라요'):
+// 주소 줄을 본문 글로 붙이지 않고 툴바 링크 카드로 바로 생성 → 카드 밖에 생주소 줄이 남는 일 원천 차단 · 실패해도 본문에 남는 줄이 없어 건너뜀
 const card = async u => {
-  const before = cards(), ok = () => cards() > before, L = lastPara(), my = () => L && L.isConnected && txt(L);
-  if (my() === u) { setSel(L); host().dispatchEvent(new W.KeyboardEvent('keydown', ENT)); }
-  for (let n = await wait(ok, 3000) ? 0 : 2; n && !ok(); n--) if (await card1(u, ok)) { shut(); await wait(ok, 1500); }
+  const before = cards(), ok = () => cards() > before;
+  for (let n = 2; n && !ok(); n--) if (await card1(u, ok)) { shut(); await wait(ok, 2000); }
   if (ok()) { await S(400); return ''; }
-  if (my() === u) {
-    W.getSelection().selectAllChildren(L);
-    host().dispatchEvent(new W.KeyboardEvent('keydown', {key: 'Backspace', keyCode: 8, bubbles: true}));
-    await wait(() => !my(), 2000);
-  }
-  return my() ? 'u' : 'x';
+  return 'x';
 };
 const LINE_OPENERS = ["button[data-name='horizontal-line'] + button", "button[data-name='horizontal-line-select']", '.se-toolbar-item-horizontal-line button.se-document-toolbar-select-option-button', "[class*='horizontal'] button[class*='select']"];
 const LINE_DEFAULT = ["button[data-value='default'][data-name*='horizontal']", "[class*='horizontal'] button[data-value='default']", "button[data-value='horizontal-line-default']", "button[class*='horizontal-line-default']", "button[data-value='default']"];
@@ -484,10 +478,8 @@ const pieces = (html, plain) => {
     } else if (n.tagName === 'HR' || t === ZL) { flush(); out.push({k: 'rule'}); }
     else if (t.startsWith(ZT)) { flush(); out.push({k: 'tags', ...tagsOf(t)}); }
     else if (!t && n.el && (n.el.tagName === 'IMG' || n.el.querySelector('img'))) { flush(); out.push({k: 'img', u: G(n.el.tagName === 'IMG' ? n.el : n.el.querySelector('img'), 'src')}); }
-    else {
-      chunk.push(n);
-      if (isUrl(t)) { flush(); out.push({k: 'card', u: t}); }
-    }
+    else if (isUrl(t)) { flush(); out.push({k: 'card', u: t}); }
+    else { chunk.push(n); }
   }
   flush();
   return out;
@@ -555,8 +547,8 @@ try {
     } else if (p.k === 'card') {
       R.cards[1]++;
       const why = await card(p.u);
-// v15: 못 만든 카드는 원래 차례에서 빼고(R.want) 넘어감 · 주소 줄을 못 지웠으면 그 줄을 지워 달라고
-      if (why) { R.cards[1]--; p.k = ''; R.want = want(ps); if (why === 'x') R.notes.push('카드 안 됨 (주소 줄 뺌)'); else R.bad.push('카드 안 됨 — 주소 줄을 지워 주세요 ' + p.u.slice(8, 40)); } else R.cards[0]++;
+// v18: 주소 줄을 본문에 붙이지 않았으므로 못 만든 카드는 원래 차례(R.want)에서 빼고 깔끔히 건너뜀
+      if (why) { R.cards[1]--; p.k = ''; R.want = want(ps); R.notes.push('카드 안 됨 (건너뜀)'); } else R.cards[0]++;
     } else if (p.k === 'quote') {
       R.quotes[1]++;
       const why = await quote(p);

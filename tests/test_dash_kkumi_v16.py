@@ -46,7 +46,7 @@ def _rep_src() -> str:
 
 def test_v16_rep_runs_after_all_pieces_and_before_shape() -> None:
     src = kkumi.SRC.read_text(encoding="utf-8")
-    assert kkumi.version() == 17 and src.count("await rep1();") == 1
+    assert kkumi.version() == 18 and src.count("await rep1();") == 1
     assert src.index("await rep1();") < src.index("  R.shape = shape();") and src.index("await rep1();") > src.index("R.done++;")
     js = autopub.runner() if hasattr(autopub, "runner") else ""
     assert "rep1" in (js or __import__("urllib.parse").parse.unquote(autopub.bookmarklet("https://dash.test/dashboard/api/autopub_act", "KEY")))

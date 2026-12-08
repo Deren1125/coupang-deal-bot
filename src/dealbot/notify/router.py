@@ -369,7 +369,12 @@ class NotifyRouter:
         if len(items) == 1:
             n = items[0]
             body = n.body if not short else n.body[:60]
-            url = X_BIG_ROUTE + n.iid.removeprefix("x-big-") if n.kind == "x_big" and n.iid.startswith("x-big-") else f"/dashboard/go/{n.iid}"
+            if n.iid.startswith(("ready-slot-", "ready-instant-")):
+                url = f"/dashboard/go/{iidmod.TODO_IID}"
+            elif n.kind == "x_big" and n.iid.startswith("x-big-"):
+                url = X_BIG_ROUTE + n.iid.removeprefix("x-big-")
+            else:
+                url = f"/dashboard/go/{n.iid}"
             p = {"v": 1, "type": "item", "title": n.title or n.short, "body": body, "tag": n.iid,
                  "url": url, "urgent": True, "badge": badge, "ts": int(now)}
             # 사진 부탁: 첫 링크는 알림 버튼 하나로 (안드로이드 크롬 — 누르면 그 주소, 알림 자체를 누르면 그 할 일). iOS 는 버튼이 없음

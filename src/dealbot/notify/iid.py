@@ -80,6 +80,12 @@ def iid_for(key: str, blog: str = "", pid: int | None = None, *, src: str = "dea
         return f"blog-{parts[1]}-comments"
     if head in ("buddy", "stalled", "waiting") and len(parts) == 2 and parts[1] in BLOGS:
         return f"blog-{parts[1]}-" + {"buddy": "buddy", "stalled": "stall", "waiting": "waiting"}[head]
+    if head == "ready_slot" and len(parts) >= 3:
+        d, hm = re.sub(r"\D", "", parts[1])[:8], re.sub(r"\D", "", "".join(parts[2:]))[:4]
+        if d and hm:
+            return f"ready-slot-{d}-{hm}"
+    if head == "ready_instant" and len(parts) >= 3 and parts[2].isdigit():
+        return f"ready-instant-{parts[2]}"
     return "sys-dealbot" if src == "dealbot" else "sys-blogauto"
 
 

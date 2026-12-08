@@ -363,7 +363,7 @@ def misfits(rv: Any, blog: str) -> list[dict[str, Any]]:
 
 
 def ready(rv: Any, blog: str, tried: dict[str, str] | None = None) -> list[dict[str, Any]]:
-    """routine.view() 값에서 그 블로그의 '스스로 올려도 되는' 대기 글 — 예약 시각 차례 (없는 것은 화면 차례 그대로 앞에). 오늘 목록이 아니면 []."""
+    """routine.view() 값에서 그 블로그의 '스스로 올려도 되는' 대기 글 — 즉시 발행(pubnow · 신선도 높은 순) 먼저, 이어서 예약 시각 차례. 오늘 목록이 아니면 []."""
     if not isinstance(rv, dict) or not rv.get("today"):
         return []
     out = []
@@ -372,7 +372,11 @@ def ready(rv: Any, blog: str, tried: dict[str, str] | None = None) -> list[dict[
             if (i.get("group") in GROUPS and i.get("blog") == blog and not i.get("done") and (m := ROW_RE.match(str(i.get("id") or "")))
                     and m.group(1) == blog and i["id"] not in (tried or {}) and not unfit(i)):
                 out.append(i)
-    return sorted(out, key=lambda i: str((i.get("when") or {}).get("at") or "") if isinstance(i.get("when"), dict) else "")
+    return sorted(out, key=lambda i: (
+        not (i.get("pubnow") is True),
+        -(float(i["fresh"]) if i.get("pubnow") is True and isinstance(i.get("fresh"), int | float) and not isinstance(i.get("fresh"), bool) else 0.0),
+        str((i.get("when") or {}).get("at") or "") if isinstance(i.get("when"), dict) else "",
+    ))
 
 
 # ── 누른 때 기준 예약 계획 (주인 11/23 13:45 — "예약 시간이 다 똑같은 거 같다. 내가 책갈피를 언제 누를지 모르니까, 한 번에 넣기 누른 시간 기준으로 적당히 시간 분배해서 세팅해줘")
@@ -383,6 +387,7 @@ def ready(rv: Any, blog: str, tried: dict[str, str] | None = None) -> list[dict[
 # 그대로: 첫 글 = 누른 때 + 20~45분 · 사람 시간 07:30~23:00 (넘으면 다음 날 아침 · 토·일도 평일과 같게 — 주인 11/24) ·
 # 이미 예약·발행한 그 블로그 시각과 40분 넘게 · kv 에 남겨 새 글쓰기 화면에서 다시 눌러도 같은 계획 (자리가 지났거나 없는 글만 새로) · 블로그마다 따로.
 FIRST_MIN, CLASH_MIN, LATE_MIN = (20, 45), 40, 12
+PUBNOW_STEP = (40, 50)  # 즉시 발행 글 여러 편일 때 앞 글과 40~50분 간격 자동 예약 (주인 12/08)
 GAPS = (("short", (40, 55), 0.25), ("mid", (75, 140), 0.40), ("long", (150, 240), 0.35))  # 간격 종류 (분 · 비율)
 GAP_DIFF, NEAR_MIN, MIN_REPEAT = 20, 20, 2  # 이웃 간격 차이 · 다른 블로그와 · 같은 분 하루 두 번까지
 SPREAD = (0.85, 1.2)  # 날마다 보통·긴 간격 배율 (하루 전체 폭이 날마다 다르게)
@@ -473,25 +478,89 @@ def _gap(rng: Any, prev: float | None, spread: float) -> float:
     return g
 
 
+def _pubnow_next(prev: datetime, late: datetime, mine: list[datetime], others: list[datetime], until: datetime) -> datetime | None:
+    """즉시 발행 글 여러 편일 때 앞 글(prev) 뒤 40~50분 간격 10분 자리 (주인 12/08 · 07:00~22:50 · 다른 블로그 20분 우선)."""
+    start = max(prev + timedelta(minutes=PUBNOW_STEP[0]), late + timedelta(minutes=1))
+    # 1차: 앞 글에서 40~50분 안 10분 자리 (분 10·20·40·50 우선, 45~50분 우선) · 2차: 뒤로 최대 3시간까지 10분 자리
+    cands: list[datetime] = []
+    cur = start.replace(second=0, microsecond=0)
+    if cur.minute % 10:
+        cur += timedelta(minutes=10 - cur.minute % 10)
+    for step in range(24):
+        x = cur + timedelta(minutes=10 * step)
+        if x > until or not ((7, 0) <= (x.hour, x.minute) <= DAY_H[1]):
+            continue
+        if any(abs((x - b).total_seconds()) < PUBNOW_STEP[0] * 60 for b in mine):
+            continue
+        if sum(1 for b in mine if b.date() == x.date()) >= DAY_MAX:
+            continue
+        cands.append(x)
+    if not cands:
+        return None
+    in_win = [x for x in cands if PUBNOW_STEP[0] <= (x - prev).total_seconds() / 60 <= PUBNOW_STEP[1] + 5]
+    pool = in_win or cands
+
+    def far(x: datetime) -> bool:
+        return all(not (x.date() == b.date() and abs((x - b).total_seconds()) < NEAR_MIN * 60) for b in others)
+
+    for pred in (lambda x: _ok_min(x.minute) and far(x), lambda x: _ok_min(x.minute), far, lambda x: True):
+        hit = [x for x in pool if pred(x)]
+        if hit:
+            return min(hit, key=lambda x: abs((x - prev).total_seconds() / 60 - 45))
+    return pool[0]
+
+
+def _dash_when(row: dict[str, Any], late: datetime, until: datetime, mine: list[datetime], ngt: bool, n: datetime) -> datetime | None:
+    """대시보드에 이미 떠 있는 Blog-Auto 명시 예약 시각(rule=False)이 살아 있고 겹치지 않으면 그대로 쓴다 (주인 12/08 대시보드↔하루치 시각 통일)."""
+    w = row.get("when")
+    if not isinstance(w, dict) or w.get("rule") is not False or w.get("ap"):
+        return None
+    d = _dt(w.get("at"))
+    if d is None or d <= late or d > until or not _ok_min(d.minute) or not _inday(d):
+        return None
+    if ngt and d.date() <= n.date():
+        return None
+    if any(abs((d - b).total_seconds()) <= CLASH_MIN * 60 for b in mine):
+        return None
+    if sum(1 for b in mine if b.date() == d.date()) >= DAY_MAX:
+        return None
+    return d
+
+
 def schedule(db: Any, blog: str, rows: list[dict[str, Any]], now: float, tz: ZoneInfo, *,
              taken: list[str] | None = None, near: list[str] | None = None, rng: Any = None, first_now: bool = False,
              back: set[str] | None = None) -> dict[str, str]:
     """그 블로그의 남은 글 rows 의 예약 시각 {줄 id: 'YYYY-MM-DDTHH:MM'} — 살아 있는 계획은 그대로, 지났거나 없는 글만 새로 (kv 에 남김).
     near = 다른 블로그의 이미 한 예약 시각 (계획에 든 다른 블로그 시각은 kv 에서 읽음) — 같은 날 NEAR_MIN 안에 두지 않음.
+    pubnow (주인 12/08): 즉시 발행 글(신선도 1.00 등)도 함께 처리 — 첫 편은 지금 바로 발행(최근 40분 안 발행이 없을 때), 여러 편이면 앞 글과 40~50분 간격 자동 예약.
+    예약 글은 대시보드에 표시된 명시 예약 시각(when.rule=False)이 살아 있으면 그대로 써 대시보드와 일치시킨다.
     first_now (v7 · 주인 11/16 '오늘 발행 글 없으면 1번 글 지금 발행'): 첫 글(rows[0])은 '' = 지금 발행 · 나머지는 지금부터 40분 넘게 뒤로
     (07:30~23:00 일 때만 · 다시 눌러도 그날은 같은 글 · 아니면 전처럼 모두 예약).
-    하루치 모드 (주인 11/25 · night): 20:00 뒤에 누르면 first_now 를 보지 않고 모두 예약 — 새 글은 내일 아침부터 (살아 있는 계획은 그대로).
-    늘: 블로그마다 하루 DAY_MAX 편 · 누른 때부터 HORIZON_H 시간 안 — 자리가 없는 글은 돌려주는 값에 없음 (주지 않음).
-    back (하루치 모드 · late_last 가 뒤로 보낸 앞날 글 id — 주인 11/26): 자리 없는 새 글이 있으면 그 글들의 살아 있는 자리를 풀어 새 글 뒤에 다시 잡음."""
+    하루치 모드 (주인 11/25 · night): 20:00 뒤에 누르면 (pubnow 가 없는 예약 글은) 내일 아침부터 예약.
+    늘: 블로그마다 하루 DAY_MAX 편 · 누른 때부터 HORIZON_H 시간 안 — 자리가 없는 글은 돌려주는 값에 없음 (주지 않음)."""
     allp = _plans(db)
     pl = allp.get(blog, {"slots": {}, "used": []})
     n = datetime.fromtimestamp(now, tz).replace(tzinfo=None, second=0, microsecond=0)
     ids0 = [str(i["id"]) for i in rows]
+    by_id = {str(i["id"]): i for i in rows}
+    now_rows = [i for i in rows if i.get("pubnow") is True]
     nw = pl.get("now") if isinstance(pl.get("now"), dict) else None
     if nw and (nw["day"] != f"{n:%Y-%m-%d}" or nw["id"] not in ids0):
         nw = None
     ngt = night(n)
-    if first_now and _inday(n) and ids0 and not ngt:
+    active_pubnow = bool(now_rows) and (7, 0) <= (n.hour, n.minute) <= DAY_H[1]
+    used = [t for t in pl["used"] if (d := _dt(t)) is not None and d > n - timedelta(days=1)]
+    taken_dts = [d for t in (*used, *(taken or [])) if (d := _dt(t)) is not None]
+    if active_pubnow:
+        first_pid = str(now_rows[0]["id"])
+        clash_now = any(abs((n - b).total_seconds()) < CLASH_MIN * 60 for b in taken_dts)
+        if nw and nw["id"] in {str(i["id"]) for i in now_rows}:
+            pass
+        elif not clash_now and first_pid not in pl["slots"]:
+            nw = {"id": first_pid, "day": f"{n:%Y-%m-%d}"}
+        else:
+            nw = None
+    elif first_now and _inday(n) and ids0 and not ngt:
         nw = nw or {"id": ids0[0], "day": f"{n:%Y-%m-%d}"}
     elif not first_now or ngt:
         nw = None
@@ -504,10 +573,30 @@ def schedule(db: Any, blog: str, rows: list[dict[str, Any]], now: float, tz: Zon
     keep = {k: t for k, t in pl["slots"].items() if k in ids and (d := _dt(t)) is not None and d > late}
     if ngt and back and any(k not in keep and k not in back for k in ids):  # 새로 쓴 글이 앞날 글 앞에 들게 (자리·상한을 새 글이 먼저)
         keep = {k: t for k, t in keep.items() if k not in back}
-    used = [t for t in pl["used"] if (d := _dt(t)) is not None and d > n - timedelta(days=1)]
     busy = [d for t in (*used, *(taken or []), *keep.values()) if (d := _dt(t)) is not None] + ([n] if nw else [])
     others = [d for b, p in allp.items() if b != blog for t in (*p["slots"].values(), *p["used"]) if (d := _dt(t))]
     others += [d for t in (near or []) if (d := _dt(t))]
+    until = n + timedelta(hours=HORIZON_H)
+
+    # 1) 즉시 발행 글(pubnow)이 여러 편이면 앞 글에서 40~50분 간격으로 먼저 예약 배치 (주인 12/08)
+    if active_pubnow:
+        mine_pn = sorted(busy)
+        anchor = n if nw else max([d for d in taken_dts if abs((n - d).total_seconds()) < CLASH_MIN * 60], default=n)
+        for i in now_rows:
+            k = str(i["id"])
+            if (nw and k == nw["id"]):
+                continue
+            if k in keep:
+                anchor = max(anchor, _dt(keep[k]) or anchor)
+                continue
+            d = _pubnow_next(anchor, late, mine_pn, others, until)
+            if d is None:
+                break
+            keep[k] = d.strftime("%Y-%m-%dT%H:%M")
+            mine_pn.append(d)
+            busy.append(d)
+            anchor = d
+
     new = [k for k in ids if k not in keep]
     if new:
         spread = rng.uniform(*SPREAD)
@@ -522,24 +611,32 @@ def schedule(db: Any, blog: str, rows: list[dict[str, Any]], now: float, tz: Zon
             n0 = (n + timedelta(days=1)).replace(hour=h, minute=m) + timedelta(minutes=rng.randint(0, j))
         if ngt and base is None:
             # 내일 하루(첫 글 ~ 23:00)에 다 들게 보통·긴 간격 배율을 줄임 (평균 간격 ≈ 12 + 111×배율 분 · 하루의 65% 안 — 분 자리·간격 규칙으로 늘어나는 몫)
-            k = min(len(new), DAY_MAX)
-            if k > 2:
-                room = ((n0.replace(hour=23, minute=0) - n0).total_seconds() / 60 - FIRST_MIN[1]) * 0.65 / (k - 1)
+            k_cnt = min(len(new), DAY_MAX)
+            if k_cnt > 2:
+                room = ((n0.replace(hour=23, minute=0) - n0).total_seconds() / 60 - FIRST_MIN[1]) * 0.65 / (k_cnt - 1)
                 spread = max(0.45, min(spread, (room - 12) / 111))
-        until = n + timedelta(hours=HORIZON_H)
+        placed_auto: list[str] = []
         for k in new:
+            # 대시보드에 이미 표시된 명시 예약 시각(rule=False)이 살아 있으면 그대로 사용 (주인 12/08 대시보드↔하루치 일치)
+            if (wd := _dash_when(by_id.get(k) or {}, late, until, mine, ngt, n)) is not None:
+                keep[k] = wd.strftime("%Y-%m-%dT%H:%M")
+                mine.append(wd)
+                prev_gap = (wd - prev).total_seconds() / 60 if prev is not None and prev.date() == wd.date() else None
+                prev = wd
+                continue
             try:
                 d = (_morning(rng, n0, mine, others, until) if ngt and prev is None else None) \
                     or _place(rng, n0, prev, prev_gap, spread, mine, others, cap=DAY_MAX, until=until)
             except AssertionError:  # 하루 상한·기한 안에 자리가 없음 — 이 글부터는 주지 않음 (다음에 누를 때 다시)
                 break
             keep[k] = d.strftime("%Y-%m-%dT%H:%M")
+            placed_auto.append(k)
             mine.append(d)
             prev_gap = (d - prev).total_seconds() / 60 if prev is not None and prev.date() == d.date() else None
             prev = d
-        got = [k for k in new if k in keep]  # 빈 자리 찾기가 앞쪽 빈칸을 채웠을 수 있음 → 새 시각은 글 차례대로 (앞 글이 이른 시각)
-        for k, t in zip(got, sorted(keep[k] for k in got), strict=True):
-            keep[k] = t
+        if placed_auto:  # 빈 자리 찾기가 앞쪽 빈칸을 채웠을 수 있음 → 자동 배치 시각은 글 차례대로
+            for k, t in zip(placed_auto, sorted(keep[k] for k in placed_auto), strict=True):
+                keep[k] = t
     allp[blog] = {"slots": keep, "used": used, **({"now": nw} if nw else {})}
     db.kv_set(KV_PLAN, json.dumps(allp, separators=(",", ":")))
     return {nw["id"]: "", **keep} if nw else keep

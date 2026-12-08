@@ -450,10 +450,24 @@ def view(bot: Any, now: float | None = None) -> dict[str, Any]:
         slots.append({**s, "items": its, "done": sum(i["done"] for i in its), "total": len(its),
                       "min_left": sum(i["min"] for i in its if not i["done"]), "current": s["key"] == cur})
     try:  # 예약 줄: 꾸미기 책갈피(v6)가 발행 설정에 채울 예약 시각을 글 끝 태그 줄에 싣는다 (주인 11/14 — kkumi.when_plan · stamp)
-        from dealbot.dashboard import kkumi
+        from dealbot.dashboard import autopub, kkumi
 
         rows = [i for s in slots for i in s["items"]]
-        plan = kkumi.when_plan(rows, r["day"], datetime.fromtimestamp(now, _tz(bot)).replace(tzinfo=None))
+        now_dt = datetime.fromtimestamp(now, _tz(bot)).replace(tzinfo=None)
+        plan = kkumi.when_plan(rows, r["day"], now_dt)
+        # 하루치 한 번에의 살아 있는 계획(autopub:plan)이 있으면 대시보드 표시 시각도 그 시각으로 통일 (주인 12/08)
+        ap_plans = autopub._plans(bot.db)
+        late = now_dt + timedelta(minutes=autopub.LATE_MIN)
+        for i in rows:
+            p = i.get("paste")
+            if i.get("done") or not isinstance(p, dict) or p.get("stale") or not p.get("html"):
+                continue
+            ap = ap_plans.get(str(i.get("blog") or "")) or {}
+            ap_now = ap.get("now") if isinstance(ap.get("now"), dict) else None
+            if ap_now and ap_now.get("id") == i["id"] and ap_now.get("day") == r["day"]:
+                plan.pop(i["id"], None)
+            elif (ap_at := (ap.get("slots") or {}).get(i["id"])) and (ap_d := autopub._dt(ap_at)) and ap_d > late:
+                plan[i["id"]] = {"at": ap_at, "label": f"{ap_d.month}/{ap_d.day} {ap_d:%H:%M}", "rule": False, "ap": True}
         for i in rows:
             if (w := plan.get(i["id"])) and (h := kkumi.stamp(i["paste"]["html"], w["at"])) != i["paste"]["html"]:
                 i["paste"] = {**i["paste"], "html": h, "text": kkumi.stamp(i["paste"]["text"], w["at"])}

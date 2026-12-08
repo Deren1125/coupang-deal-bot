@@ -101,7 +101,7 @@ const cases = [
 
 def test_v17_fix_propagates_to_kkumi_autopub_v12_and_shortcut_v5() -> None:
     """수정된 tap()·focus 600ms 대기·cross-frame fire() 가 꾸미기 v17 · 하루치 v12 · 단축어 v5 모두에 들어가고 한도 안이다."""
-    assert kkumi.version() == 17 and autopub.version() == 12 and shortcut.VERSION == 5
+    assert kkumi.version() == 18 and autopub.version() == 13 and shortcut.VERSION == 5
     k_bm = kkumi.bookmarklet()
     a_bm = autopub.bookmarklet("https://dash.example.com/dashboard/api/autopub_act", "k" * 43)
     assert len(k_bm) < 31000 and len(a_bm) <= autopub.LEN_MAX

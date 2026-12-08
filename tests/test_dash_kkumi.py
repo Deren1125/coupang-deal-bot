@@ -240,7 +240,8 @@ def test_bookmarklet_builds_the_post_top_down_on_a_mock_editor() -> None:
         ["TEXT", "LINE", "TEXT", "POSTIT", "TEXT", "CARD", "TEXT", "LINE", "TEXT"], got["comps"]  # 맨 끝에 차례로 쌓아 원래 차례 그대로
     assert all(c.startswith("LINE C") for c in got["comps"] if c.startswith("LINE"))  # 가운데 글 → 가운데 선
     assert any("포스트잇 글이에요" in c for c in got["comps"] if c.startswith("POSTIT"))  # 인용구 글은 포스트잇 안에
-    assert sum(k == "CARD" for k in kinds) == 1 and got["comps"][kinds.index("CARD") - 1].endswith("https://t.me/D")  # 주소 줄 바로 아래 카드
+    # v18: 주소 줄을 본문에 붙이지 않고 바로 링크 카드로 만듦 (카드 밖에 주소 글자가 남지 않음)
+    assert sum(k == "CARD" for k in kinds) == 1 and not any(c.startswith("TEXT") and "https://t.me" in c for c in got["comps"])
     assert got["tags"].split() == ["#가운데시험", "#데런로그", "#책갈피"]
     assert got["elsewhere"] == ["꾸미기: 글쓰기 화면이 아니에요"]
 

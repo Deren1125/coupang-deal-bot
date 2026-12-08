@@ -64,45 +64,40 @@ def test_v15_card_that_forms_after_ten_seconds_is_waited_for_in_place() -> None:
     got = _kk({"late": 10000})  # v14 는 8초에 '카드 안 생김'
     assert got["alert"].startswith("모두 됐어요") and "링크 카드 1/1" in got["alert"], got["alert"]
     assert _kinds(got["comps"]) == SHAPE and got["og"] == [1, 1], (got["comps"], got["og"])
+    assert not any(c.startswith("TEXT") and "https://t.me" in c for c in got["comps"])  # v18: 카드 밖에 주소 글자 없음
 
 
 def test_v15_confirm_is_pressed_once_more_when_the_popup_stays() -> None:
     got = _kk({"second": 1})
     assert got["alert"].startswith("모두 됐어요") and "링크 카드 1/1" in got["alert"], got["alert"]
     assert _kinds(got["comps"]) == SHAPE and got["og"] == [1, 2], got["og"]
+    assert not any(c.startswith("TEXT") and "https://t.me" in c for c in got["comps"])
 
 
-def test_v15_enter_at_the_end_of_our_url_line_can_make_the_card_without_the_toolbar() -> None:
-    got = _kk({"enter": 1})
+def test_v18_card_never_pastes_raw_url_into_body_before_toolbar() -> None:
+    got = _kk({})
     assert got["alert"].startswith("모두 됐어요") and "링크 카드 1/1" in got["alert"], got["alert"]
-    assert _kinds(got["comps"]) == SHAPE and got["og"] == [0, 0], got["og"]  # 툴바 링크 단추를 안 누름
-    assert not any(c.startswith("TEXT") and "https://t.me" in c for c in got["comps"])  # 주소 줄이 카드가 됨
+    assert _kinds(got["comps"]) == SHAPE and got["og"] == [1, 1], got["og"]
+    assert not any(c.startswith("TEXT") and "https://t.me" in c for c in got["comps"])  # 주소 글자 없이 카드만
 
 
-def test_v15_card_that_never_forms_drops_our_url_line_and_goes_on_with_a_note() -> None:
-    got = _kk({"never": 1, "bs": 1})
+def test_v15_card_that_never_forms_skips_cleanly_with_no_bare_url_left() -> None:
+    got = _kk({"never": 1})
     a = got["alert"]
-    assert a.startswith("모두 됐어요") and "카드 안 됨 (주소 줄 뺌)" in a and "링크 카드" not in a, a  # 원래 차례에서도 카드를 뺌
+    assert a.startswith("모두 됐어요") and "카드 안 됨 (건너뜀)" in a and "링크 카드" not in a, a  # 원래 차례에서도 카드를 뺌
     assert _kinds(got["comps"]) == NOCARD and not any("t.me" in c for c in got["comps"]), got["comps"]
     assert any("카드 아래 가운데 문단" in c for c in got["comps"]) and any("포스트잇 아래 가운데" in c for c in got["comps"])  # 다른 줄은 그대로
     assert got["og"] == [2, 2]  # 툴바로 두 번
 
 
-def test_v15_url_line_that_cannot_be_deleted_is_named_for_the_owner() -> None:
-    got = _kk({"never": 1})
-    a = got["alert"]
-    assert a.startswith("확인해 주세요") and "카드 안 됨 — 주소 줄을 지워 주세요 t.me/Derens_tip" in a, a
-    assert "원래:" in a and a.split("차례: ")[1].split("\n")[0] == a.split("원래: ")[1].split("\n")[0], a  # 차례는 맞음 (카드 뺀 원래 차례)
-    assert any(c.startswith("TEXT") and "https://t.me" in c for c in got["comps"])  # 스스로는 못 지움 — 주인 몫
-
-
-def test_v15_card_code_touches_only_our_url_line() -> None:
+def test_v15_card_code_never_pastes_bare_url_or_mutates_dom() -> None:
     src = kkumi.SRC.read_text(encoding="utf-8")
+    p = src[src.index("const pieces = (html, plain) => {"):src.index("const ask =")]
+    assert "else if (isUrl(t)) { flush(); out.push({k: 'card', u: t}); }" in p
     c = src[src.index("const card = async u => {"):src.index("const LINE_OPENERS")]
-    assert "L = lastPara()" in c and "txt(L)" in c and c.count("my() === u") == 2  # Enter·지우기 모두 글이 그 주소 하나인 본문 끝 줄에서만
-    for word in ("execCommand", ".remove(", "innerHTML", "textContent =", "deleteContents"):  # 스크립트로 글을 지우지 않음 (키만)
+    for word in ("execCommand", ".remove(", "innerHTML", "textContent =", "deleteContents"):  # 스크립트로 글을 지우지 않음
         assert word not in c, word
-    assert kkumi.version() == 17 and autopub.version() == 12 and len(kkumi.bookmarklet()) < 31000
+    assert kkumi.version() == 18 and autopub.version() == 13 and len(kkumi.bookmarklet()) < 31000
 
 
 # ---------------------------------------------------------------- 하루치 (점검·발행)
@@ -134,21 +129,13 @@ def _ap(og: dict, **opt) -> dict:
 def test_v11_late_card_publishes_without_a_stop() -> None:
     got = _ap({"late": 10000})
     assert [d["r"] for d in got["done"]] == ["hold", "ok"] and not got["done"][-1]["n"], got["done"]
-    assert got["end"].endswith(" · v11") and "올린 글 1" in got["end"], got["end"]
+    assert got["end"].endswith(f" · v{autopub.version()}") and "올린 글 1" in got["end"], got["end"]
 
 
 @needs_node
 def test_v11_dropped_card_does_not_trip_the_order_check_and_publishes_with_a_note() -> None:
-    got = _ap({"never": 1, "bs": 1})
+    got = _ap({"never": 1})
     assert [d["r"] for d in got["done"]] == ["hold", "ok"], got["done"]
-    assert got["done"][-1]["n"] == "카드 안 됨 (주소 줄 뺌)" and "카드 안 됨" in got["lines"][0], (got["done"], got["lines"])
+    assert got["done"][-1]["n"] == "카드 안 됨 (건너뜀)" and "카드 안 됨" in got["lines"][0], (got["done"], got["lines"])
     assert URL not in got["pub"][0]["text"] and "카드 아래 끝 문단이에요." in got["pub"][0]["text"]
 
-
-@needs_node
-def test_v11_url_line_left_stops_once_names_it_and_publishes_after_the_owner_deletes_it() -> None:
-    got = _ap({"never": 1}, fix="url")
-    st = [d for d in got["done"] if d["r"] == "stop"]
-    assert len(st) == 1 and "카드 안 됨 — 주소 줄을 지워 주세요 blog.naver.com/derenpick/2240" in st[0]["n"], got["done"]
-    assert "글 차례가 원고와 달라요" not in st[0]["n"] and "링크 카드" not in st[0]["n"], st[0]["n"]  # 뺀 카드로 차례 점검이 걸리지 않음
-    assert [d["r"] for d in got["done"]][-2:] == ["hold", "ok"] and len(got["pub"]) == 1 and URL not in got["pub"][0]["text"], got["done"]
