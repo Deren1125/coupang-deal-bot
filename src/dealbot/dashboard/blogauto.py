@@ -1539,6 +1539,7 @@ def _routine_item(x: Any, slot_keys: tuple[str, ...] | set[str] = ROUTINE_SLOT_K
             **({"score": sc, "popular": x.get("popular") is True} if sc is not None else {}), **({"gate": gate} if gate is not None else {}),
             **({"direction": dr} if dr is not None else {}),  # 새 방향 판정 (주인 11/23 — 없으면 칸 없음)
             **({"fresh": fresh} if fresh is not None else {}),  # 신선도 0~1 (주인 12/07 — 없으면 칸 없음)
+            **({"pasted": True} if x.get("pasted") is True and x["group"] in PASTE_GROUPS else {}),  # Blog-Auto 발행 체크 동기화 (주인 12/08)
             **({"pubnow": True} if x.get("pubnow") is True and x["group"] in PASTE_GROUPS else {})}  # 지금 바로 발행 줄 (주인 11/16 · 없으면 칸 없음)
 
 

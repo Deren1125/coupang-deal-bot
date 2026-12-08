@@ -1062,8 +1062,11 @@ def act(db: Any, form: dict[str, str], *, tz: ZoneInfo, now: float | None = None
             raise CaptureError(409, "dup", "이미 발행을 눌러 본 글이에요 — 두 번 올리지 않아요 (블로그에서 확인해 주세요)")
         if r == "hold" and blog in cl:  # 쉬는 중에는 발행 단추를 누르게 두지 않는다 (책갈피는 hold 가 ok 일 때만 누름)
             raise CaptureError(429, "cool", cool_text(blog, cl[blog], tz))
-        if r == "ok" and m and any(i["id"] == rid for i in ready(rv, blog)):
-            # 오늘 그 블로그의 올려도 되는 대기 줄일 때만 체크 (열쇠가 있어도 아무 줄이나 못 건드림) — 손으로 체크할 때와 같은 길
+        if r == "ok" and m and any(
+            i["id"] == rid or ((im := ROW_RE.match(str(i["id"]))) and im.group(1) == m.group(1) and im.group(2) == m.group(2))
+            for i in ready(rv, blog)
+        ):
+            # 오늘 그 블로그의 올려도 되는 대기 줄일 때만 체크 (열쇠가 있어도 아무 줄이나 못 건드림) — pub:/rsv: 전환도 같은 글로
             from dealbot.dashboard import routine
 
             routine.set_done(db, str(rv["day"]), rid, True)

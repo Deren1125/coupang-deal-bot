@@ -166,13 +166,25 @@ def done_ids(db: Any, day: str) -> set[str]:
     return {x for x in v if isinstance(x, str)} if isinstance(v, list) else set()
 
 
+_POST_RID = re.compile(r"^(?:pub|rsv):(finance|issue|hotdeal):(\d{1,9})$")
+
+
+def _post_key(rid: str) -> str:
+    m = _POST_RID.match(rid or "")
+    return f"{m.group(1)}:{m.group(2)}" if m else ""
+
+
 def set_done(db: Any, day: str, rid: str, done: bool) -> None:
-    """체크 하나 바꾸기 — 그날 목록에 넣거나 뺀다. 그 날짜와 전날 것만 남긴다."""
+    """체크 하나 바꾸기 — 그날 목록에 넣거나 뺀다. 체크 풀 때는 pub:B:N·rsv:B:N 둘 다 제거 (주인 12/08)."""
     ids = done_ids(db, day)
+    pk = _post_key(rid)
     if done:
         ids.add(rid)
     else:
         ids.discard(rid)
+        if pk:
+            ids.discard(f"pub:{pk}")
+            ids.discard(f"rsv:{pk}")
     db.kv_set(DONE_KEY + day, json.dumps(sorted(ids)[:DONE_MAX], ensure_ascii=False))
     try:
         prev = (datetime.strptime(day, "%Y-%m-%d") - timedelta(days=1)).strftime("%Y-%m-%d")
@@ -443,9 +455,14 @@ def view(bot: Any, now: float | None = None) -> dict[str, Any]:
     except Exception as e:  # noqa: BLE001 — 수를 못 읽어도 할 일은 보이게
         log.warning("routine seoi failed: %s", type(e).__name__)
         ex["seoi"] = None
+    done_keys = {k for x in done if (k := _post_key(x))}
     slots = []
     for s in r["slots"]:
-        its = by_score([with_saved(with_score({**i, "done": i["id"] in done, "tag": " · ".join(x for x in (i["group"], NV_BLOGS.get(i["blog"], "")) if x)}, scores), saved)
+        its = by_score([with_saved(with_score({
+            **i,
+            "done": i["id"] in done or (_post_key(i["id"]) in done_keys) or (i.get("pasted") is True),
+            "tag": " · ".join(x for x in (i["group"], NV_BLOGS.get(i["blog"], "")) if x),
+        }, scores), saved)
                         for i in r["items"] if i["slot"] == s["key"]])
         slots.append({**s, "items": its, "done": sum(i["done"] for i in its), "total": len(its),
                       "min_left": sum(i["min"] for i in its if not i["done"]), "current": s["key"] == cur})

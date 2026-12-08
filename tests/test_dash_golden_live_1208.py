@@ -164,3 +164,40 @@ def test_routine_js_parses_and_stays_under_budget() -> None:
     assert p.stat().st_size <= 34304
     res = subprocess.run([NODE, "--check", str(p)], capture_output=True, text=True, timeout=20)
     assert res.returncode == 0, res.stderr
+
+
+def test_checklist_stays_checked_across_pub_rsv_switch_and_pasted_flag(settings: Settings, tmp_path: Path) -> None:
+    """주인 12/08: 하루치 한 번에 체크 뒤 pub:→rsv: 로 ID가 바뀌거나 Blog-Auto pasted=True 가 와도 체크리스트 체크 유지."""
+    now = datetime(2026, 12, 8, 11, 0, tzinfo=KST).timestamp()
+    with_routine(tmp_path, {
+        "day": "2026-12-08",
+        "slots": SLOTS,
+        "overflow": 0,
+        "items": [
+            item("rsv:issue:801", "s1", group="예약", blog="issue", title="발행 뒤 ID 바뀐 글",
+                 gate={"ok": True},
+                 paste={"title": "발행 뒤 ID 바뀐 글", "html": "<p>글</p>" + _tags_line(["태그"], "셀럽 소식"), "tags": ["태그"], "cards": 0, "photos": 0}),
+            item("rsv:hotdeal:802", "s1", group="예약", blog="hotdeal", title="Blog-Auto pasted 동기화 글",
+                 pasted=True, gate={"ok": True},
+                 paste={"title": "Blog-Auto pasted 동기화 글", "html": "<p>글</p>" + _tags_line(["야구"], "KBO"), "tags": ["야구"], "cards": 0, "photos": 0}),
+        ],
+    })
+    settings.dashboard.blogauto_metrics_path = str(tmp_path / "blogauto.json")
+    settings.secrets.public_domain = "bot.example.com"
+    bot = DealBot(settings)
+    try:
+        # 801 은 pub:issue:801 로 체크됐는데 목록은 rsv:issue:801 로 바뀌어도 done=True 유지
+        routine.set_done(bot.db, "2026-12-08", "pub:issue:801", True)
+        v = routine.view(bot, now)
+        assert v is not None
+        by_id = {i["id"]: i for s in v["slots"] for i in s["items"]}
+        assert by_id["rsv:issue:801"]["done"] is True
+        assert by_id["rsv:hotdeal:802"]["done"] is True
+        # 체크를 풀면 pub:/rsv: 둘 다 해제
+        routine.set_done(bot.db, "2026-12-08", "rsv:issue:801", False)
+        v2 = routine.view(bot, now)
+        by_id2 = {i["id"]: i for s in v2["slots"] for i in s["items"]}
+        assert by_id2["rsv:issue:801"]["done"] is False
+    finally:
+        bot.db.close()
+
