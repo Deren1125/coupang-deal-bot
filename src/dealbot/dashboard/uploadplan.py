@@ -419,6 +419,7 @@ ACTIVE_CALENDAR_CHANNELS: tuple[str, ...] = (
     "skill",
     "senior",
 )
+RETIRED_CHANNELS = frozenset({"opsfile", "animals", "lookbook", "dubu"})
 ARCHIVED_CHANNELS = frozenset({"opsfile", "animals", "lookbook", "dubu", ""})
 ARCHIVE_HOLD_DAYS = 14  # 보류 2주 넘은 항목은 보관 접힘 칸으로
 STATUS_EASY: dict[str, str] = {
@@ -472,22 +473,24 @@ def account_label_for(channel: str | None, platform: str | None) -> str:
     return "본 구글"
 
 
-def archive_reason(x: dict[str, Any], now: float) -> str:
+def archive_reason(x: dict[str, Any], now: float, *, keep_unassigned: bool = False) -> str:
     """보관 접힘 칸으로 옮길 사유 반환(빈 문자열이면 현행 유지 · 지우지 않고 숨김)."""
     c = canonical_channel(x.get("channel"))
     rid = str(x.get("id") or "").lower()
     title = str(x.get("title") or "")
     st = str(x.get("status") or "")
-    if c in ARCHIVED_CHANNELS:
-        return "옛 채널·미지정" if c else "채널 미지정"
     if "두부" in title or "dubu" in rid or "opsfile" in rid:
         return "중단된 채널"
+    if c in RETIRED_CHANNELS:
+        return "옛 채널·미지정"
     if st == "대체됨":
         return "교체됨"
     if st == "보류":
         w = x.get("when")
         if w is None or (now - float(w)) >= ARCHIVE_HOLD_DAYS * 86400:
             return "2주 넘은 올리지 않음"
+    if c == "" and not keep_unassigned:
+        return "채널 미지정"
     return ""
 
 
@@ -1014,11 +1017,25 @@ def view(bot: Any, now: float | None = None, lookbook: dict[str, Any] | None = N
 
         wurl = watch_url(x)
         w = x.get("when")
-        arch_why = archive_reason(x, now)
+        plat_l = str(x.get("platform") or "").lower()
+        st = str(x.get("status") or "")
+        # channel 이 비어 있어도 오늘·앞으로 수동 업로드나 주인 확인/오류/댓글고정 등 실제 손일은 보관 칸으로 숨기지 않음
+        keep_unassigned = (
+            x["id"] not in lbs
+            and (
+                bool(sns_acts)
+                or (
+                    plat_l in MANUAL_UPLOAD_PLATFORMS
+                    and st not in INACTIVE_STATUSES
+                    and x.get("gate", True)
+                    and (w is None or w >= today.timestamp())
+                )
+            )
+        )
+        arch_why = archive_reason(x, now, keep_unassigned=keep_unassigned)
         ch_canon = canonical_channel(x.get("channel"))
         ch_name = channel_label(x.get("channel"))
         acc_label = account_label_for(x.get("channel"), x.get("platform"))
-        st = str(x.get("status") or "")
         st_easy = easy_status(st)
         auto_flag = _is_auto_handled(x)
         ep_key, ep_label = _episode_info(x) if ch_canon == "senior" else ("", "")
@@ -1050,7 +1067,6 @@ def view(bot: Any, now: float | None = None, lookbook: dict[str, Any] | None = N
         }
 
         # ── 1) SNS 숏폼/롱폼 정리 분류 ──
-        plat_l = str(x.get("platform") or "").lower()
         is_manual_sns = (
             (not arch_why)
             and x["id"] not in lbs

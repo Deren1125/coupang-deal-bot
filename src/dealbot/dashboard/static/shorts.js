@@ -9,7 +9,7 @@
 'use strict';
 (() => {
 const D = document, W = window;
-const CSS = '.upw{display:grid;gap:10px}.upw .itm{padding:12px 14px}.upg{margin:0 0 6px;font-size:14px;font-weight:700;color:var(--sub)}' +
+const CSS = '.upw{display:grid;gap:10px}.upw .itm{padding:12px 14px;min-width:0}.upg{margin:0 0 6px;font-size:14px;font-weight:700;color:var(--sub)}' +
   '.up-subtabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;background:var(--grey);padding:3px;border-radius:11px}' +
   '.up-subtabs button{min-height:40px;border:0;border-radius:9px;background:none;font-size:14px;font-weight:700;color:var(--sub);cursor:pointer}' +
   '.up-subtabs button.on{background:var(--card);color:var(--text);box-shadow:0 1px 2px rgba(0,0,0,.08)}' +

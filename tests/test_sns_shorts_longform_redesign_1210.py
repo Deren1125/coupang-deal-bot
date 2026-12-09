@@ -133,3 +133,27 @@ def test_shorts_js_syntax_and_ui_markers() -> None:
     txt = js_path.read_text(encoding="utf-8")
     for marker in ("Deren님이 할 일", "다음 7일 예약 달력", "자동 예약·공개됨", "보관 (", "사연 한 숟갈 편별", "딸린 쇼츠", "숏폼", "롱폼"):
         assert marker in txt
+
+
+def test_unassigned_channel_active_owner_tasks_stay_visible() -> None:
+    """channel 이 비어 있더라도 오늘·앞으로 수동 업로드나 확인·오류 손일은 보관 칸으로 숨기지 않음."""
+    bot = _FakeBot()
+    now_dt = datetime(2026, 12, 10, 11, 0, tzinfo=TZ)
+    iso = lambda dt: dt.isoformat()
+
+    _seed(
+        bot,
+        [
+            {"id": "todo-noch", "platform": "todo", "what": "목소리 선택", "title": "목소리 고르기", "note": "시료 확인"},
+            {"id": "clip-noch-today", "when": iso(now_dt.replace(hour=19)), "platform": "naver_clip", "status": "대기", "title": "오늘 클립"},
+            {"id": "err-noch", "when": iso(now_dt.replace(hour=12)), "platform": "youtube_shorts", "status": "실패", "title": "인증 오류", "error": "전화 인증 필요"},
+            {"id": "auto-noch", "when": iso(now_dt.replace(hour=18)), "platform": "youtube_shorts", "status": "대기", "title": "채널 없는 자동 예약"},
+            {"id": "old-noch", "when": iso(now_dt - timedelta(days=10)), "platform": "naver_clip", "status": "대기", "title": "10일 전 클립"},
+        ],
+    )
+    sv = uploadplan.view(bot, now=now_dt.timestamp())["sns_view"]
+    owner_ids = {c["id"] for c in sv["owner_cards"]}
+    arch_ids = {c["id"] for c in sv["archived_items"]}
+    assert {"todo-noch", "clip-noch-today", "err-noch"} <= owner_ids
+    assert "auto-noch" in arch_ids and "auto-noch" not in owner_ids
+    assert "old-noch" in arch_ids and "old-noch" not in owner_ids
