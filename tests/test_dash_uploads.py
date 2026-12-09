@@ -310,9 +310,12 @@ global.fetch = async url => {
   require(process.argv[1]);
   await new Promise(r => setTimeout(r, 20));
   const R = window.SBRoutine, p = R.part('shorts', '숏폼', [], []);
-  out.n = R.cnt.shorts.n; out.card = p.length ? p[0].all(c => c.attrs['data-id'] === 'yt-alive').map(c => c.textContent) : [];
-  out.links = p.length ? p[0].all(c => c.tagName === 'A').map(a => [a.textContent, a.attrs.href, a.attrs.target, a.attrs.rel]) : [];
+  const yts = p.length ? p[0].all(c => c.attrs['data-id'] === 'yt-alive') : [];
+  out.n = R.cnt.shorts.n; out.card = yts.map(c => c.textContent);
+  out.links = yts.length ? yts[0].all(c => c.tagName === 'A').map(a => [a.textContent, a.attrs.href, a.attrs.target, a.attrs.rel]) : [];
   out.hot = p.length ? p[0].all(c => c.className === 'hu').map(c => c.textContent) : [];
+  out.auto = p.length ? p[0].all(c => c.attrs['data-id'] === 'sh-auto').map(c => c.textContent) : [];
+  out.todos = p.length ? p[0].all(c => (c.attrs['data-id'] || '').startsWith('up:')).map(c => c.textContent) : [];
   console.log(JSON.stringify(out)); process.exit(0);
 })();
 """
@@ -636,13 +639,70 @@ async def test_owner_action_pin_comment_pushes_once_and_no_boot_spam(bot: DealBo
     await uploadplan.tick(bot, now=t0 + 1200)
     assert len(pushes) == 1
 
-    # view() 에는 watch_url(youtu.be) · owner_actions · todo_item 요약 반영
+    # 12/09 Deren님 원칙: 고정 댓글은 앱 알림만 보내고 할일(owner_actions · todo_items · todo · todo_item)에는 절대 넣지 않음!
     v = uploadplan.view(bot, now=t0 + 1200)
-    ep1 = next(x for x in v["owner_actions"] if x["id"] == "sen-ep1")
-    assert ep1["watch_url"] == "https://youtu.be/ABC123def45"
-    assert ep1["actions"][0]["kind"] == "pin_comment" and ep1["comment"] == "여러분이라면 어떻게 하셨을까요?"
+    assert all(x["id"] != "sen-ep1" for x in v["owner_actions"])
+    assert all(x["id"] != "sen-ep1" for x in v["todo_items"])
+    assert v["todo"] == 0
     row = uploadplan.todo_item(bot, t0 + 1200, lambda label, route: {"label": label, "goto": route})
-    assert row is not None and "고정 댓글" in row["status"] and row["urgent"] is True
+    assert row is None
+    # 대신 전체 일정(groups)에서는 공개 완료 + watch_url(youtu.be)로 깔끔하게 확인 가능
+    pub_row = next(x for g in v["groups"] for x in g["items"] if x["id"] == "sen-ep1")
+    assert pub_row["watch_url"] == "https://youtu.be/ABC123def45" and pub_row["auto"] is True and pub_row["actions"] == []
+
+
+def test_redesigned_shorts_todo_tab_excludes_auto_yt_and_pin_comment_keeps_real_actions(bot: DealBot) -> None:
+    """12/09 Deren님 '할일 숏폼 탭 새롭게 싹 고쳐 + 고정댓글은 알림만·할일 제외' 검증."""
+    tz = ZoneInfo(bot.settings.app.timezone)
+    now_dt = datetime(2031, 3, 5, 14, 0, tzinfo=tz)
+    now = now_dt.timestamp()
+    put(bot, [
+        # 1) 자동 처리되는 유튜브들 → 할일 제외, auto_summary 에만 집계!
+        {"id": "yt-pub", "when": iso(now_dt.replace(hour=12)), "platform": "youtube_shorts", "status": "공개",
+         "platform_id": "AAA111bbb22", "title": "자동 공개 완료 쇼츠", "comment": "댓글 고정 필요", "upload_note": "첫 댓글 달림 — 고정은 앱에서 손으로"},
+        {"id": "yt-wait", "when": iso(now_dt.replace(hour=18)), "platform": "youtube_shorts", "status": "대기",
+         "title": "오늘 자동 예약 대기 쇼츠"},
+        {"id": "yt-sent", "when": iso(now_dt.replace(hour=19)), "platform": "youtube_long", "status": "보냄",
+         "title": "오늘 예약 업로드 완료 롱폼"},
+        {"id": "yt-gate", "when": iso(now_dt.replace(hour=20)), "platform": "youtube_shorts", "status": "대기",
+         "gate_ok": False, "title": "검수 대기 쇼츠"},
+        {"id": "yt-tmrw", "when": iso(now_dt + timedelta(days=1)), "platform": "youtube_shorts", "status": "대기",
+         "title": "내일 자동 쇼츠"},
+        # 2) Shorts-Auto 가 만든 '첫 댓글 고정' 단독 todo-pub-* 카드 → 할일 제외!
+        {"id": "todo-pub-yt-pub", "when": iso(now_dt.replace(hour=12, minute=5)), "platform": "todo",
+         "title": "📌 [바른 정책노트] 쇼츠 공개 — 1가지", "note": "로그인: derenshorts\n① 첫 댓글 고정"},
+        # 3) 진짜 주인이 손대야 하는 항목 2개 → 할일 포함!
+        {"id": "todo-voice", "platform": "todo", "what": "목소리 선택", "title": "고마운 이야기 목소리 고르기",
+         "action_url": "https://example.test/voice/index.html", "note": "시료 3개 중 고르기"},
+        {"id": "yt-err", "when": iso(now_dt.replace(hour=13)), "platform": "youtube_shorts", "status": "실패",
+         "title": "업로드 실패 쇼츠", "error": "채널 전화 인증 필요"},
+    ])
+    v = uploadplan.view(bot, now=now)
+    assert v["todo"] == 2
+    assert [x["id"] for x in v["todo_items"]] == ["yt-err", "todo-voice"]
+    assert v["auto_summary"] == {
+        "today_public": 1,
+        "today_scheduled": 2,
+        "waiting_gate": 1,
+        "line": "오늘 공개 1 · 자동 예약 2 · 검수 중 1",
+    }
+
+    node = shutil.which("node")
+    if node:
+        out = subprocess.run(
+            [node, "-e", YT_SHIM, str(STATIC / "routine.js"), json.dumps(v, ensure_ascii=False)],
+            capture_output=True, text=True, timeout=30,
+        )
+        assert out.returncode == 0, out.stderr
+        got = json.loads(out.stdout)
+        assert got["n"] == 2
+        assert got["hot"] == ["급함 2"]
+        assert len(got["todos"]) == 2
+        joined_todos = " ".join(got["todos"])
+        assert "고마운 이야기 목소리 고르기" in joined_todos and "업로드 실패 쇼츠" in joined_todos
+        assert "자동 공개 완료 쇼츠" not in joined_todos and "자동 예약 대기 쇼츠" not in joined_todos and "검수 대기 쇼츠" not in joined_todos
+        assert got["auto"] and "오늘 공개 1 · 자동 예약 2 · 검수 중 1" in got["auto"][0]
+        assert "고정댓글은 알림만" in got["auto"][0]
 
 
 async def _noop_async() -> None:

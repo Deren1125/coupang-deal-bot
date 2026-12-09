@@ -374,8 +374,45 @@ def _recent_enough(x: dict[str, Any], now: float, tz: ZoneInfo) -> bool:
         return True
 
 
-def item_owner_actions(x: dict[str, Any], now: float, tz: ZoneInfo, done: set[str]) -> list[dict[str, Any]]:
-    """항목 1개에서 주인 손이 필요한 일 목록 (고정 댓글 · 확인·결정 · 오류/인증 · 저작권 · 앱 직접 올리기)."""
+NOTIFY_ONLY_KINDS = frozenset({"pin_comment"})  # Deren님 12/09: 고정댓글은 앱 알림만 보내고 할일 목록엔 넣지 않음
+AUTO_PLATFORMS = frozenset({"youtube", "yt", "youtube_shorts", "youtube_long"})
+AUTO_HANDLED_STATUSES = frozenset({"대기", "보냄", "공개", "완료", "보류", "대체됨"})
+INACTIVE_STATUSES = frozenset({"공개", "완료", "보류", "대체됨"})
+
+
+def _is_auto_handled(x: dict[str, Any]) -> bool:
+    """쇼츠 서버(upload/runner)가 자동으로 올리거나 이미 처리한 유튜브 항목인지 판별."""
+    plat = str(x.get("platform") or "").lower()
+    st = str(x.get("status") or "")
+    return plat in AUTO_PLATFORMS and st in AUTO_HANDLED_STATUSES
+
+
+def _is_pin_only_todo(x: dict[str, Any]) -> bool:
+    """Shorts-Auto 가 공개 직후 올린 '첫 댓글 고정' 단독 todo 카드인지 판별 (Deren님 12/09: 고정댓글은 알림만·할일 제외)."""
+    if str(x.get("platform") or "").lower() != "todo":
+        return False
+    rid = str(x.get("id") or "")
+    note = str(x.get("note") or "")
+    title = str(x.get("title") or "")
+    if not (rid.startswith("todo-pub-") or "고정" in note or "고정" in title):
+        return False
+    other_work = any(k in note or k in title for k in ("관련 동영상", "목소리", "파일럿", "인증", "삭제", "저작권", "결정"))
+    return ("첫 댓글 고정" in note or "고정 댓글" in note or "고정 댓글" in title) and not other_work
+
+
+def item_owner_actions(
+    x: dict[str, Any],
+    now: float,
+    tz: ZoneInfo,
+    done: set[str],
+    *,
+    include_notify_only: bool = False,
+) -> list[dict[str, Any]]:
+    """항목 1개에서 주인 손이 필요한 일 목록.
+
+    - 기본(include_notify_only=False): 할일 목록에 넣을 진짜 주인 손일만 (확인·결정 / 오류·인증 / 저작권 / 앱 직접 올리기).
+    - include_notify_only=True(푸시 발송용): 고정 댓글(pin_comment) 알림도 포함 — 알림만 보내고 할일에는 넣지 않음 (Deren님 12/09).
+    """
     rid = str(x.get("id") or "")
     if not rid or rid in done:
         return []
@@ -390,7 +427,10 @@ def item_owner_actions(x: dict[str, Any], now: float, tz: ZoneInfo, done: set[st
     acts: list[dict[str, Any]] = []
 
     # 1) 쇼츠 총괄 → 주인 확인·결정 할 일 (platform == "todo": 목소리 고르기·컷 수 결정·채널 인증 등)
+    #    단, '첫 댓글 고정' 단독 공개 후 카드(todo-pub-*)는 할일에서 제외 (알림만)
     if plat == "todo":
+        if _is_pin_only_todo(x):
+            return acts
         if x.get("gate", True) and st not in ("완료", "공개", "대체됨"):
             hint = str(x.get("note") or "쇼츠 확인·결정이 필요해요")[:80]
             acts.append({
@@ -405,8 +445,8 @@ def item_owner_actions(x: dict[str, Any], now: float, tz: ZoneInfo, done: set[st
             })
         return acts
 
-    # 2) 유튜브 공개 완료 + 고정 댓글 필요 (API 에 고정 기능 없음 → 앱에서 '고정'만 누르기)
-    if plat.startswith("youtube") and st == "공개" and _recent_enough(x, now, tz):
+    # 2) 유튜브 공개 완료 + 고정 댓글 알림 (알림 전용 · 할일 목록에는 절대 넣지 않음!)
+    if include_notify_only and plat.startswith("youtube") and st == "공개" and _recent_enough(x, now, tz):
         if ("고정" in unote or bool(x.get("comment"))) and "고정 완료" not in unote:
             acts.append({
                 "kind": "pin_comment",
@@ -448,7 +488,7 @@ def item_owner_actions(x: dict[str, Any], now: float, tz: ZoneInfo, done: set[st
         })
 
     # 5) 앱에서 직접 올리기 (틱톡 받은편지함 도착 · 네이버 클립 올릴 시각 도래)
-    if st not in ("공개", "완료", "보류", "대체됨") and x.get("gate", True):
+    if st not in INACTIVE_STATUSES and x.get("gate", True):
         if plat == "tiktok" and st == "보냄":
             acts.append({
                 "kind": "manual_publish",
@@ -478,11 +518,18 @@ def item_owner_actions(x: dict[str, Any], now: float, tz: ZoneInfo, done: set[st
     return acts
 
 
-def owner_actions(items: list[dict[str, Any]], done: set[str], now: float, tz: ZoneInfo) -> list[dict[str, Any]]:
-    """현재 주인 손이 필요한 쇼츠·롱폼 항목 전체."""
+def owner_actions(
+    items: list[dict[str, Any]],
+    done: set[str],
+    now: float,
+    tz: ZoneInfo,
+    *,
+    include_notify_only: bool = False,
+) -> list[dict[str, Any]]:
+    """현재 주인 손이 필요한 쇼츠·롱폼 항목 전체 (기본: 고정댓글 알림 제외)."""
     out: list[dict[str, Any]] = []
     for x in items:
-        out.extend(item_owner_actions(x, now, tz, done))
+        out.extend(item_owner_actions(x, now, tz, done, include_notify_only=include_notify_only))
     return out
 
 
@@ -534,9 +581,9 @@ def _owner_push_payload(pending: list[dict[str, Any]]) -> tuple[str, str]:
 
 
 async def _push_owner_actions(bot: Any, items: list[dict[str, Any]], now: float, tz: ZoneInfo) -> int:
-    """새로 생긴 주인 손일(고정 댓글·확인/결정·오류/인증·저작권·직접 올리기)을 앱 푸시로 발송."""
+    """새로 생긴 주인 알림(고정 댓글 알림 전용 포함 + 확인/결정·오류/인증·저작권·직접 올리기)을 앱 푸시로 발송."""
     st = alerts_state(bot.db)
-    acts = owner_actions(items, done_ids(bot.db), now, tz)
+    acts = owner_actions(items, done_ids(bot.db), now, tz, include_notify_only=True)
     active_by_fp = {a["fp"]: a for a in acts}
 
     if not st["seeded"]:
@@ -634,35 +681,69 @@ def _day(ts: float, tz: ZoneInfo) -> datetime:
     return datetime.fromtimestamp(ts, tz).replace(hour=0, minute=0, second=0, microsecond=0)
 
 
+def _needs_manual_upload_todo(x: dict[str, Any], lo: float, hi: float) -> bool:
+    """자동 업로드 대상(유튜브 대기/보냄/공개/완료 등)을 뺀, 오늘·밀린 진짜 수동 업로드 항목인지 판별."""
+    if str(x.get("platform") or "").lower() == "todo":
+        return False
+    if x.get("status") in INACTIVE_STATUSES:
+        return False
+    if _is_auto_handled(x):
+        return False
+    w = x.get("when")
+    return w is not None and lo <= w < hi and bool(x.get("gate", True))
+
+
 def view(bot: Any, now: float | None = None, lookbook: dict[str, Any] | None = None) -> dict[str, Any]:
-    """GET /dashboard/api/uploads 몸."""
+    """GET /dashboard/api/uploads 몸 (할일 숏폼 탭용 todo_items·auto_summary + SNS 일정 groups)."""
     now = now or time.time()
     tz = _tz(bot)
     c = cache(bot.db)
     done = done_ids(bot.db)
     lbs = _lb_ids(lookbook)
     today = _day(now, tz)
+    lo_ts = (today - timedelta(days=PAST_DAYS)).timestamp()
+    hi_ts = (today + timedelta(days=1)).timestamp()
     edges = [("past", "지난 것", None), ("today", "오늘", today + timedelta(days=1)), ("tomorrow", "내일", today + timedelta(days=2)),
              ("week", "이번 주", today + timedelta(days=7)), ("later", "나중", None)]
     groups: dict[str, list[dict[str, Any]]] = {k: [] for k, _, _ in edges}
     all_items = c.get("items") or []
     rows = sorted(all_items, key=lambda x: (x.get("when") is None, x.get("when") or 0, x.get("order") or 0))
     action_cards: list[dict[str, Any]] = []
+    todo_items: list[dict[str, Any]] = []
+    todo_seen: set[str] = set()
+    today_public = 0
+    today_scheduled = 0
+    waiting_gate = 0
+
     for x in rows:
-        acts = item_owner_actions(x, now, tz, done)
+        acts = item_owner_actions(x, now, tz, done, include_notify_only=False)
         wurl = watch_url(x)
         w = x.get("when")
         if w is not None and w < today.timestamp():
-            if w < (today - timedelta(days=PAST_DAYS)).timestamp() and not acts:
+            if w < lo_ts and not acts:
                 continue
             key = "past"
         elif w is None:
             key = "today" if str(x.get("platform") or "").lower() == "todo" and acts else "later"
         else:
             key = next((k for k, _, e in edges[1:4] if w < e.timestamp()), "later")
+
+        auto_flag = _is_auto_handled(x)
+        st = str(x.get("status") or "")
+        if key == "today" and str(x.get("platform") or "").lower() != "todo":
+            if st in ("공개", "완료"):
+                today_public += 1
+            elif x.get("gate", True) and auto_flag and st in ("대기", "보냄"):
+                today_scheduled += 1
+            elif x.get("gate") is False:
+                waiting_gate += 1
+        elif key == "tomorrow" and x.get("gate") is False:
+            waiting_gate += 1
+
         d = datetime.fromtimestamp(w, tz) if w is not None else None
         enriched = {
             **x, "done": x["id"] in done, "lb": x["id"] in lbs,
+            "auto": auto_flag,
             "watch_url": wurl,
             "actions": [{"kind": a["kind"], "badge": a["badge"], "hint": a["hint"], "url": a["url"]} for a in acts],
             "when_text": f"{d.month}/{d.day}({WEEK[d.weekday()]}) {d:%H:%M}" if d else "날짜 미정",
@@ -671,9 +752,34 @@ def view(bot: Any, now: float | None = None, lookbook: dict[str, Any] | None = N
         groups[key].append(enriched)
         if acts and x["id"] not in lbs:
             action_cards.append(enriched)
+            if x["id"] not in todo_seen:
+                todo_seen.add(x["id"])
+                todo_items.append(enriched)
+        elif x["id"] not in lbs and x["id"] not in done and _needs_manual_upload_todo(x, lo_ts, hi_ts):
+            if x["id"] not in todo_seen:
+                todo_seen.add(x["id"])
+                todo_items.append(enriched)
+
     for g in groups.values():
         for x in g:
             x.pop("order", None)
+    for x in todo_items:
+        x.pop("order", None)
+
+    sum_parts: list[str] = []
+    if today_public:
+        sum_parts.append(f"오늘 공개 {today_public}")
+    if today_scheduled:
+        sum_parts.append(f"자동 예약 {today_scheduled}")
+    if waiting_gate:
+        sum_parts.append(f"검수 중 {waiting_gate}")
+    auto_summary = {
+        "today_public": today_public,
+        "today_scheduled": today_scheduled,
+        "waiting_gate": waiting_gate,
+        "line": " · ".join(sum_parts),
+    }
+
     state = c.get("state") or "wait"
     at = c.get("at")
     err = None
@@ -686,12 +792,14 @@ def view(bot: Any, now: float | None = None, lookbook: dict[str, Any] | None = N
             "inbox_url": f"{base}/inbox.html" if base else "",
             "upload_url": f"{base}/upload.html" if base else "",
             "owner_actions": action_cards,
+            "todo_items": todo_items,
+            "auto_summary": auto_summary,
             "groups": [{"key": k, "label": lab, "items": groups[k]} for k, lab, _ in edges[1:] + edges[:1] if groups[k]],  # 지난 것은 맨 아래
             "todo": count(bot, now, lookbook)}
 
 
 def count(bot: Any, now: float, lookbook: dict[str, Any] | None = None) -> int:
-    """'지금 할 일' 수: 오늘·밀린 올릴 차례 + 주인 손 필요 항목(고정 댓글·확인/결정·오류·저작권, 중복 제외)."""
+    """'지금 할 일' 수: 진짜 주인 손 필요 항목(확인/결정·오류·저작권·수동 올리기만 · 고정댓글/자동 유튜브 제외)."""
     tz = _tz(bot)
     today = _day(now, tz)
     lo, hi = (today - timedelta(days=PAST_DAYS)).timestamp(), (today + timedelta(days=1)).timestamp()
@@ -701,35 +809,33 @@ def count(bot: Any, now: float, lookbook: dict[str, Any] | None = None) -> int:
         rid = x.get("id")
         if not rid or rid in done or rid in lbs:
             continue
-        acts = item_owner_actions(x, now, tz, done)
+        acts = item_owner_actions(x, now, tz, done, include_notify_only=False)
         if acts:
             todo_ids.add(rid)
             continue
-        if x.get("status") in ("공개", "완료", "보류", "대체됨"):
-            continue
-        if x.get("when") is not None and lo <= x["when"] < hi and x.get("gate", True):
+        if _needs_manual_upload_todo(x, lo, hi):
             todo_ids.add(rid)
     return len(todo_ids)
 
 
 def todo_item(bot: Any, now: float, goto: Any, lookbook: dict[str, Any] | None = None) -> dict[str, Any] | None:
-    """할 일 한 줄 '쇼츠 올리기 N' (없으면 None) — 누르면 SNS 탭 '올리기' 칸."""
+    """할 일 한 줄 '숏폼·롱폼 올리기 N' (없으면 None · 고정댓글 알림 전용 및 자동 유튜브 제외)."""
     n = count(bot, now, lookbook)
     if not n:
         return None
     tz = _tz(bot)
     done = done_ids(bot.db)
-    acts = owner_actions(cache(bot.db).get("items") or [], done, now, tz)
+    acts = owner_actions(cache(bot.db).get("items") or [], done, now, tz, include_notify_only=False)
     if acts:
         counts: dict[str, int] = {}
         for a in acts:
             k = a["kind"]
             counts[k] = counts.get(k, 0) + 1
         summary = " · ".join(f"{_KIND_SHORT.get(k, '확인')} {cnt}" for k, cnt in counts.items())
-        status = f"{summary} — SNS 숏폼 칸에서 바로 처리하고 체크"
-        urgent = any(a["kind"] in ("upload_error", "pin_comment", "owner_todo") for a in acts)
+        status = f"{summary} — 숏폼 탭에서 바로 처리하고 체크"
+        urgent = any(a["kind"] in ("upload_error", "owner_todo", "claim_check") for a in acts)
     else:
-        status = "오늘 올릴 영상 · 파일 받기 → 제목·설명 복사 → 앱에서 올리고 체크"
+        status = "직접 올릴 영상 · 파일 받기 → 앱에서 올리고 체크"
         urgent = False
     return {"iid": TODO_IID, "src": "blog", "blog": "", "kind": "uploads", "sev": "todo", "urgent": urgent,
             "title": f"숏폼·롱폼 올리기 {n}", "status": status,

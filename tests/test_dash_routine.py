@@ -450,7 +450,7 @@ def test_todo_tab_groups_by_blog() -> None:
     assert "setBy(by() ? 'slot' : 'blog')" in rt  # 예전 시간대별로 돌아가기
     # 11/14 주인 '할 일 첫 화면은 종류별 목록만': 블로그 셋 → 딜 → SNS → 숏폼 → 기타 (이벤트는 ssalmuk.js) — 칸마다 data-k
     assert "W.SBRoutine.part(k, l," in app and ("[['issue', '데런픽'], ['finance', '드라마'], ['hotdeal', '라커룸'], ['deals', '딜'], ['sns', 'SNS'], "
-                                                "['shorts', '숏폼·릴스·룩북'], ['', '기타']]") in app
+                                                "['shorts', '숏폼'], ['', '기타']]") in app
     assert "'data-k': k" in rt and "cnt[k] = {n, m, u: hn, w};" in rt  # w = 만드는 중인 글 (남은 일로 안 셈 — 11/14)
 
 
@@ -464,11 +464,12 @@ def test_todo_tab_puts_urgent_first() -> None:
 
 
 def test_todo_tab_has_video_box() -> None:
-    """11/09 주인 '릴스·쇼츠·룩북 등도 다 할 일 탭에': 쇼츠 서버 올리기 일정 줄(밀린·오늘·내일) + 룩북 카드가 '숏폼·릴스·룩북' 칸에."""
+    """12/09 주인 숏폼 할일 탭 개편: 진짜 주인 손일(todo_items) + 자동 발행 현황 요약만 표시 (자동 유튜브·고정댓글 할일 제외)."""
     rt = (STATIC / "routine.js").read_text(encoding="utf-8")
     app = (STATIC / "app.js").read_text(encoding="utf-8")
-    assert "fetch('/dashboard/api/uploads'" in rt and "action: 'uploads.done'" in rt and "'검수 대기 · 아직 올리지 마세요'" in rt
-    assert "['shorts', '숏폼·릴스·룩북']" in app and "i.kind !== 'uploads'" in app
+    assert "fetch('/dashboard/api/uploads'" in rt and "action: 'uploads.done'" in rt
+    assert "'지금 내가 할 일'" in rt and "'자동 발행 현황'" in rt and "고정댓글은 알림만" in rt
+    assert "['shorts', '숏폼']" in app and "i.kind !== 'uploads'" in app
 
 
 def test_post_rows_sorted_by_score_with_chip(bot: DealBot, tmp_path: Path) -> None:

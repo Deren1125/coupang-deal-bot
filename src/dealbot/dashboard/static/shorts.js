@@ -61,6 +61,16 @@ function row(x) {
   }
   const acts = Array.isArray(x.actions) ? x.actions : [];
   const hasAct = acts.length > 0;
+  if (x.auto && !hasAct) {
+    const badge = x.status === '공개' || x.status === '완료' ? '✅ 공개 완료' : x.status === '보냄' ? '🤖 예약 완료' : x.status === '대기' ? '🤖 자동 대기' : x.status;
+    return el('div', {class: 'upr' + (x.status === '공개' || x.status === '완료' ? ' d' : '')},
+      el('div', {class: 'uph'}, el('b', {}, x.hm || x.when_text), x.plat ? el('span', {class: 'upc'}, x.plat) : null, el('span', {}, x.what),
+        badge ? el('span', {class: 'upc'}, badge) : null),
+      x.title ? el('p', {class: 'upt'}, x.title) : null,
+      (x.watch_url || x.file_url) ? el('div', {class: 'upb'},
+        x.watch_url ? el('a', {class: 'pb', href: x.watch_url, target: '_blank', rel: 'noopener noreferrer'}, '유튜브 열기') : null,
+        !x.watch_url && x.file_url ? el('a', {class: 'pb', href: x.file_url, target: '_blank', rel: 'noopener noreferrer'}, '영상 보기') : null) : null);
+  }
   const openUrl = x.action_url && x.action_url !== x.watch_url && x.action_url !== x.file_url ? x.action_url : '';
   const box = el('input', {type: 'checkbox'});
   box.checked = !!x.done;
@@ -85,7 +95,7 @@ function row(x) {
 }
 
 function group(g) {
-  const {el} = H, left = g.items.filter(x => !x.done && !x.lb && x.gate !== false).length;
+  const {el} = H, left = g.items.filter(x => !x.done && !x.lb && x.gate !== false && (!x.auto || (x.actions || []).length > 0)).length;
   const body = [el('p', {class: 'upg'}, g.label, left ? ` · 남은 ${left}` : g.items.some(x => x.gate === false) ? ' · 검수 대기' : ' ✓'), g.items.map(row)];
   if (g.key === 'past') return el('section', {class: 'itm'}, el('details', {}, el('summary', {}, `지난 것 ${g.items.length}개`), g.items.map(row)));
   return el('section', {class: 'itm'}, body);
@@ -114,7 +124,7 @@ function draw() {
     : null;
   B.replaceChildren(el('div', {class: 'upw'},
     quick,
-    el('p', {class: 'note', style: 'margin:0'}, '쇼츠 총괄이 정한 일정이에요 · 고정 댓글·확인 할 일이 생기면 앱 알림이 와요'),
+    el('p', {class: 'note', style: 'margin:0'}, '쇼츠 자동 일정이에요 · 고정댓글은 알림만 오고 할일엔 넣지 않아요'),
     V.err ? el('p', {class: 'note', style: 'margin:0;color:var(--red)'}, V.err) : null,
     acts.length ? actionBox(acts) : null,
     V.groups.length ? V.groups.map(group)
