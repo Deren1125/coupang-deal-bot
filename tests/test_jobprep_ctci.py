@@ -246,3 +246,22 @@ async def test_nightly_prebuild_stays_under_daily_budget(jp, monkeypatch: pytest
     made = await ctci.pregen(jp)
     assert made == 2 and set(calls) == {"sonnet"}  # $0.6 → $1.2 에서 멈춤 (3개 몫이 남아도)
     assert ctci.ladder(jp, "1.1") is not None
+
+
+def test_curriculum_stages_pct_streak_and_chapter_questions(jp) -> None:  # type: ignore[no-untyped-def]
+    ctci.mark_solved(jp, "1.1")
+    jp.fake_clock.t += 86400
+    ctci.mark_solved(jp, "1.2")
+    jp.store.kv_set("ladder:1.2", {"kind": "code", "concept": "c", "warmups": [], "hints": ["h"], "twist": "t", "book": {"fn": "f", "tests": []}, "leetcode": [], "tests_ready": False})
+    v = ctci.today_view(jp)
+    q = v["quota"]
+    assert q["pct"] == round(2 * 100 / 7, 1) and q["streak"] == 2 and q["today_done"] == 1
+    assert q["course_days"] >= 1 and q["est_days"] >= 1 and q["finish_by"] == jp.conf.book_finish_by
+    assert len(v["stages"]) == 4 and v["stages"][0]["key"] == "beginner"
+    ch1 = next(c for c in v["chapters"] if c["ch"] == 1)
+    assert ch1["title_ko"] == "배열과 문자열" and ch1["stage"] == "beginner" and ch1["pct"] == 67
+    assert [x["qid"] for x in ch1["questions"]] == ["1.1", "1.2", "1.3"]
+    assert [x["state"] for x in ch1["questions"]] == ["solved", "solved", "open"]
+    qv = ctci.q_view(jp, "1.2")
+    assert qv["prev_qid"] == "1.1" and qv["next_qid"] == "1.3" and qv["ch_title_ko"] == "배열과 문자열"
+

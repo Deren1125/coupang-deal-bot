@@ -6,8 +6,7 @@ from __future__ import annotations
 from html import escape
 from typing import Any
 
-TABS = (("today", "오늘"), ("me", "내 소개"), ("acad", "학사"), ("jobs", "공고"), ("cases", "합격 사례"), ("code", "코딩"),
-        ("lib", "자료함"), ("speech", "스피치"), ("eng", "영어"), ("set", "설정"))
+TABS = (("today", "오늘"), ("jobs", "공고"), ("code", "코딩"), ("eng", "영어·스피치"), ("me", "내 정보"))
 LAZY = ("jp_jobs.js", "jp_code.js", "jp_talk.js", "jp_misc.js")
 
 
@@ -36,8 +35,9 @@ def html(boot: dict[str, Any]) -> str:
         '</head><body class="jp">'
         '<header class="hd jp-hd"><a class="jp-back" href="/dashboard/">← 대시보드</a><h1 id="jp-ttl">취준</h1></header>'
         f'<nav class="jp-tabs" aria-label="취준 메뉴">{tabs}</nav>'
+        '<nav class="jp-subtabs" id="jp-subtabs" aria-label="세부 메뉴" hidden></nav>'
         '<main id="jp-main" tabindex="-1"><p class="boot">불러오는 중…</p></main>'
-        '<div class="jp-chatbar" id="jp-chatbar"><button type="button" id="jp-chat-open" class="jp-chat-open">무엇이든 물어보기…</button></div>'
+        '<div class="jp-chatbar" id="jp-chatbar"><button type="button" id="jp-chat-open" class="jp-chat-open">AI 취준 코치에게 물어보기…</button></div>'
         '<div class="jp-sheet" id="jp-sheet" hidden></div>'
         '<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>'
         f'<script type="application/json" id="jp-boot">{boot_json(boot)}</script>'

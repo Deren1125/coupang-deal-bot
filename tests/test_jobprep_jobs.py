@@ -154,3 +154,21 @@ async def test_collect_runs_boards_with_fake_http(jp, monkeypatch: pytest.Monkey
     res = await jobs.collect(jp)
     assert res["boards"]["Acme"]["new"] == 1
     assert all(c[1].startswith("https://") for c in jp.fake_http.calls)
+
+
+def test_jobs_summary_and_dday(jp) -> None:  # type: ignore[no-untyped-def]
+    s, c = jp.store, jp.comp
+    jobs.apply_board(s, c, "greenhouse", "acme", [
+        post("1", "High Fit Soon Intern", deadline="2026-11-21"),
+        post("2", "Normal Far Intern", deadline="2027-02-01"),
+    ], ok=True, now=1)
+    ids = [r["id"] for r in s.q("SELECT id FROM jobs ORDER BY id")]
+    s.x("UPDATE jobs SET fit=5, extracted=1, user_status='interest' WHERE id=?", (ids[0],))
+    s.x("UPDATE jobs SET fit=2, extracted=1 WHERE id=?", (ids[1],))
+    v = jobs.view(jp, {})
+    assert v["summary"]["open_n"] == 2 and v["summary"]["high_fit_n"] == 1 and v["summary"]["deadline_soon_n"] == 1
+    assert v["summary"]["board_total"] == 1 and v["summary"]["board_counts"]["interest"] == 1
+    items = [x for g in v["groups"] for x in g["items"]]
+    by_id = {x["id"]: x for x in items}
+    assert by_id[ids[0]]["d_day"] == 3 and by_id[ids[1]]["d_day"] > 30
+

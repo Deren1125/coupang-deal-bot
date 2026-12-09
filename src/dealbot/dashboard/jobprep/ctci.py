@@ -195,6 +195,22 @@ CH_TITLES = {1: "Arrays and Strings", 2: "Linked Lists", 3: "Stacks and Queues",
              10: "Sorting and Searching", 11: "Testing", 12: "C and C++", 13: "Java", 14: "Databases", 15: "Threads and Locks", 16: "Moderate",
              17: "Hard"}
 
+CH_KO = {
+    1: "배열과 문자열", 2: "연결 리스트", 3: "스택과 큐", 4: "트리와 그래프", 5: "비트 연산",
+    6: "수학·논리 퍼즐", 7: "객체지향 설계", 8: "재귀와 동적 계획법", 9: "시스템 설계·확장성",
+    10: "정렬과 탐색", 11: "테스팅", 12: "C와 C++", 13: "자바(Java)", 14: "데이터베이스",
+    15: "스레드와 락", 16: "실전 중급", 17: "실전 고급",
+}
+
+STAGES = (
+    {"key": "beginner", "label": "1단계 · 기초 자료구조", "level": "★☆☆ 입문", "desc": "코딩 테스트의 뼈대가 되는 기본 자료구조부터 차례대로 다져요.", "chapters": [1, 2, 3]},
+    {"key": "core", "label": "2단계 · 핵심 알고리즘", "level": "★★☆ 핵심", "desc": "면접 단골 유형(트리·그래프·재귀·DP·정렬·비트)을 집중 연습해요.", "chapters": [4, 8, 10, 5]},
+    {"key": "advanced", "label": "3단계 · 실전 심화", "level": "★★★ 심화", "desc": "여러 개념을 섞어 푸는 중급·고급 실전 문제로 마무리해요.", "chapters": [16, 17]},
+    {"key": "concept", "label": "보너스 · CS·설계 (수·토)", "level": "개념·설명", "desc": "수요일·토요일에 주 2문제씩 자동으로 섞이는 설계·CS 이론 장이에요.", "chapters": [6, 7, 9, 11, 12, 13, 14, 15]},
+)
+CH_STAGE = {ch: s for s in STAGES for ch in s["chapters"]}
+CURRICULUM_ORDER = [ch for s in STAGES for ch in s["chapters"]]
+
 
 # ── 책 자료 읽기 ──
 def ctci_dir(jp: Any) -> Path:
@@ -265,6 +281,24 @@ def mark_solved(jp: Any, qid: str) -> None:
         schedule_review(jp, qid, reset=helped)
 
 
+def _streak_days(prog: dict[str, dict[str, Any]], cur: date) -> int:
+    days: set[date] = set()
+    for r in prog.values():
+        ts = float(r.get("solved_at") or 0)
+        if r.get("state") == "solved" and ts > 0:
+            days.add(datetime.fromtimestamp(ts, KST).date())
+    if not days:
+        return 0
+    d = cur if cur in days else (cur - timedelta(days=1) if (cur - timedelta(days=1)) in days else None)
+    if d is None:
+        return 0
+    n = 0
+    while d in days:
+        n += 1
+        d -= timedelta(days=1)
+    return n
+
+
 def quota(jp: Any) -> dict[str, Any]:
     idx = load_index(jp)
     prog = progress_map(jp)
@@ -276,14 +310,22 @@ def quota(jp: Any) -> dict[str, Any]:
         finish = date.fromisoformat(jp.cfg().book_finish_by)
     except ValueError:
         finish = t + timedelta(days=280)
-    weeks = max(1, math.ceil(max(1, (finish - t).days) / 7))
+    days_left = max(0, (finish - t).days)
+    weeks = max(1, math.ceil(max(1, days_left) / 7))
     per_week = math.ceil(remain / weeks) if remain else 0
     per_day = max(2, math.ceil(per_week / 7)) if remain else 0
     week_start = t - timedelta(days=t.weekday())
     ws = datetime(week_start.year, week_start.month, week_start.day, tzinfo=KST).timestamp()
+    ds = datetime(t.year, t.month, t.day, tzinfo=KST).timestamp()
     done_week = sum(1 for r in prog.values() if r.get("state") == "solved" and float(r.get("solved_at") or 0) >= ws)
+    done_today = sum(1 for r in prog.values() if r.get("state") == "solved" and float(r.get("solved_at") or 0) >= ds)
+    pct = round(solved * 100 / total, 1) if total else 0.0
+    est_days = math.ceil(remain / per_day) if (remain and per_day) else 0
+    course_days = math.ceil(total / max(2, per_day)) if total else 0
     return {"total": total, "solved": solved, "remain": remain, "weeks": weeks, "per_week": per_week, "per_day": per_day,
-            "week_done": done_week, "week_left": max(0, per_week - done_week)}
+            "week_done": done_week, "week_left": max(0, per_week - done_week), "today_done": done_today, "pct": pct,
+            "days_left": days_left, "est_days": est_days, "course_days": course_days, "finish_by": finish.isoformat(),
+            "streak": _streak_days(prog, t)}
 
 
 def next_new(jp: Any, n: int) -> list[dict[str, Any]]:
@@ -444,27 +486,72 @@ def public_item(item: dict[str, Any], *, with_tests: bool = True) -> dict[str, A
             "examples": tests[:2] if with_tests else [], "n_tests": len(tests)}
 
 
+def _ladder_qids(jp: Any) -> set[str]:
+    rows = jp.store.q("SELECT k FROM kv WHERE k LIKE 'ladder:%'")
+    return {str(r["k"])[7:] for r in rows}
+
+
+def _curriculum_sorted(idx: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    pos = {ch: i for i, ch in enumerate(CURRICULUM_ORDER)}
+    return sorted(idx, key=lambda r: (pos.get(r["ch"], 99), qsort(r["qid"])[1]))
+
+
 def today_view(jp: Any) -> dict[str, Any]:
     idx = load_index(jp)
     if not idx:
         return {"ready": False, "text": "CtCI 목록을 아직 만들지 않았어요 (tools/jobprep_ctci_extract.py 한 번)"}
     qt = quota(jp)
     prog = progress_map(jp)
+    lads = _ladder_qids(jp)
+    rev_map = {r["qid"]: r for r in jp.store.q("SELECT qid, due, n FROM reviews")}
+    pos = {ch: i + 1 for i, ch in enumerate(CURRICULUM_ORDER)}
     chapters = []
     for ch in range(1, 18):
-        rows = [r for r in idx if r["ch"] == ch]
-        chapters.append({"ch": ch, "title": CH_TITLES[ch], "n": len(rows), "solved": sum(1 for r in rows if (prog.get(r["qid"]) or {}).get("state") == "solved"),
-                         "kind": "code" if ch in CODE_CH else "explain"})
-    new = [{**r, "ladder": ladder(jp, r["qid"]) is not None} for r in next_new(jp, max(2, qt["per_day"]))]
-    return {"ready": True, "quota": qt, "new": new, "reviews": due_reviews(jp), "chapters": chapters,
+        rows = sorted((r for r in idx if r["ch"] == ch), key=lambda r: qsort(r["qid"]))
+        st = CH_STAGE.get(ch, STAGES[-1])
+        solved_n = sum(1 for r in rows if (prog.get(r["qid"]) or {}).get("state") == "solved")
+        stuck_n = sum(1 for r in rows if (prog.get(r["qid"]) or {}).get("state") == "stuck")
+        qs = []
+        for r in rows:
+            p = prog.get(r["qid"]) or {}
+            rv = rev_map.get(r["qid"])
+            qs.append({"qid": r["qid"], "title": r["title"], "kind": r.get("kind") or ("code" if ch in CODE_CH else "explain"),
+                       "state": p.get("state") or "open", "ladder": r["qid"] in lads,
+                       "review_due": rv["due"] if rv else None, "review_n": int(rv["n"]) if rv else 0})
+        chapters.append({"ch": ch, "title": CH_TITLES[ch], "title_ko": CH_KO.get(ch, ""), "n": len(rows), "solved": solved_n,
+                         "stuck": stuck_n, "pct": round(solved_n * 100 / len(rows)) if rows else 0,
+                         "kind": "code" if ch in CODE_CH else "explain", "stage": st["key"], "stage_label": st["label"],
+                         "level": st["level"], "order_idx": pos.get(ch, 99), "questions": qs})
+    new = []
+    for r in next_new(jp, max(2, qt["per_day"])):
+        st = CH_STAGE.get(r["ch"], STAGES[-1])
+        new.append({**r, "ch_title_ko": CH_KO.get(r["ch"], ""), "stage": st["key"], "stage_label": st["label"],
+                    "level": st["level"], "ladder": r["qid"] in lads})
+    reviews = []
+    for r in due_reviews(jp):
+        st = CH_STAGE.get(r["ch"], STAGES[-1])
+        reviews.append({**r, "ch_title_ko": CH_KO.get(r["ch"], ""), "stage_label": st["label"], "level": st["level"]})
+    stages = [{"key": s["key"], "label": s["label"], "level": s["level"], "desc": s["desc"], "chapters": list(s["chapters"])} for s in STAGES]
+    return {"ready": True, "quota": qt, "new": new, "reviews": reviews, "chapters": chapters, "stages": stages,
             "service_mode": bool(jp.store.kv_get("service_mode", True)), "sandbox": {"mode": jp.sandbox.mode(), "strong": jp.sandbox.strong()}}
 
 
 def q_view(jp: Any, qid: str) -> dict[str, Any]:
-    by = {r["qid"]: r for r in load_index(jp)}
+    idx = load_index(jp)
+    by = {r["qid"]: r for r in idx}
     q = by.get(qid)
     if q is None:
         raise JpError(404, "no_q", "그 문제가 목록에 없어요")
+    ordered = _curriculum_sorted(idx)
+    qids = [r["qid"] for r in ordered]
+    cur_i = qids.index(qid) if qid in qids else -1
+    prev_qid = qids[cur_i - 1] if cur_i > 0 else None
+    next_qid = qids[cur_i + 1] if (0 <= cur_i < len(qids) - 1) else None
+    st = CH_STAGE.get(q["ch"], STAGES[-1])
+    rev = jp.store.one("SELECT due, n FROM reviews WHERE qid=?", (qid,))
+    meta = {"prev_qid": prev_qid, "next_qid": next_qid, "ch_title_ko": CH_KO.get(q["ch"], ""),
+            "stage_label": st["label"], "level": st["level"], "service_mode": bool(jp.store.kv_get("service_mode", True)),
+            "review": {"due": rev["due"], "n": int(rev["n"])} if rev else None}
     text = load_text(jp, qid)
     lad = ladder(jp, qid)
     prog = jp.store.one("SELECT * FROM ctci_progress WHERE qid=?", (qid,)) or {}
@@ -472,7 +559,7 @@ def q_view(jp: Any, qid: str) -> dict[str, Any]:
         started = start_ladder(jp, qid)
         err = ladder_err(jp, qid)
         return {"q": q, "question": text.get("question") or "", "making": True, "started": started,
-                "err": (err["why"] + " · 1시간 뒤 다시 만들어요") if err else ""}
+                "err": (err["why"] + " · 1시간 뒤 다시 만들어요") if err else "", **meta}
     shown = prog.get("warmups_shown")
     if shown is None:
         shown = warmups_to_show(jp, q["ch"])
@@ -483,7 +570,7 @@ def q_view(jp: Any, qid: str) -> dict[str, Any]:
     out: dict[str, Any] = {"q": q, "question": text.get("question") or "", "making": False, "concept": lad.get("concept") or "",
                            "hints": (lad.get("hints") or [])[:opened], "n_hints": len(lad.get("hints") or []), "twist": lad.get("twist") or "",
                            "state": prog.get("state") or "open", "saw_solution": bool(prog.get("saw_solution")), "attempts": attempts,
-                           "leetcode": lad.get("leetcode") or [], "kind": lad.get("kind")}
+                           "leetcode": lad.get("leetcode") or [], "kind": lad.get("kind"), **meta}
     if lad.get("kind") == "code":
         out["warmups"] = [public_item(w) for w in lad.get("warmups") or []]
         out["warmups_shown"] = int(shown)

@@ -1,69 +1,190 @@
-/* 취준 (주인 11/22) — app.css 의 :root 색 토큰만 씀. 휴대폰 먼저 (세로 한 줄) */
-body.jp{padding-bottom:calc(72px + var(--bot))}
-.jp-hd{display:flex;align-items:center;gap:12px}
-.jp-back{color:var(--ac-ink);text-decoration:none;font-weight:600;font-size:15px;min-height:44px;display:flex;align-items:center}
-.jp-tabs{position:sticky;top:0;z-index:15;display:flex;gap:4px;overflow-x:auto;padding:6px 12px;background:var(--bg);border-bottom:1px solid var(--line);
-scrollbar-width:none;-webkit-overflow-scrolling:touch}
-.jp-tabs::-webkit-scrollbar{display:none}
-.jp-tab{flex:0 0 auto;padding:8px 12px;border-radius:999px;color:var(--sub);text-decoration:none;font-size:14px;font-weight:600;white-space:nowrap}
+/* 취준 — app.css :root 색 토큰만 사용. 휴대폰·아이패드 터치 우선 */
+body.jp{padding-bottom:calc(78px + var(--bot))}
+.jp-hd{display:flex;align-items:center;gap:10px}
+.jp-back{color:var(--ac-ink);text-decoration:none;font-weight:600;font-size:15px;min-height:44px;display:flex;align-items:center;white-space:nowrap}
+
+/* 상단 5개 메인 탭 — 한 화면에 쏙 */
+.jp-tabs{position:sticky;top:calc(56px + var(--top));z-index:16;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;
+padding:6px 10px;background:var(--bg);border-bottom:1px solid var(--line)}
+.jp-tab{display:flex;align-items:center;justify-content:center;min-height:38px;padding:4px 4px;border-radius:10px;
+color:var(--sub);text-decoration:none;font-size:13px;font-weight:650;white-space:nowrap;text-align:center;transition:background .15s,color .15s}
 .jp-tab[aria-current=page]{background:var(--ac);color:var(--ac-on)}
-.jp-card{margin:12px 0;padding:14px 16px;border-radius:14px;background:var(--card);border:1px solid var(--line)}
-details.jp-card>summary{cursor:pointer;font-weight:700;min-height:28px}
-.jp-h{font-size:16px;margin:0 0 8px}.jp-h3{font-size:14px;margin:10px 0 4px}
-.jp-sub{color:var(--sub);font-size:13px;margin:4px 0}
-.jp-warn{color:var(--or);background:var(--or-soft);padding:6px 10px;border-radius:8px;font-size:13px}
-.jp-text{white-space:pre-wrap;line-height:1.55;font-size:15px;margin:6px 0}
-.jp-pre{white-space:pre-wrap;word-break:break-word;background:var(--tile);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font:13px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;margin:6px 0}
+
+/* 서브탭 세그먼트 */
+.jp-subtabs{position:sticky;top:calc(107px + var(--top));z-index:15;display:flex;gap:6px;overflow-x:auto;padding:8px 12px;
+background:var(--bg);border-bottom:1px solid var(--line);scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.jp-subtabs::-webkit-scrollbar{display:none}
+.jp-subtab{flex:1 0 auto;display:inline-flex;align-items:center;justify-content:center;gap:5px;min-height:34px;padding:0 12px;
+border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--sub);text-decoration:none;font-size:13px;font-weight:600;white-space:nowrap}
+.jp-subtab[aria-current=page]{background:var(--ac-soft);color:var(--ac-ink);border-color:var(--ac)}
+.jp-subtabs .jp-cnt{font-size:11px;padding:1px 6px;border-radius:999px;background:var(--grey);color:var(--sub)}
+.jp-subtab[aria-current=page] .jp-cnt{background:var(--ac);color:var(--ac-on)}
+
+/* 카드 & 기본 타이포 */
+.jp-card{margin:12px 0;padding:16px;border-radius:14px;background:var(--card);border:1px solid var(--line)}
+.jp-card.hero{background:var(--card);border-color:var(--fline)}
+.jp-card.soft{background:var(--tile)}
+details.jp-card>summary{cursor:pointer;font-weight:700;min-height:30px;display:flex;align-items:center;justify-content:space-between;gap:8px;list-style:none}
+details.jp-card>summary::-webkit-details-marker{display:none}
+details.jp-card>summary::after{content:'▾';color:var(--muted);font-size:14px;transition:transform .15s}
+details.jp-card[open]>summary::after{transform:rotate(180deg)}
+.jp-h{font-size:16px;font-weight:700;margin:0 0 10px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.jp-h3{font-size:14px;font-weight:700;margin:12px 0 6px}
+.jp-sub{color:var(--sub);font-size:13px;margin:4px 0;line-height:1.45}
+.jp-lead{color:var(--sub);font-size:13.5px;margin:0 0 10px;line-height:1.5}
+.jp-warn{color:var(--or);background:var(--or-soft);padding:8px 12px;border-radius:10px;font-size:13px;margin:8px 0;line-height:1.45}
+.jp-ok-banner{color:var(--gr);background:var(--gr-soft);padding:10px 12px;border-radius:10px;font-size:13.5px;font-weight:600;margin:8px 0}
+.jp-info-banner{color:var(--ac-ink);background:var(--ac-soft);padding:10px 12px;border-radius:10px;font-size:13px;margin:8px 0;line-height:1.5}
+.jp-text{white-space:pre-wrap;line-height:1.6;font-size:15px;margin:6px 0}
+.jp-pre{white-space:pre-wrap;word-break:break-word;background:var(--tile);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;margin:8px 0;max-height:260px;overflow:auto}
+
+/* 버튼 & 행 */
 .jp-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
-.jp-btn{min-height:40px;padding:0 14px;border-radius:10px;border:1px solid var(--ac);background:var(--ac);color:var(--ac-on);font-weight:600;font-size:14px}
+.jp-between{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.jp-btn{min-height:40px;padding:0 14px;border-radius:10px;border:1px solid var(--ac);background:var(--ac);color:var(--ac-on);font-weight:650;font-size:14px;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;gap:5px}
 .jp-btn.ghost{background:var(--card);color:var(--ac-ink);border-color:var(--fline)}
 .jp-btn.on{background:var(--gr-soft);color:var(--gr);border-color:var(--gr)}
+.jp-btn.sm{min-height:34px;padding:0 10px;font-size:13px;border-radius:8px}
+.jp-btn.full{width:100%}
 .jp-btn:disabled{opacity:.5}
-.jp-mini{border:0;background:none;color:var(--sub);font-size:12px;padding:4px 0}
-.jp-in{display:block;width:100%;box-sizing:border-box;margin:6px 0;padding:10px 12px;border-radius:10px;border:1px solid var(--fline);background:var(--field);color:var(--text);font-size:16px}
+.jp-mini{border:0;background:none;color:var(--sub);font-size:12px;padding:4px 0;font-weight:600}
+
+/* 입력 & 선택 */
+.jp-in{display:block;width:100%;box-sizing:border-box;margin:6px 0;padding:10px 12px;border-radius:10px;border:1px solid var(--fline);background:var(--field);color:var(--text);font-size:15px}
 .jp-in.sm{width:auto;min-width:0;flex:1;padding:6px 8px;font-size:14px}
-.jp-code{font:14px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;tab-size:4;white-space:pre}
-.jp-sel{min-height:36px;border-radius:8px;border:1px solid var(--fline);background:var(--field);color:var(--text);font-size:14px}
-.jp-field{display:block;margin:6px 0}.jp-field>span{display:block;font-size:13px;color:var(--sub)}
-.jp-chips{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px}
-.jp-chips .jp-btn{min-height:32px;padding:0 10px;font-size:13px;flex:0 0 auto}
-.jp-job{padding:10px 0;border-top:1px solid var(--line)}
-.jp-job-h{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
-.jp-tag{font-size:12px;padding:2px 8px;border-radius:999px;background:var(--grey);color:var(--ac-ink)}
+.jp-code{font:14px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;tab-size:4;white-space:pre}
+.jp-sel{min-height:38px;padding:0 10px;border-radius:10px;border:1px solid var(--fline);background:var(--field);color:var(--text);font-size:14px}
+.jp-field{display:block;margin:8px 0}.jp-field>span{display:block;font-size:13px;color:var(--sub);font-weight:600;margin-bottom:2px}
+.jp-grid-form{display:grid;grid-template-columns:1fr;gap:4px}
+@media(min-width:600px){.jp-grid-form{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}}
+
+/* 칩 & 배지 */
+.jp-chips{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.jp-chips::-webkit-scrollbar{display:none}
+.jp-chips .jp-btn{min-height:34px;padding:0 12px;font-size:13px;flex:0 0 auto;border-radius:999px}
+.jp-tag{display:inline-flex;align-items:center;font-size:12px;font-weight:650;padding:2px 8px;border-radius:999px;background:var(--grey);color:var(--sub);white-space:nowrap}
+.jp-tag.ac{background:var(--ac-soft);color:var(--ac-ink)}
 .jp-tag.on{background:var(--gr-soft);color:var(--gr)}
-.jp-fit{font-size:13px;color:var(--ac-ink);margin:4px 0}
-.jp-board{display:flex;gap:8px;overflow-x:auto}
-.jp-col{flex:0 0 150px;background:var(--tile);border-radius:10px;padding:8px}
-.jp-mini-card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px;margin:6px 0;font-size:13px}
-.jp-watch{padding:8px 0;border-top:1px solid var(--line)}
-.jp-case{padding:8px 0;border-top:1px solid var(--line)}
-.jp-kv{display:flex;gap:8px;font-size:14px}.jp-kv>span:first-child{flex:0 0 72px;color:var(--sub)}
-.jp-list{margin:4px 0;padding-left:18px}.jp-list li{margin:4px 0}
-.jp-check{list-style:none;margin:0;padding:0}
-.jp-check li a{display:flex;gap:10px;align-items:center;min-height:44px;color:var(--text);text-decoration:none}
-.jp-check li.done a{color:var(--sub);text-decoration:line-through}
-.jp-box{display:inline-flex;width:22px;height:22px;border-radius:6px;border:1.5px solid var(--fline);align-items:center;justify-content:center;color:var(--gr);font-weight:800}
-.jp-dday{display:flex;flex-direction:column;gap:6px}.jp-dday b{font-size:22px}
-.jp-bar{display:grid;grid-template-columns:minmax(0,1.4fr) 2fr auto;gap:8px;align-items:center;margin:6px 0;font-size:13px}
+.jp-tag.warn{background:var(--or-soft);color:var(--or)}
+.jp-tag.urg{background:var(--red-soft);color:var(--red)}
+
+/* 스탯 그리드 & 히어로 */
+.jp-stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:10px 0 4px}
+.jp-stats.c3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.jp-stats.c4{grid-template-columns:repeat(2,minmax(0,1fr))}
+@media(min-width:520px){.jp-stats.c4{grid-template-columns:repeat(4,minmax(0,1fr))}}
+.jp-stat{display:block;text-decoration:none;color:inherit;background:var(--tile);border:1px solid var(--line);border-radius:12px;padding:10px 12px;min-width:0}
+.jp-stat-l{display:block;font-size:12px;color:var(--sub);font-weight:600}
+.jp-stat-v{display:block;font-size:20px;font-weight:800;margin-top:2px;font-variant-numeric:tabular-nums;color:var(--text)}
+.jp-stat-s{display:block;font-size:12px;color:var(--muted);margin-top:2px;line-height:1.35}
+.jp-stat.ac{background:var(--ac-soft);border-color:transparent}.jp-stat.ac .jp-stat-v{color:var(--ac-ink)}
+.jp-stat.gr{background:var(--gr-soft);border-color:transparent}.jp-stat.gr .jp-stat-v{color:var(--gr)}
+.jp-stat.urg{background:var(--red-soft);border-color:transparent}.jp-stat.urg .jp-stat-v{color:var(--red)}
+
+/* 프로그레스 바 */
+.jp-prog-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:6px}
+.jp-prog-big{font-size:28px;font-weight:800;font-variant-numeric:tabular-nums;color:var(--ac-ink)}
+.jp-prog-track{height:12px;border-radius:999px;background:var(--grey);overflow:hidden;display:flex;margin:6px 0}
+.jp-prog-fill{height:100%;background:var(--ac);border-radius:999px;transition:width .25s ease}
+.jp-prog-fill.gr{background:var(--gr)}
+.jp-prog-fill.warn{background:var(--or)}
+.jp-prog-fill.urg{background:var(--red)}
+
+/* 세그먼트 토글 (복무 중 모드 / 뷰 전환 등) */
+.jp-seg{display:grid;grid-auto-columns:minmax(0,1fr);grid-auto-flow:column;gap:4px;background:var(--grey);border-radius:12px;padding:4px;margin:10px 0}
+.jp-seg button{min-height:38px;border:0;border-radius:9px;background:none;font-size:13.5px;font-weight:650;color:var(--sub);padding:4px 8px}
+.jp-seg button[aria-pressed=true]{background:var(--card);color:var(--text);box-shadow:0 1px 2px rgba(0,0,0,.08)}
+
+/* 오늘 루틴 체크리스트 */
+.jp-dday{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-start;justify-content:space-between}
+.jp-dday-item{flex:1 1 180px;min-width:0}
+.jp-dday b{font-size:24px;font-variant-numeric:tabular-nums;letter-spacing:-0.02em;white-space:nowrap}
+.jp-dday .jp-sub{white-space:nowrap}
+.jp-check{list-style:none;margin:8px 0 0;padding:0;display:flex;flex-direction:column;gap:8px}
+.jp-check li a{display:flex;gap:12px;align-items:center;min-height:54px;padding:10px 12px;border-radius:12px;background:var(--tile);border:1px solid var(--line);color:var(--text);text-decoration:none}
+.jp-check li.done a{background:var(--gr-soft);border-color:transparent;color:var(--sub)}
+.jp-check-body{flex:1;min-width:0}
+.jp-check-t{display:block;font-weight:650;font-size:15px}
+.jp-check li.done .jp-check-t{text-decoration:line-through;color:var(--sub)}
+.jp-check-s{display:block;font-size:12.5px;color:var(--sub);margin-top:2px}
+.jp-box{flex:none;display:inline-flex;width:24px;height:24px;border-radius:50%;border:2px solid var(--fline);align-items:center;justify-content:center;color:var(--gr);font-weight:800;font-size:14px;background:var(--card)}
+.jp-check li.done .jp-box{background:var(--gr);border-color:var(--gr);color:#fff}
+
+/* 마감 임박 & 리스트 */
+.jp-dl-list{list-style:none;margin:6px 0 0;padding:0}
+.jp-dl-item{display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--line);text-decoration:none;color:inherit}
+.jp-dl-item:first-child{border-top:0}
+.jp-dl-body{flex:1;min-width:0}
+.jp-dl-t{font-weight:650;font-size:14.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.jp-dl-s{font-size:12.5px;color:var(--sub)}
+
+/* 코딩 — 문제 카드 · 커리큘럼 아코디언 · 스텝 바 */
+.jp-qcard{display:flex;align-items:center;gap:12px;padding:12px;border-radius:12px;background:var(--tile);border:1px solid var(--line);margin:8px 0;text-decoration:none;color:inherit}
+.jp-qcard.rev{background:var(--or-soft);border-color:transparent}
+.jp-qcard-body{flex:1;min-width:0}
+.jp-qcard-t{font-weight:700;font-size:15px;margin:4px 0 2px}
+.jp-stage-h{margin:16px 0 6px;padding:0 2px}
+.jp-stage-t{font-size:14.5px;font-weight:750;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.jp-ch{margin:8px 0;border-radius:12px;background:var(--card);border:1px solid var(--line);overflow:hidden}
+.jp-ch>summary{cursor:pointer;padding:12px 14px;list-style:none;display:block}
+.jp-ch>summary::-webkit-details-marker{display:none}
+.jp-ch-top{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px}
+.jp-ch-name{font-weight:700;font-size:14.5px}
+.jp-ch-en{font-size:12px;color:var(--muted);margin-left:6px;font-weight:500}
+.jp-ch-qlist{border-top:1px solid var(--line);background:var(--tile);padding:6px 10px}
+.jp-ch-q{display:flex;align-items:center;gap:8px;padding:9px 6px;border-top:1px solid var(--line);text-decoration:none;color:var(--text);font-size:14px}
+.jp-ch-q:first-child{border-top:0}
+.jp-ch-q.solved{color:var(--sub)}
+.jp-qdot{width:20px;text-align:center;flex:none;font-weight:700}
+.jp-qdot.solved{color:var(--gr)}.jp-qdot.stuck{color:var(--or)}.jp-qdot.open{color:var(--muted)}
+.jp-steps{display:flex;flex-wrap:wrap;gap:6px;padding:4px 0 8px}
+.jp-step{flex:0 0 auto;font-size:12px;font-weight:650;padding:5px 10px;border-radius:999px;border:0;background:var(--grey);color:var(--sub);text-decoration:none}
+.jp-step.on{background:var(--ac-soft);color:var(--ac-ink)}
+.jp-step.done{background:var(--gr-soft);color:var(--gr)}
+
+/* 공고 카드 & 지원 파이프라인 */
+.jp-job{padding:14px 0;border-top:1px solid var(--line)}
+.jp-job:first-child{border-top:0;padding-top:4px}
+.jp-job-h{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:4px}
+.jp-job-title{display:block;font-size:15.5px;font-weight:700;text-decoration:none;color:var(--text);margin:4px 0;line-height:1.4}
+.jp-job-title:hover{color:var(--ac-ink)}
+.jp-fit{font-size:13px;color:var(--ac-ink);margin:6px 0;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.jp-meta-chips{display:flex;flex-wrap:wrap;gap:5px;margin:6px 0}
+.jp-funnel{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;margin:8px 0}
+.jp-funnel-btn{border:1px solid var(--line);background:var(--tile);border-radius:10px;padding:8px 4px;text-align:center;color:var(--sub);font-size:11.5px;font-weight:650}
+.jp-funnel-btn b{display:block;font-size:18px;color:var(--text);margin-bottom:2px}
+.jp-funnel-btn[aria-pressed=true]{background:var(--ac-soft);border-color:var(--ac);color:var(--ac-ink)}
+.jp-funnel-btn[aria-pressed=true] b{color:var(--ac-ink)}
+.jp-board-card{padding:12px;border-radius:12px;background:var(--tile);border:1px solid var(--line);margin:8px 0}
+.jp-watch,.jp-case{padding:10px 0;border-top:1px solid var(--line)}
+.jp-watch:first-child,.jp-case:first-child{border-top:0}
+.jp-kv{display:flex;gap:8px;font-size:14px;margin:3px 0}.jp-kv>span:first-child{flex:0 0 74px;color:var(--sub);font-weight:600}
+
+/* 기존 공용 요소 */
+.jp-list{margin:4px 0;padding-left:18px}.jp-list li{margin:5px 0;line-height:1.45}
+.jp-bar{display:grid;grid-template-columns:minmax(0,1.4fr) 2fr auto;gap:8px;align-items:center;margin:8px 0;font-size:13px}
 .jp-bar-t{height:10px;border-radius:5px;background:var(--grey);overflow:hidden;display:flex}
 .jp-bar-f{height:100%;background:var(--chart)}.jp-bar-f.me{background:var(--gr)}.jp-bar-f.pend{background:var(--chart);opacity:.35}
-.jp-bar-n{color:var(--sub);font-variant-numeric:tabular-nums}
-.jp-item{padding:8px 0;border-top:1px solid var(--line)}
-.jp-hint{background:var(--ac-soft);border-radius:8px;padding:8px 10px}
+.jp-bar-n{color:var(--sub);font-variant-numeric:tabular-nums;white-space:nowrap}
+.jp-item{padding:10px 0;border-top:1px solid var(--line)}
+.jp-item:first-child{border-top:0}
+.jp-hint{background:var(--ac-soft);border-radius:10px;padding:10px 12px;margin:6px 0;font-size:14px;line-height:1.55}
 .jp-result .ok{color:var(--gr)}.jp-result .bad{color:var(--red)}
-.jp-quote{font-size:15px;line-height:1.5;margin:4px 0}.jp-quote.twist{font-weight:700}
-.jp-fix{padding:8px 0;border-top:1px solid var(--line)}.jp-mine{color:var(--red);text-decoration:line-through}.jp-better{color:var(--gr);font-weight:600}
+.jp-quote{font-size:15px;line-height:1.55;margin:4px 0}.jp-quote.twist{font-weight:750;color:var(--ac-ink)}
+.jp-fix{padding:10px 0;border-top:1px solid var(--line)}.jp-mine{color:var(--red);text-decoration:line-through}.jp-better{color:var(--gr);font-weight:650}
 .jp-sent{padding:10px 0;border-top:1px solid var(--line)}
 .jp-rec{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0}.jp-rec audio{max-width:100%;height:36px}
-.jp-table .jp-trow{display:flex;gap:4px;align-items:center}
-.jp-chart{width:100%;height:auto}.jp-chart .ln{fill:none;stroke:var(--chart);stroke-width:2}.jp-chart .ax{stroke:var(--line)}
+.jp-table .jp-trow{display:flex;gap:4px;align-items:center;flex-wrap:wrap;padding:6px 0;border-top:1px solid var(--line)}
+.jp-chart{width:100%;height:auto}.jp-chart .ln{fill:none;stroke:var(--chart);stroke-width:2.5}.jp-chart .ax{stroke:var(--line)}
 .jp-chart text{fill:var(--sub);font-size:11px}
+
+/* 하단 AI 코치 바 & 시트 */
 .jp-chatbar{position:fixed;left:0;right:0;bottom:0;z-index:20;padding:8px 12px calc(8px + var(--bot));background:var(--card);border-top:1px solid var(--line)}
-.jp-chat-open{width:100%;min-height:44px;border-radius:22px;border:1px solid var(--fline);background:var(--field);color:var(--sub);text-align:left;padding:0 16px;font-size:15px}
+.jp-chat-open{width:100%;max-width:720px;margin:0 auto;display:flex;align-items:center;gap:8px;min-height:44px;border-radius:22px;border:1px solid var(--fline);background:var(--field);color:var(--sub);text-align:left;padding:0 16px;font-size:14.5px;font-weight:500}
 .jp-sheet{position:fixed;inset:0;z-index:30;background:var(--bd);display:flex;align-items:flex-end}
 .jp-sheet[hidden]{display:none}
-.jp-sheet-in{width:100%;max-height:85vh;overflow:auto;background:var(--card);border-radius:16px 16px 0 0;padding:14px 16px calc(14px + var(--bot));box-sizing:border-box}
-.jp-sheet-h{display:flex;justify-content:space-between;align-items:center}
-.jp-msgs{max-height:50vh;overflow:auto;display:flex;flex-direction:column;gap:8px;margin:8px 0}
-.jp-msg{max-width:85%;padding:8px 12px;border-radius:14px;white-space:pre-wrap;line-height:1.5;font-size:15px}
+.jp-sheet-in{width:100%;max-width:720px;margin:0 auto;max-height:86vh;overflow:auto;background:var(--card);border-radius:18px 18px 0 0;padding:16px 16px calc(16px + var(--bot));box-sizing:border-box}
+.jp-sheet-h{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px}
+.jp-msgs{max-height:46vh;overflow:auto;display:flex;flex-direction:column;gap:8px;margin:10px 0}
+.jp-msg{max-width:86%;padding:10px 13px;border-radius:14px;white-space:pre-wrap;line-height:1.55;font-size:14.5px}
 .jp-msg.me{align-self:flex-end;background:var(--ac);color:var(--ac-on)}.jp-msg.ai{align-self:flex-start;background:var(--ac-soft);color:var(--text)}

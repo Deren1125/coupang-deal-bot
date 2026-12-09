@@ -52,7 +52,8 @@ async def test_page_needs_login_and_has_csp(bot: DealBot) -> None:
     body = res[1]
     assert "<script>" not in body and not re.search(r"<script(?![^>]*\bsrc=)(?![^>]*application/json)", body)
     boot = json.loads(re.search(r'id="jp-boot">(.*?)</script>', body).group(1))  # type: ignore[union-attr]
-    assert set(boot) == {"csrf", "v", "tabs"} and len(boot["tabs"]) == 10
+    assert set(boot) == {"csrf", "v", "tabs"} and boot["tabs"] == ["today", "jobs", "code", "eng", "me"]
+    assert 'id="jp-subtabs"' in body
     assert (await bot.web.dispatch("GET", "/dashboard/jobprep", h))[0] == 301
 
 

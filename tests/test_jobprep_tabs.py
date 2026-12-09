@@ -279,3 +279,16 @@ def test_owner_rules_major_prefixes_and_required_missing(jp) -> None:  # type: i
     miss = {r["code"]: r for r in v["required_missing"]}
     assert "EEE2010" not in miss and miss["EEE2060"]["pending"] and miss["EEE2113"]["note"] == "확인 필요 (학과 사무실)"
     assert miss["EEE4610"]["note"] == ""
+
+
+def test_today_includes_code_and_jobs_summaries(jp) -> None:  # type: ignore[no-untyped-def]
+    from jobprep_helpers import ctci_rows, write_ctci
+
+    write_ctci(jp, ctci_rows({1: 4}))
+    cid = jp.store.x("INSERT INTO companies (name, norm, cat, on_) VALUES ('C','c','ib',1)")
+    jp.store.x("INSERT INTO jobs (ukey, company_id, title, deadline, state, auto_out, fit, user_status) VALUES ('k1', ?, 'Soon Intern', '2026-11-20', 'open', 0, 5, 'interest')", (cid,))
+    v = today.view(jp)
+    assert v["code_summary"]["total"] == 4 and v["code_summary"]["pct"] == 0.0 and v["code_summary"]["review_due"] == 0
+    assert v["jobs_summary"] == {"open_n": 1, "active_n": 1, "high_fit_n": 1, "deadline_soon_n": 1}
+    assert v["deadlines"][0]["d_day"] == 2
+

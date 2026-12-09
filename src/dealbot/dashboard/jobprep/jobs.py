@@ -306,10 +306,20 @@ def visible(store: Any, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [r for r in rows if r["id"] not in ex_jobs and r.get("company_id") not in ex_comps and (r.get("cat") or "") not in ex_cats]
 
 
-def card(r: dict[str, Any], cases_n: dict[str, int]) -> dict[str, Any]:
+def _dday_of(deadline: str | None, today_iso: str) -> int | None:
+    if not deadline or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", deadline):
+        return None
+    try:
+        return (date.fromisoformat(deadline) - date.fromisoformat(today_iso)).days
+    except ValueError:
+        return None
+
+
+def card(r: dict[str, Any], cases_n: dict[str, int], today_iso: str = "") -> dict[str, Any]:
     return {"id": r["id"], "company": r.get("company") or "", "company_id": r["company_id"], "title": r["title"], "loc": r["loc"],
             "region": r["region"], "url": r["url"], "alt_urls": json.loads(r.get("alt_urls") or "[]"), "start": r["start"],
-            "deadline": r["deadline"], "conversion": r["conversion"], "bachelor_ok": r["bachelor_ok"], "grad_ok": r["grad_ok"],
+            "deadline": r["deadline"], "d_day": _dday_of(r["deadline"], today_iso) if today_iso else None,
+            "conversion": r["conversion"], "bachelor_ok": r["bachelor_ok"], "grad_ok": r["grad_ok"],
             "fit": r["fit"], "fit_why": r["fit_why"] or "", "season": r["season"] or "", "tag": TAGS.get(r["season"] or "", ""),
             "status": r["user_status"] or "", "state": r["state"], "closed_why": r["closed_why"] or "", "cat": r["cat"] or "",
             "cases": cases_n.get(companies.norm(r.get("company") or ""), 0), "first_seen": r["first_seen"]}
@@ -324,6 +334,7 @@ def group_of(season: str | None) -> str:
 
 def view(jp: Any, query: dict[str, str]) -> dict[str, Any]:
     store = jp.store
+    today_iso = now_day(jp.clock())
     cat, region, season = clip(query.get("cat"), 30), clip(query.get("region"), 10), clip(query.get("season"), 30)
     ex_jobs, ex_comps, ex_cats = excluded(store)
     cases_n = {r["n"]: r["c"] for r in store.q("SELECT company n, COUNT(*) c FROM cases GROUP BY company")}
@@ -331,8 +342,9 @@ def view(jp: Any, query: dict[str, str]) -> dict[str, Any]:
     rows = store.q("SELECT j.*, c.name company FROM jobs j LEFT JOIN companies c ON c.id=j.company_id ORDER BY COALESCE(j.fit,0) DESC, j.first_seen DESC LIMIT 1500")
     groups: dict[str, list[dict[str, Any]]] = {label: [] for label, _ in GROUPS}
     closed, auto_out, board = [], [], {s: [] for s in STATUSES[1:]}
+    open_n = high_fit_n = deadline_soon_n = filtered_n = 0
     for r in rows:
-        c = card(r, cases_n)
+        c = card(r, cases_n, today_iso)
         if r["user_status"] in board:
             board[r["user_status"]].append(c)
         if r["id"] in ex_jobs or r["company_id"] in ex_comps or (r["cat"] or "") in ex_cats:
@@ -344,15 +356,24 @@ def view(jp: Any, query: dict[str, str]) -> dict[str, Any]:
         if r["auto_out"]:
             auto_out.append(c)
             continue
+        open_n += 1
+        if (r["fit"] or 0) >= 4:
+            high_fit_n += 1
+        if c["d_day"] is not None and 0 <= c["d_day"] <= 7:
+            deadline_soon_n += 1
         if cat and r["cat"] != cat or region and r["region"] != region or season and group_of(r["season"]) != season:
             continue
+        filtered_n += 1
         groups[group_of(r["season"])].append(c)
     exc = []
     for e in store.q("SELECT * FROM exclusions ORDER BY at DESC"):
         exc.append({"id": e["id"], "scope": e["scope"], "key": e["key"], "label": e["label"]})
+    board_counts = {k: len(v) for k, v in board.items()}
+    summary = {"open_n": open_n, "filtered_n": filtered_n, "high_fit_n": high_fit_n, "deadline_soon_n": deadline_soon_n,
+               "board_counts": board_counts, "board_total": sum(board_counts.values())}
     return {"groups": [{"label": k, "items": v} for k, v in groups.items()], "closed": closed, "auto_out": auto_out[:100],
             "auto_out_n": len(auto_out), "board": board, "exclusions": exc, "cats": companies.CATS,
-            "watch": watch_view(jp), "last": store.kv_get("collect_last", {})}
+            "watch": watch_view(jp), "last": store.kv_get("collect_last", {}), "summary": summary}
 
 
 def watch_view(jp: Any) -> list[dict[str, Any]]:
@@ -514,4 +535,4 @@ def deadlines_soon(store: Any, today: str, days: int = 7, limit: int = 5) -> lis
     rows = visible(store, rows)
     rank = {"interest": 0, "applied": 0, "doc_pass": 0, "interview": 0}
     rows.sort(key=lambda r: (rank.get(r["user_status"] or "", 1), r["deadline"]))
-    return rows[:limit]
+    return [{**r, "d_day": _dday_of(r.get("deadline"), today)} for r in rows[:limit]]

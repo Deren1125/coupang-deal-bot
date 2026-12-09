@@ -66,11 +66,22 @@ def changes(jp: Any) -> dict[str, Any]:
     return out
 
 
+def _jobs_summary(jp: Any, day: str) -> dict[str, int]:
+    rows = jp.store.q("SELECT id, company_id, cat, fit, deadline, user_status FROM jobs WHERE state='open' AND auto_out=0")
+    vis = jobs.visible(jp.store, rows)
+    high_fit = sum(1 for r in vis if int(r.get("fit") or 0) >= 4)
+    soon = sum(1 for r in vis if (d := jobs._dday_of(r.get("deadline"), day)) is not None and 0 <= d <= 7)
+    active = (jp.store.one("SELECT COUNT(*) n FROM jobs WHERE user_status IN ('interest','applied','doc_pass','interview','result')") or {}).get("n", 0)
+    return {"open_n": len(vis), "active_n": int(active), "high_fit_n": high_fit, "deadline_soon_n": soon}
+
+
 def view(jp: Any) -> dict[str, Any]:
     cfg = jp.cfg()
     day, _ = _day_bounds(jp)
     q = ctci.quota(jp) if ctci.load_index(jp) else None
+    code_sum = ({**q, "review_due": len(ctci.due_reviews(jp))} if q else None)
     return {"day": day, "discharge": {"date": cfg.discharge, "d": dday(cfg.discharge, day)},
             "window": next_window(list(cfg.apply_windows), day), "todo": checklist(jp),
             "deadlines": jobs.deadlines_soon(jp.store, day), "changes": changes(jp),
-            "code_week_left": q["week_left"] if q else None, "spend": jp.llm.view()}
+            "code_week_left": q["week_left"] if q else None, "code_summary": code_sum,
+            "jobs_summary": _jobs_summary(jp, day), "spend": jp.llm.view()}
