@@ -25,7 +25,12 @@ KST = ZoneInfo("Asia/Seoul")
 
 EXPECTED = [9, 8, 6, 12, 8, 10, 12, 14, 8, 11, 6, 11, 8, 7, 7, 26, 26]  # 장별 문제 수 (합 189)
 CODE_CH = {1, 2, 3, 4, 5, 8, 10, 16, 17}
-ORDER = [1, 2, 3, 4, 8, 10, 5, 16, 17]
+ORDER = [1, 2, 3, 10, 4, 8, 5, 16, 17]  # 선이수 순: 배열→연결리스트→스택/큐→정렬·이진탐색→트리·그래프→재귀·DP→비트→중급→고급
+EXPLAIN_ORDER = [6, 7, 11, 14, 12, 13, 15, 9]  # 쉬운 논리·OOP → 테스팅 → DB → 언어 → 스레드 → 종합 시스템 설계
+EXPLAIN_MIN_CODE_SOLVED = 3  # 첫 시작 직후 1장 기초를 최소 3문제 익힌 뒤 수·토 설명 문제 해금
+EXPLAIN_PREREQ_CH: dict[int, tuple[int, ...]] = {
+    6: (), 7: (), 11: (1,), 12: (2,), 13: (2,), 14: (4,), 15: (3,), 9: (4,),
+}
 EXPLAIN_PER_WEEK = 2
 INTERVALS = [1, 3, 7, 21]
 QID_RE = re.compile(r"^(\d{1,2})\.(\d{1,2})$")
@@ -236,10 +241,14 @@ CH_KO = {
 }
 
 STAGES = (
-    {"key": "beginner", "label": "1단계 · 기초 자료구조", "level": "★☆☆ 입문", "desc": "코딩 테스트의 뼈대가 되는 기본 자료구조부터 차례대로 다져요.", "chapters": [1, 2, 3]},
-    {"key": "core", "label": "2단계 · 핵심 알고리즘", "level": "★★☆ 핵심", "desc": "면접 단골 유형(트리·그래프·재귀·DP·정렬·비트)을 집중 연습해요.", "chapters": [4, 8, 10, 5]},
-    {"key": "advanced", "label": "3단계 · 실전 심화", "level": "★★★ 심화", "desc": "여러 개념을 섞어 푸는 중급·고급 실전 문제로 마무리해요.", "chapters": [16, 17]},
-    {"key": "concept", "label": "보너스 · CS·설계 (수·토)", "level": "개념·설명", "desc": "수요일·토요일에 주 2문제씩 자동으로 섞이는 설계·CS 이론 장이에요.", "chapters": [6, 7, 9, 11, 12, 13, 14, 15]},
+    {"key": "beginner", "label": "1단계 · 기초 자료구조", "level": "★☆☆ 입문",
+     "desc": "배열·문자열 → 연결 리스트 → 스택·큐 순으로 기초를 먼저 탄탄히 다져요.", "chapters": [1, 2, 3]},
+    {"key": "core", "label": "2단계 · 정렬·탐색·트리·DP", "level": "★★☆ 핵심",
+     "desc": "정렬·이진탐색(10장)을 먼저 익힌 뒤 트리·그래프(4장) → 재귀·DP(8장) → 비트(5장)로 이어져요.", "chapters": [10, 4, 8, 5]},
+    {"key": "concept", "label": "3단계 · 논리·CS·시스템 설계", "level": "★★☆ 개념·설계",
+     "desc": "기초를 익힌 뒤 수·토요일마다 선이수가 충족된 개념·설계 장부터 차례대로 섞여요.", "chapters": [6, 7, 11, 14, 12, 13, 15, 9]},
+    {"key": "advanced", "label": "4단계 · 실전 종합 심화", "level": "★★★ 실전",
+     "desc": "앞 단계의 모든 도구를 조합해 실전 중급(16장)·고급(17장)으로 마무리해요.", "chapters": [16, 17]},
 )
 CH_STAGE = {ch: s for s in STAGES for ch in s["chapters"]}
 CURRICULUM_ORDER = [ch for s in STAGES for ch in s["chapters"]]
@@ -361,20 +370,35 @@ def quota(jp: Any) -> dict[str, Any]:
             "streak": _streak_days(prog, t)}
 
 
+def _chapter_solved_done(idx: list[dict[str, Any]], prog: dict[str, dict[str, Any]], ch: int) -> bool:
+    rows = [r for r in idx if r["ch"] == ch]
+    return bool(rows) and all((prog.get(r["qid"]) or {}).get("state") == "solved" for r in rows)
+
+
 def next_new(jp: Any, n: int) -> list[dict[str, Any]]:
     idx = load_index(jp)
     prog = progress_map(jp)
     open_ = [r for r in idx if (prog.get(r["qid"]) or {}).get("state") != "solved"]
     code = sorted((r for r in open_ if r["ch"] in CODE_CH), key=lambda r: (ORDER.index(r["ch"]) if r["ch"] in ORDER else 99, qsort(r["qid"])[1]))
-    explain = sorted((r for r in open_ if r["ch"] not in CODE_CH), key=lambda r: qsort(r["qid"]))
+    ex_pos = {ch: i for i, ch in enumerate(EXPLAIN_ORDER)}
+    explain_all = sorted((r for r in open_ if r["ch"] not in CODE_CH), key=lambda r: (ex_pos.get(r["ch"], 99), qsort(r["qid"])[1]))
+    code_solved_n = sum(1 for r in idx if r["ch"] in CODE_CH and (prog.get(r["qid"]) or {}).get("state") == "solved")
+    # 선이수 게이트: 기초 코드 문제를 최소 3개 이상 푼 뒤 + 해당 장의 선수 코드 장을 끝낸 설명 문제만 추천 (단, 코드 문제를 다 풀었으면 남은 설명 문제 모두 개방)
+    explain = [
+        r for r in explain_all
+        if not code or (code_solved_n >= EXPLAIN_MIN_CODE_SOLVED and all(_chapter_solved_done(idx, prog, req) for req in EXPLAIN_PREREQ_CH.get(r["ch"], ())))
+    ]
     t = today(jp)
     ws = datetime(*(t - timedelta(days=t.weekday())).timetuple()[:3], tzinfo=KST).timestamp()
     ex_done = sum(1 for qid, r in prog.items() if r.get("state") == "solved" and float(r.get("solved_at") or 0) >= ws
                   and qsort(qid)[0] not in CODE_CH)
     out = []
-    if explain and ex_done < EXPLAIN_PER_WEEK and t.weekday() in (2, 5):  # 수·토에 설명 문제 하나씩
+    if explain and ex_done < EXPLAIN_PER_WEEK and t.weekday() in (2, 5):  # 수·토에 선이수 충족 설명 문제 하나씩
         out.append(explain[0])
     out += code[:max(0, n - len(out))]
+    if len(out) < n and not code:
+        picked = {r["qid"] for r in out}
+        out += [r for r in explain_all if r["qid"] not in picked][:n - len(out)]
     return out[:n]
 
 
@@ -571,7 +595,7 @@ def today_view(jp: Any) -> dict[str, Any]:
         reviews.append({**r, "ch_title_ko": CH_KO.get(r["ch"], ""), "stage_label": st["label"], "level": st["level"]})
     stages = [{"key": s["key"], "label": s["label"], "level": s["level"], "desc": s["desc"], "chapters": list(s["chapters"])} for s in STAGES]
     return {"ready": True, "quota": qt, "new": new, "reviews": reviews, "chapters": chapters, "stages": stages,
-            "theory_progress": ctci_theory.progress_summary(jp), "theory_zero_done": "0" in dm,
+            "theory_progress": ctci_theory.progress_summary(jp), "theory_python_done": "-1" in dm, "theory_zero_done": "0" in dm,
             "service_mode": bool(jp.store.kv_get("service_mode", False)), "sandbox": {"mode": jp.sandbox.mode(), "strong": jp.sandbox.strong()}}
 
 

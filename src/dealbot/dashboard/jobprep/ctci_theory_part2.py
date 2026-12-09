@@ -7,15 +7,19 @@ from typing import Any
 CHAPTERS_PART2: dict[int, dict[str, Any]] = {
     9: {
         "ch": 9,
+        "code_label": "9장",
+        "stage": "concept",
         "title_ko": "시스템 설계와 확장성",
         "title_en": "System Design and Scalability",
         "est_min": 25,
-        "level": "개념·설계",
-        "prereq": ["0장 Big-O", "1장 해시 테이블", "4장 트리·그래프"],
-        "summary": "수백만~수억 명이 동시에 쓰는 서비스를 어떻게 나누고 확장할지 설계하는 장입니다. 정답을 외우기보다 요구사항 파악 → 병목 찾기 → 단계적 확장 흐름이 핵심입니다.",
+        "level": "★★☆ 개념·설계",
+        "prereq": ["1장 해시 테이블", "4장 트리·그래프", "14장 DB", "15장 스레드·락"],
+        "prereq_chs": [1, 4, 14, 15],
+        "summary": "수백만~수억 명이 동시에 쓰는 서비스를 어떻게 나누고 확장할지 설계하는 종합 장입니다. 해시·DB·스레드를 먼저 익힌 뒤 보면 모든 부품이 하나로 연결됩니다.",
         "sections": [
             {
                 "title": "1. 면접에서 통하는 시스템 설계 5단계",
+                "analogy": "작은 동네 김밥집(서버 1대)이 전국 프랜차이즈(서버 1,000대)로 커질 때 주방·주문대·냉장고를 어떻게 쪼갤지 설계하는 거예요.",
                 "body": "바로 DB나 서버 그림부터 그리면 안 됩니다.\n"
                         "① 범위·요구사항 확정: 누가 쓰고 핵심 기능 2~3개는 무엇인지, 읽기/쓰기 비율과 지연 목표(ms)를 묻습니다.\n"
                         "② 대략적 규모 추정: 일일 사용자(DAU), 초당 요청 수(QPS), 저장 용량을 거칠게 계산합니다.\n"
@@ -32,23 +36,31 @@ CHAPTERS_PART2: dict[int, dict[str, Any]] = {
                            "         [Redis Cache]  [Message Queue] -> [Worker]\n"
                            "               \\                        /\n"
                            "                +------> [DB Primary] -+-> [Read Replicas]",
+                "walkthrough": "규모 추정 손풀이: 단축 URL(bit.ly) 서비스\n"
+                               "1) 하루 새 URL 1,000만 건 -> 쓰기 QPS = 10^7 / 10^5 = 100 QPS\n"
+                               "2) 읽기:쓰기 = 100:1 -> 읽기 QPS = 10,000 QPS (캐시 필수!)\n"
+                               "3) 1건 500B × 하루 1,000만 = 5GB/일 -> 5년 약 9TB (샤딩 고려)",
             },
             {
                 "title": "2. 수직 확장 vs 수평 확장 & 핵심 부품 5가지",
+                "analogy": "수직 확장은 '요리사 1명을 초인으로 키우기', 수평 확장은 '똑같은 레시피를 가진 요리사 10명을 채용하고 주문 분배원(로드밸런서)을 두는 것'이에요.",
                 "body": "• 수직 확장(Scale-up): 서버 CPU/RAM을 키움. 간단하지만 한계와 단일 장애점이 있습니다.\n"
                         "• 수평 확장(Scale-out): 서버 대수를 늘림. 앱 서버를 무상태(Stateless)로 만들어야 자유롭게 늘릴 수 있습니다.\n"
                         "• 로드밸런서(LB): 트래픽을 여러 서버에 분산 + 죽은 서버 자동 제외(Health Check).\n"
                         "• 캐시(Redis/Memcached): DB 앞단에서 자주 읽히는 데이터를 메모리에 저장(Cache-Aside 패턴). 읽기 병목 해결의 1순위입니다.\n"
                         "• 메시지 큐(Kafka/RabbitMQ): 무거운 작업(알림, 영상 처리, 피드 전파)을 비동기로 넘겨 응답 속도를 지킵니다.",
                 "diagram": None,
+                "walkthrough": None,
             },
             {
                 "title": "3. 데이터베이스 확장: 복제(Replication)와 샤딩(Sharding)",
+                "analogy": "복제는 '도서관 인기 책을 10권 복사해 두기(읽기 분산)', 샤딩은 'ㄱ~ㅅ 책은 1층, ㅇ~ㅎ 책은 2층 도서관으로 나누기(저장 분산)'예요.",
                 "body": "• 읽기 복제(Read Replica): 쓰기는 Primary(Master), 읽기는 여러 Replica로 분산합니다. 읽기 비율이 높은 서비스에 가장 먼저 씁니다.\n"
                         "• 샤딩(Sharding): 데이터가 한 DB에 안 들어가면 user_id 해시나 지역 기준으로 여러 DB에 수평 분할합니다.\n"
                         "• 일관된 해싱(Consistent Hashing): 서버가 추가/제거될 때 키 전체가 아닌 일부(1/N)만 재배치되게 하는 링(Ring) 구조입니다.\n"
                         "• CAP 정리: 네트워크 분할(P)이 생길 때 강한 일관성(C, 금융/재고)과 가용성(A, SNS/피드) 중 서비스 성격에 맞춰 선택합니다.",
                 "diagram": None,
+                "walkthrough": None,
             },
         ],
         "complexity": [
@@ -98,15 +110,19 @@ CHAPTERS_PART2: dict[int, dict[str, Any]] = {
     },
     10: {
         "ch": 10,
+        "code_label": "10장",
+        "stage": "core",
         "title_ko": "정렬과 탐색",
         "title_en": "Sorting and Searching",
-        "est_min": 20,
+        "est_min": 25,
         "level": "★★☆ 핵심",
-        "prereq": ["0장 Big-O", "1장 배열·문자열", "8장 재귀"],
-        "summary": "데이터를 가지런히 줄 세우는 정렬(O(N log N))과 정렬된 데이터에서 절반씩 버리며 찾는 이진 탐색(O(log N))을 정복합니다. 실전 면접에서 가장 자주 쓰이는 최적화 무기입니다.",
+        "prereq": ["기초 2. Big-O", "1장 배열과 문자열"],
+        "prereq_chs": [0, 1],
+        "summary": "2단계의 첫 장! 배열을 정렬하는 원리(O(N log N))와 절반씩 버리며 찾는 이진 탐색(O(log N))을 여기서 먼저 익히면, 바로 다음 4장(이진 탐색 트리)과 8장(분할 정복·DP)이 훨씬 쉬워집니다.",
         "sections": [
             {
                 "title": "1. 핵심 정렬 3대장: 병합·퀵·계수 정렬",
+                "analogy": "병합 정렬은 '카드 뭉치를 반씩 계속 쪼개서 1장짜리로 만든 뒤, 정렬하며 합쳐 올라오는 것', 퀵 정렬은 '기준 키(피벗) 1명을 뽑아 작은 사람 왼쪽·큰 사람 오른쪽으로 줄 세우는 것'이에요.",
                 "body": "• 병합 정렬(Merge Sort): 반으로 계속 쪼갠 뒤 정렬하며 합칩니다. 항상 O(N log N)이고 안정 정렬(같은 값 순서 유지)이지만, O(N) 추가 메모리가 필요합니다.\n"
                         "• 퀵 정렬(Quick Sort): 피벗(Pivot)을 기준으로 작은 값/큰 값을 나눕니다. 평균 O(N log N), 제자리(In-place, O(log N) 스택)라 캐시 효율이 좋지만 피벗을 잘못 고르면 최악 O(N²).\n"
                         "• 계수/기수 정렬(Counting/Radix Sort): 값의 범위 K가 작거나 자릿수가 고정이면 비교 없이 O(N + K)로 선형 시간 정렬이 가능합니다.\n"
@@ -119,9 +135,16 @@ CHAPTERS_PART2: dict[int, dict[str, Any]] = {
                            "[27, 38]   [3, 43]  <- 정렬하며 병합\n"
                            "       \\     /\n"
                            "   [3, 27, 38, 43]",
+                "walkthrough": "두 정렬 배열 병합(제자리) 손풀이: A = [1, 5, 9, 0, 0], B = [2, 6]\n"
+                               "앞에서 채우면 A의 5, 9를 덮어써버림! -> **뒤에서부터** 큰 값 채우기:\n"
+                               "1) 9 vs 6 -> 끝칸(idx 4)에 9\n"
+                               "2) 5 vs 6 -> idx 3에 6\n"
+                               "3) 5 vs 2 -> idx 2에 5\n"
+                               "4) 1 vs 2 -> idx 1에 2 -> 결과 [1, 2, 5, 6, 9]!",
             },
             {
                 "title": "2. 이진 탐색(Binary Search) — 절반씩 버리는 마법",
+                "analogy": "1~100 업다운(Up/Down) 숫자 맞추기 게임에서 매번 딱 가운데(50 → 75 → 63...)를 부르는 것과 똑같아요!",
                 "body": "정렬된 배열에서 매 단계마다 탐색 범위를 절반으로 줄이므로 100만 개 데이터도 단 20번 비교 안에 찾습니다.\n"
                         "단순 값 찾기뿐 아니라 '조건을 만족하는 최솟값/최댓값 찾기(매개변수 탐색, Parametric Search)'와 '회전된 정렬 배열(Rotated Sorted Array)' 탐색으로 자주 확장됩니다.\n"
                         "핵심은 루프 불변식(Invariant): `lo`와 `hi`의 포함 범위를 `[lo, hi]`(닫힌 구간)로 할지 `[lo, hi)`(반열린 구간)로 할지 하나로 고정하는 것입니다.",
@@ -129,12 +152,15 @@ CHAPTERS_PART2: dict[int, dict[str, Any]] = {
                            "Step 1: lo=0, hi=6 -> mid=3 (12 < 16) -> lo = mid + 1 = 4\n"
                            "Step 2: lo=4, hi=6 -> mid=5 (23 > 16) -> hi = mid - 1 = 4\n"
                            "Step 3: lo=4, hi=4 -> mid=4 (16 == 16) -> 찾음!",
+                "walkthrough": None,
             },
             {
-                "title": "3. 투 포인터 병합 & 정렬 전처리 사고법",
+                "title": "3. 정렬 전처리 사고법",
+                "analogy": "어지럽게 흩어진 서류에서 중복을 찾기 전에 먼저 가나다순으로 한 번 정리해 두면, 같은 서류가 바로 옆에 붙어서 한 번에 보이는 원리예요.",
                 "body": "문제가 O(N²)처럼 보일 때 '먼저 정렬하면 O(N log N)으로 풀리지 않을까?'를 떠올려 보세요.\n"
-                        "• 중복 제거, 아나그램 그룹핑, 두 수의 합(Two Sum), 구간 합치기(Merge Intervals), 두 정렬 배열 합치기(뒤에서부터 채우기!)가 대표적입니다.",
+                        "• 중복 제거, 아나그램 그룹핑, 두 수의 합(Two Sum), 구간 합치기(Merge Intervals), 두 정렬 배열 합치기가 대표적입니다.",
                 "diagram": None,
+                "walkthrough": None,
             },
         ],
         "complexity": [
@@ -202,15 +228,19 @@ CHAPTERS_PART2: dict[int, dict[str, Any]] = {
     },
     11: {
         "ch": 11,
+        "code_label": "11장",
+        "stage": "concept",
         "title_ko": "테스팅",
         "title_en": "Testing",
-        "est_min": 12,
-        "level": "개념·설명",
-        "prereq": ["0장 Big-O"],
+        "est_min": 15,
+        "level": "★★☆ 개념·설계",
+        "prereq": ["1~3장 기초 자료구조", "7장 객체지향 설계"],
+        "prereq_chs": [1, 7],
         "summary": "코드를 잘 짜는 것만큼 중요한 '어떻게 검증할 것인가'를 다룹니다. 면접관이 테스트 질문을 할 때 체계적인 4축 프레임워크로 답하면 점수가 크게 올라갑니다.",
         "sections": [
             {
                 "title": "1. 테스트 케이스 설계 4축 (면접 답변 공식)",
+                "analogy": "자동차 출고 전에 ① 일반 도로 주행(정상) → ② 영하 30도/급경사(경계) → ③ 잘못된 연료 주입(오류) → ④ 10만km 연속 주행(부하) 4단계로 검사하는 것과 같아요.",
                 "body": "무엇을 테스트하라고 물으면 즉흥적으로 말하지 말고 4가지 축으로 나눠 답하세요.\n"
                         "① 정상 동작(Normal/Happy Path): 일반적인 입력과 기대 결과.\n"
                         "② 극단·경계값(Edge/Boundary): 빈 값(None, '', []), 0, 음수, 최댓값(INT_MAX), 원소 1개, 중복.\n"
@@ -263,15 +293,19 @@ CHAPTERS_PART2: dict[int, dict[str, Any]] = {
     },
     12: {
         "ch": 12,
+        "code_label": "12장",
+        "stage": "concept",
         "title_ko": "C와 C++ 핵심",
         "title_en": "C and C++",
-        "est_min": 18,
-        "level": "개념·설명",
-        "prereq": ["1장 배열·문자열", "2장 연결 리스트"],
+        "est_min": 20,
+        "level": "★★☆ 개념·설계",
+        "prereq": ["1장 배열·문자열", "2장 연결 리스트", "7장 객체지향"],
+        "prereq_chs": [1, 2, 7],
         "summary": "메모리를 직접 다루는 C/C++의 핵심 개념(포인터·참조·스택/힙·가상 함수·스마트 포인터·얕은/깊은 복사)을 면접 출제 포인트 중심으로 정리합니다.",
         "sections": [
             {
                 "title": "1. 포인터(Pointer) vs 참조(Reference) & 메모리 영역",
+                "analogy": "포인터는 '집 주소가 적힌 메모지(다른 집 주소로 고쳐 쓸 수 있음)', 참조는 '그 사람 자체의 별명(태어날 때부터 한 사람에게만 고정)'이에요.",
                 "body": "• 포인터(`int* p`): 주소를 담는 변수. `nullptr` 가능, 가리키는 대상 변경 가능, 포인터 연산 가능.\n"
                         "• 참조(`int& r`): 기존 변수의 별명(Alias). 선언 시 반드시 초기화해야 하며, null 불가·재바인딩 불가.\n"
                         "• 스택(Stack): 지역 변수·함수 호출 프레임 저장. 빠르고 함수 종료 시 자동 해제.\n"
@@ -339,15 +373,19 @@ CHAPTERS_PART2: dict[int, dict[str, Any]] = {
     },
     13: {
         "ch": 13,
+        "code_label": "13장",
+        "stage": "concept",
         "title_ko": "자바(Java) 핵심",
         "title_en": "Java",
-        "est_min": 15,
-        "level": "개념·설명",
-        "prereq": ["7장 객체지향 설계"],
+        "est_min": 18,
+        "level": "★★☆ 개념·설계",
+        "prereq": ["7장 객체지향 설계", "12장 C/C++ 비교"],
+        "prereq_chs": [7, 12],
         "summary": "자바 면접의 단골 주제인 JVM·가비지 컬렉션·오버로딩 vs 오버라이딩·추상 클래스 vs 인터페이스·제네릭·람다/스트림을 한 번에 정리합니다.",
         "sections": [
             {
                 "title": "1. 오버로딩 vs 오버라이딩 & final / finally / finalize",
+                "analogy": "오버로딩은 '같은 이름의 메뉴판(재료가 다름: 김치찌개 소/대)', 오버라이딩은 '부모 레시피를 자식이 자기 스타일로 덮어쓰기'예요.",
                 "body": "• 오버로딩(Overloading): 같은 클래스 안에서 **메서드 이름은 같고 매개변수(개수·타입)가 다름** (컴파일 타임 결정).\n"
                         "• 오버라이딩(Overriding): 자식 클래스가 부모 메서드를 **같은 시그니처로 재정의** (런타임 동적 바인딩).\n"
                         "• `final`: 변수(재할당 불가), 메서드(오버라이딩 불가), 클래스(상속 불가).\n"
@@ -403,15 +441,19 @@ CHAPTERS_PART2: dict[int, dict[str, Any]] = {
     },
     14: {
         "ch": 14,
+        "code_label": "14장",
+        "stage": "concept",
         "title_ko": "데이터베이스",
         "title_en": "Databases",
-        "est_min": 20,
-        "level": "개념·설명",
-        "prereq": ["0장 Big-O", "4장 트리"],
+        "est_min": 22,
+        "level": "★★☆ 개념·설계",
+        "prereq": ["기초 2. Big-O", "4장 트리(B+Tree 인덱스)"],
+        "prereq_chs": [0, 4],
         "summary": "SQL 실전 쿼리(JOIN·GROUP BY·HAVING)부터 스키마 정규화, B+Tree 인덱스, 트랜잭션 ACID까지 백엔드·데이터 직무 면접 필수 DB 이론을 정리합니다.",
         "sections": [
             {
                 "title": "1. SQL JOIN 4종과 GROUP BY / HAVING",
+                "analogy": "INNER JOIN은 '양쪽 명단에 다 있는 사람만', LEFT JOIN은 '왼쪽 반 학생 전원 출석부(숙제 안 낸 학생은 빈칸 NULL)'예요.",
                 "body": "• `INNER JOIN`: 양쪽 테이블 모두 일치하는 행만 반환.\n"
                         "• `LEFT JOIN`: 왼쪽 테이블의 모든 행을 살리고, 오른쪽에 매칭이 없으면 `NULL`로 채움('주문 없는 고객 찾기' 단골!).\n"
                         "• `WHERE` vs `HAVING`: `WHERE`는 그룹화 **전** 개별 행 필터링, `HAVING`은 `GROUP BY` **후** 집계 결과(`COUNT(*) > 1`) 필터링.\n"
@@ -477,15 +519,19 @@ CHAPTERS_PART2: dict[int, dict[str, Any]] = {
     },
     15: {
         "ch": 15,
+        "code_label": "15장",
+        "stage": "concept",
         "title_ko": "스레드와 락",
         "title_en": "Threads and Locks",
-        "est_min": 20,
-        "level": "개념·설명",
-        "prereq": ["0장 Big-O", "3장 스택·큐"],
+        "est_min": 22,
+        "level": "★★☆ 개념·설계",
+        "prereq": ["3장 스택·큐", "14장 트랜잭션·락"],
+        "prereq_chs": [3, 14],
         "summary": "여러 작업이 동시에 실행될 때 생기는 경쟁 조건, 데드락(교착 상태), 동기화 도구(뮤텍스·세마포어)를 명확히 정리합니다.",
         "sections": [
             {
                 "title": "1. 프로세스 vs 스레드",
+                "analogy": "프로세스는 '각자 독립된 집', 스레드는 '같은 집(힙 메모리 공유) 안에서 각자 자기 방(스택)을 쓰며 같이 일하는 가족들'이에요.",
                 "body": "• 프로세스(Process): OS에서 독립된 메모리 공간(Code/Data/Heap/Stack)을 할당받아 실행되는 프로그램. 프로세스 간 통신(IPC)은 비용이 큽니다.\n"
                         "• 스레드(Thread): 한 프로세스 안에서 **Code·Data·Heap은 공유**하고 **Stack과 레지스터만 따로** 갖는 실행 흐름입니다. 생성·전환이 가볍지만, 공유 메모리를 동시에 건드리면 데이터가 망가집니다(Race Condition).",
                 "diagram": "Process\n"
@@ -566,15 +612,19 @@ CHAPTERS_PART2: dict[int, dict[str, Any]] = {
     },
     16: {
         "ch": 16,
+        "code_label": "16장",
+        "stage": "advanced",
         "title_ko": "실전 중급 패턴",
         "title_en": "Moderate",
-        "est_min": 18,
-        "level": "★★★ 심화",
-        "prereq": ["1~4장 기초·핵심", "8장 DP", "10장 정렬·탐색"],
+        "est_min": 22,
+        "level": "★★★ 실전",
+        "prereq": ["1~3장 기초", "10장 정렬·탐색", "4장 트리·그래프", "8장 DP"],
+        "prereq_chs": [1, 4, 8, 10],
         "summary": "유형이 미리 알려지지 않은 실전 중급 문제(26문제)를 푸는 사고 도구를 정리합니다. '브루트포스 → 병목 찾기 → 자료구조/정렬/수학으로 깎기(BUD 전략)'가 핵심입니다.",
         "sections": [
             {
                 "title": "1. 막힐 때 꺼내는 BUD 최적화 3원칙",
+                "analogy": "요리 시간을 줄이려면 ① 제일 오래 걸리는 찌개 끓이기(병목 B)부터 줄이고, ② 쓸데없는 동작(U)과 ③ 똑같은 재료 두 번 썰기(D)를 없애는 거예요.",
                 "body": "먼저 가장 단순한 무식한 풀이(Brute Force)를 1분 안에 말한 뒤, 아래 3가지를 지워나갑니다.\n"
                         "• **B (Bottleneck · 병목)**: 전체 시간 복잡도를 잡아먹는 가장 느린 부분. 보통 '검색 O(N)'을 해시 O(1)이나 이진 탐색 O(log N)으로 바꿉니다.\n"
                         "• **U (Unnecessary Work · 불필요한 계산)**: 끝까지 안 봐도 되는 가지치기, 수식으로 바로 구할 수 있는 값.\n"
@@ -639,15 +689,19 @@ CHAPTERS_PART2: dict[int, dict[str, Any]] = {
     },
     17: {
         "ch": 17,
+        "code_label": "17장",
+        "stage": "advanced",
         "title_ko": "실전 고급 패턴",
         "title_en": "Hard",
         "est_min": 25,
-        "level": "★★★ 심화",
-        "prereq": ["1~5장", "8장 DP", "10장 정렬·탐색", "16장 중급"],
+        "level": "★★★ 실전",
+        "prereq": ["16장 실전 중급", "4장 트리·그래프", "8장 DP"],
+        "prereq_chs": [4, 8, 16],
         "summary": "고급 알고리즘(26문제)에서 자주 등장하는 트라이(Trie), 힙 Top-K, 랜덤 샘플링(저수지 표집), 양방향 BFS, 대용량 외부 처리 패턴을 한 번에 정리합니다.",
         "sections": [
             {
                 "title": "1. 문자열 다중 검색의 왕: 트라이(Trie)",
+                "analogy": "트라이는 '휴대폰 검색창 자동완성 나무'예요. c → a를 치는 순간 cat, car, card가 같은 가지 아래 모여 있어 즉시 찾아냅니다.",
                 "body": "사전 속 수많은 단어에서 접두사(Prefix)나 여러 패턴을 동시에 찾을 때 씁니다. 각 노드가 문자 하나를 담고, 단어 끝 표시(`end=True`)를 둡니다.\n"
                         "긴 문서에서 짧은 단어 여러 개 찾기, 자동완성, 가장 긴 합성어 찾기 문제의 핵심 열쇠입니다.",
                 "diagram": "Trie ({'cat', 'car', 'dog'}):\n"

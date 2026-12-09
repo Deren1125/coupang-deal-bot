@@ -132,9 +132,12 @@ def test_weekly_quota(jp) -> None:  # type: ignore[no-untyped-def]
     assert q["weeks"] == 1 and q["per_week"] == 7
     ctci.mark_solved(jp, "1.1")
     assert ctci.quota(jp)["week_done"] == 1
-    assert [r["qid"] for r in ctci.next_new(jp, 2)] == ["6.1", "1.2"]  # 수요일: 설명 문제 하나 + 코드 장 순서
+    assert [r["qid"] for r in ctci.next_new(jp, 2)] == ["1.2", "1.3"]  # 첫 시작(코드 1개): 선이수 충족 전엔 1장 기초만
+    ctci.mark_solved(jp, "1.2")
+    ctci.mark_solved(jp, "1.3")
+    assert [r["qid"] for r in ctci.next_new(jp, 2)] == ["6.1", "2.1"]  # 수요일 + 코드 3개 달성: 6장 설명 문제 해금 + 2장
     jp.fake_clock.t += 86400  # 목요일
-    assert [r["qid"] for r in ctci.next_new(jp, 2)] == ["1.2", "1.3"]
+    assert [r["qid"] for r in ctci.next_new(jp, 2)] == ["2.1", "2.2"]
 
 
 def test_warmups_shown(jp) -> None:  # type: ignore[no-untyped-def]
@@ -266,33 +269,37 @@ def test_curriculum_stages_pct_streak_and_chapter_questions(jp) -> None:  # type
     assert qv["prev_qid"] == "1.1" and qv["next_qid"] == "1.3" and qv["ch_title_ko"] == "배열과 문자열"
 
 
-def test_theory_textbook_all_18_chapters_and_progress(jp) -> None:  # type: ignore[no-untyped-def]
+def test_theory_textbook_all_19_chapters_and_progress(jp) -> None:  # type: ignore[no-untyped-def]
     from dealbot.dashboard.jobprep import chat, ctci_theory
 
-    assert set(ctci_theory.THEORY) == set(range(18))
+    assert set(ctci_theory.THEORY) == set(range(-1, 18))
     for ch, t in ctci_theory.THEORY.items():
         assert t["ch"] == ch and t["title_ko"] and t["summary"]
         assert t["sections"] and t["complexity"] and t["patterns"] and t["pitfalls"] and t["checklist"]
+        assert any(s.get("analogy") for s in t["sections"]), f"ch {ch} missing analogy"
 
     lv = ctci_theory.list_view(jp)
-    assert lv["progress"] == {"done": 0, "total": 18, "pct": 0} and len(lv["chapters"]) == 18
-    assert lv["chapters"][0]["ch"] == 0
+    assert lv["progress"] == {"done": 0, "total": 19, "pct": 0} and len(lv["chapters"]) == 19
+    assert [c["ch"] for c in lv["chapters"][:6]] == [-1, 0, 1, 2, 3, 10]
+    assert len(lv["stages"]) == 5
 
-    res = ctci_theory.set_done(jp, {"ch": 0, "done": True})
+    res = ctci_theory.set_done(jp, {"ch": -1, "done": True})
     assert res["done"] is True and res["progress"]["done"] == 1
+    ctci_theory.set_done(jp, {"ch": 0, "done": True})
     ctci_theory.set_done(jp, {"ch": 1, "done": True})
 
     tv = ctci.today_view(jp)
-    assert tv["theory_zero_done"] is True and tv["theory_progress"]["done"] == 2
+    assert tv["theory_python_done"] is True and tv["theory_zero_done"] is True and tv["theory_progress"]["done"] == 3
     ch1 = next(c for c in tv["chapters"] if c["ch"] == 1)
     assert ch1["theory_done"] is True
 
     cv = ctci_theory.chapter_view(jp, 1)
     assert cv["done"] is True and cv["prev_ch"] == 0 and cv["next_ch"] == 2 and cv["first_qid"] == "1.1"
+    assert [p["ch"] for p in cv["prereq_items"]] == [-1, 0] and all(p["done"] for p in cv["prereq_items"])
     assert cv["book_ready"] is False and cv["book_excerpt"] is None
 
-    ctx = chat.context(jp, "code", "theory:1")
-    assert "배열과 문자열" in ctx
+    assert "파이썬" in chat.context(jp, "code", "theory:-1")
+    assert "배열과 문자열" in chat.context(jp, "code", "theory:1")
 
 
 def test_split_chapter_theories_and_book_excerpt(jp) -> None:  # type: ignore[no-untyped-def]

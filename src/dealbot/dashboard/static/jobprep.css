@@ -204,3 +204,11 @@ details.jp-card[open]>summary::after{transform:rotate(180deg)}
 .jp-selfchk input[type=checkbox]{margin-top:3px;width:18px;height:18px;flex:none}
 .jp-pitfall{padding:8px 12px;border-radius:10px;background:var(--or-soft);color:var(--text);font-size:13.5px;line-height:1.5;margin:6px 0}
 .jp-theory-link{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;margin:4px 0 8px;border-radius:10px;background:var(--ac-soft);color:var(--ac-ink);text-decoration:none;font-size:13.5px;font-weight:650}
+.jp-analogy{padding:10px 12px;border-radius:10px;background:var(--ac-soft);border-left:3px solid var(--ac);color:var(--text);font-size:13.5px;line-height:1.55;margin:6px 0 10px}
+.jp-analogy b{color:var(--ac-ink)}
+.jp-trace{padding:10px 12px;border-radius:10px;background:var(--gr-soft);border-left:3px solid var(--gr);font:13px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;word-break:break-word;margin:8px 0 2px;color:var(--text)}
+.jp-trace-h{font-family:inherit;font-size:12px;font-weight:750;color:var(--gr);margin-bottom:4px;display:block}
+.jp-prereq-row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:8px 0}
+.jp-prereq-chip{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:650;padding:4px 9px;border-radius:999px;text-decoration:none;background:var(--grey);color:var(--text);border:1px solid var(--line)}
+.jp-prereq-chip.done{background:var(--gr-soft);color:var(--gr);border-color:transparent}
+.jp-prereq-chip.need{background:var(--or-soft);color:var(--or);border-color:transparent}

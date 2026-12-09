@@ -39,9 +39,12 @@ def context(jp: Any, tab: str, ctx: str) -> str:
         from dealbot.dashboard.jobprep import ctci_theory
 
         ch_s = ctx.split(":", 1)[1]
-        t = ctci_theory.THEORY.get(int(ch_s)) if ch_s.isdigit() else None
+        try:
+            t = ctci_theory.THEORY.get(int(ch_s))
+        except ValueError:
+            t = None
         if t:
-            parts.append(f"[이론 교재 {t['ch']}장 {t['title_ko']} ({t['title_en']})] {t['summary']}")
+            parts.append(f"[이론 교재 {t.get('code_label', str(t['ch']) + '장')} {t['title_ko']} ({t['title_en']})] {t['summary']}")
             parts.append("[소단원] " + " / ".join(s["title"] for s in t["sections"]))
     elif tab == "code" and ctx:
         q = next((r for r in ctci.load_index(jp) if r["qid"] == ctx), None)

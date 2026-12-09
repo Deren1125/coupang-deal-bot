@@ -373,7 +373,7 @@ def register(web: Any, api: Any) -> Jobprep | None:
             m = re.fullmatch(r"code/q/(\d{1,2}\.\d{1,2})", rest)
             if m:
                 return j(200, ctci.q_view(jp, m.group(1)))
-            m = re.fullmatch(r"code/theory/(\d{1,2})", rest)
+            m = re.fullmatch(r"code/theory/(-?\d{1,2})", rest)
             if m:
                 return j(200, ctci_theory.chapter_view(jp, int(m.group(1))))
             m = re.fullmatch(r"pron/take/(\d{1,9})", rest)
