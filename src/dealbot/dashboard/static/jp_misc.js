@@ -320,13 +320,7 @@
         h('p', { cls: 'jp-sub', text: '빠른 일: ' + d.models.fast + ' · 깊은 일: ' + d.models.good + ' · 밤 사다리 준비 하루 $' + c.ladder_day + (s.claude.key ? '' : ' · API 키 없음') }),
         s.gemini.key === 'own' ? h('p', { cls: 'jp-sub', text: '무료 Gemini 키 사용 중 · 오늘 fast ' + s.gemini.fast + '/' + c.gemini_calls.fast + ' · good ' + s.gemini.good + '/' + c.gemini_calls.good }) : null));
 
-      // 2) 복무 중 모드 스위치
-      var svc = h('input', { type: 'checkbox', checked: d.service_mode, onchange: function (ev) { JP.api('code/mode', { service: ev.target.checked }).then(function () { JP.toast('학습 모드를 바꿨어요'); }, JP.fail); } });
-      box.appendChild(JP.card('코딩 학습 모드',
-        h('label', { cls: 'jp-row' }, svc, h('span', { text: '복무 중 모드 (개념 + 종이 풀이 · 자기 채점 위주)' })),
-        h('p', { cls: 'jp-sub', text: '코딩 탭 상단에서도 바로 전환할 수 있어요.' })));
-
-      // 3) 일정 · 지원 창
+      // 2) 일정 · 지원 창
       box.appendChild(JP.card('주요 일정 · 지원 창',
         (d.windows || []).map(function (w) { return h('div', { cls: 'jp-item', text: w.label + ': ' + w.start + ' ~ ' + w.end + (w.guess === '1' ? ' (추정)' : '') }); }),
         h('p', { cls: 'jp-sub', text: '전역 ' + d.discharge + ' · 코딩 목표 ' + d.book_finish_by + ' · 재수강 최고 학점 ' + d.retake_max })));

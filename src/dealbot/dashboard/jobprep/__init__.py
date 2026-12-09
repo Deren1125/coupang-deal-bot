@@ -213,7 +213,7 @@ class Jobprep:
                 "sources": self.store.kv_get("src_state", {}), "collect_last": self.store.kv_get("collect_last", {}),
                 "growth_last": self.store.kv_get("growth_last", {}), "speech_last": self.store.kv_get("speech_last", {}),
                 "cases_last": self.store.kv_get("cases_last", {}), "runs": self.store.kv_get("run_log", [])[:10],
-                "service_mode": bool(self.store.kv_get("service_mode", True)), "retake_max": c.retake_max_grade,
+                "service_mode": bool(self.store.kv_get("service_mode", False)), "retake_max": c.retake_max_grade,
                 "exclusions": jobs.view(self, {})["exclusions"], "busy": self.task_name if self.task is not None and not self.task.done() else "",
                 "caps": {"claude_month": c.claude_monthly_usd, "claude_day": c.claude_daily_usd, "ladder_day": c.ladder_prebuild_daily_usd,
                          "gemini_calls": dict(c.gemini_calls_per_day)},

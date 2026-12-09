@@ -533,7 +533,7 @@ def today_view(jp: Any) -> dict[str, Any]:
         reviews.append({**r, "ch_title_ko": CH_KO.get(r["ch"], ""), "stage_label": st["label"], "level": st["level"]})
     stages = [{"key": s["key"], "label": s["label"], "level": s["level"], "desc": s["desc"], "chapters": list(s["chapters"])} for s in STAGES]
     return {"ready": True, "quota": qt, "new": new, "reviews": reviews, "chapters": chapters, "stages": stages,
-            "service_mode": bool(jp.store.kv_get("service_mode", True)), "sandbox": {"mode": jp.sandbox.mode(), "strong": jp.sandbox.strong()}}
+            "service_mode": bool(jp.store.kv_get("service_mode", False)), "sandbox": {"mode": jp.sandbox.mode(), "strong": jp.sandbox.strong()}}
 
 
 def q_view(jp: Any, qid: str) -> dict[str, Any]:
@@ -550,7 +550,7 @@ def q_view(jp: Any, qid: str) -> dict[str, Any]:
     st = CH_STAGE.get(q["ch"], STAGES[-1])
     rev = jp.store.one("SELECT due, n FROM reviews WHERE qid=?", (qid,))
     meta = {"prev_qid": prev_qid, "next_qid": next_qid, "ch_title_ko": CH_KO.get(q["ch"], ""),
-            "stage_label": st["label"], "level": st["level"], "service_mode": bool(jp.store.kv_get("service_mode", True)),
+            "stage_label": st["label"], "level": st["level"], "service_mode": bool(jp.store.kv_get("service_mode", False)),
             "review": {"due": rev["due"], "n": int(rev["n"])} if rev else None}
     text = load_text(jp, qid)
     lad = ladder(jp, qid)

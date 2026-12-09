@@ -1,4 +1,4 @@
-/* 취준 코딩 — CtCI 189문제 완주 코스 · 난이도별 커리큘럼 로드맵 · 오늘 학습 큐 · 6단계 사다리 · 복무 중/실전 모드.
+/* 취준 코딩 — CtCI 189문제 완주 코스 · 난이도별 커리큘럼 로드맵 · 오늘 학습 큐 · 6단계 사다리 · 코드 채점 & 자기 채점.
    책 글은 이 파일에 없다 (로그인 아래 API 로만 · no-store). */
 (function () {
   'use strict';
@@ -49,24 +49,10 @@
           JP.stat('오늘 / 이번 주', todayDone + '/' + perDay, '이번 주 ' + (q.week_done || 0) + '/' + (q.per_week || 0), null, todayDone >= perDay ? 'gr' : 'ac'),
           JP.stat('연속 학습', streak ? streak + '일 연속' : '0일', streak ? '페이스 유지 중!' : '오늘 1문제부터 시작', null, streak >= 3 ? 'gr' : '')));
 
-      // 학습 모드 세그먼트 (복무 중 vs 실전 코딩)
-      var modeSeg = h('div', { cls: 'jp-seg' },
-        h('button', { type: 'button', 'aria-pressed': d.service_mode ? 'true' : 'false', text: '복무 중 모드 (종이·자기채점)', onclick: function () {
-          if (d.service_mode) return;
-          JP.api('code/mode', { service: true }).then(function () { JP.toast('복무 중 모드로 바꿨어요'); home(box); }, JP.fail);
-        } }),
-        h('button', { type: 'button', 'aria-pressed': d.service_mode ? 'false' : 'true', text: '실전 코딩 모드 (직접 채점)', onclick: function () {
-          if (!d.service_mode) return;
-          JP.api('code/mode', { service: false }).then(function () { JP.toast('실전 코딩 모드로 바꿨어요'); home(box); }, JP.fail);
-        } }));
-      hero.appendChild(modeSeg);
-      hero.appendChild(h('p', { cls: 'jp-sub', text: d.service_mode
-        ? '지금은 복무 중 모드예요: 개념을 읽고 종이·머릿속으로 푼 뒤 "풀었음/막힘"을 눌러 진도와 복습을 기록해요.'
-        : '지금은 실전 코딩 모드예요: 파이썬 코드를 직접 적고 테스트 케이스로 자동 채점받아요.' }));
-      if (d.sandbox && !d.sandbox.strong && !d.service_mode) {
+      if (d.sandbox && !d.sandbox.strong) {
         hero.appendChild(h('p', { cls: 'jp-warn', text: d.sandbox.mode === 'rlimit'
-          ? '코드 실행 격리가 약한 상태(rlimit 시험 설정)예요.'
-          : '서버 격리를 쓸 수 없어 자동 채점이 멈춰 있어요 — 복무 중(자기 채점) 모드를 권장해요.' }));
+          ? '코드 실행 격리가 시험 설정(rlimit) 상태예요.'
+          : '서버 자동 채점이 잠시 꺼져 있어, 문제 아래 "풀었음 / 막힘" 자기 채점으로 기록할 수 있어요.' }));
       }
       box.appendChild(hero);
 
@@ -283,10 +269,6 @@
         } });
       })));
 
-      if (d.service_mode) {
-        box.appendChild(h('div', { cls: 'jp-info-banner', text: '복무 중 모드예요 — ① 개념을 읽고 종이나 머릿속으로 아이디어를 정리한 뒤, 막히면 ④ 힌트를 하나씩 열고 맨 아래에서 "풀었음 / 막힘"을 기록하세요.' }));
-      }
-
       // ① 개념
       var cCard = h('details', { cls: 'card jp-card', id: 's-concept', open: true }, h('summary', { text: '① 핵심 개념 이해하기' }), para(d.concept));
       box.appendChild(cCard);
@@ -296,12 +278,12 @@
         var wbox = h('details', { cls: 'card jp-card', id: 's-warm' },
           h('summary', { text: '② 몸풀기 연습 (' + Math.min(shown, ws.length) + '개 추천' + (ws.length > shown ? ' · 추가 ' + (ws.length - shown) : '') + ')' }));
         ws.forEach(function (w, i) {
-          var el = item(qid, 'w' + i, w, false, d.service_mode);
+          var el = item(qid, 'w' + i, w, false);
           if (i >= shown) { wbox.appendChild(h('details', null, h('summary', { text: '추가 몸풀기 보기' }), el)); }
           else wbox.appendChild(el);
         });
         box.appendChild(wbox);
-        var bCard = JP.card('③ 책 본문제 풀기', item(qid, 'book', d.book, !d.tests_ready, d.service_mode));
+        var bCard = JP.card('③ 책 본문제 풀기', item(qid, 'book', d.book, !d.tests_ready));
         bCard.id = 's-book';
         box.appendChild(bCard);
       } else {
@@ -368,8 +350,8 @@
       }
 
       // 자기 채점 / 완료 기록 카드
-      box.appendChild(JP.card(d.service_mode ? '풀이 완료 기록 (복무 중 · 자기 채점)' : '직접 완료 / 막힘 표시',
-        h('p', { cls: 'jp-sub', text: '"풀었음"을 누르면 진도에 반영되고 1·3·7·21일 간격 복습이 자동 예약돼요.' }),
+      box.appendChild(JP.card('완료 · 막힘 직접 기록 (자기 채점)',
+        h('p', { cls: 'jp-sub', text: '코드 채점을 통과하면 자동 완료되며, 눈·종이로 풀었을 때도 아래 버튼으로 진도와 1·3·7·21일 복습을 바로 기록할 수 있어요.' }),
         h('div', { cls: 'jp-row' },
           JP.btn('✓ 풀었음 (복습 예약)', function () {
             JP.api('code/self', { qid: qid, result: 'solved' }).then(function () {
@@ -387,7 +369,7 @@
     }, function (e) { JP.busy(box, e.message); });
   }
 
-  function item(qid, key, it, selfOnly, serviceMode) {
+  function item(qid, key, it, selfOnly) {
     var el = h('div', { cls: 'jp-item' });
     if (key !== 'book') el.appendChild(h('b', { text: it.title }));
     if (it.statement) el.appendChild(para(it.statement));
@@ -398,7 +380,7 @@
       return el;
     }
     var saved = localStorage.getItem('jp-code:' + qid + ':' + key) || 'def ' + it.fn + '():\n    pass\n';
-    var ta = h('textarea', { cls: 'jp-in jp-code', rows: serviceMode ? 6 : 10, spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off' });
+    var ta = h('textarea', { cls: 'jp-in jp-code', rows: 9, spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off' });
     ta.value = saved;
     ta.addEventListener('input', function () { localStorage.setItem('jp-code:' + qid + ':' + key, ta.value); });
     ta.addEventListener('keydown', function (ev) {
@@ -421,12 +403,9 @@
         JP.api('code/feedback', { attempt_id: r.attempt_id }).then(function (f) { fb.textContent = f.text; }, function (e) { fb.textContent = e.message; });
       }, function (e) { out.textContent = e.message; });
     });
-    var editor = h('div', null, ta, h('div', { cls: 'jp-row' }, runBtn), out);
-    if (serviceMode) {
-      el.appendChild(h('details', null, h('summary', { cls: 'jp-sub', text: '직접 파이썬 코드 적어보기 (선택)' }), editor));
-    } else {
-      el.appendChild(editor);
-    }
+    el.appendChild(ta);
+    el.appendChild(h('div', { cls: 'jp-row' }, runBtn));
+    el.appendChild(out);
     return el;
   }
 })();
