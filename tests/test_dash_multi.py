@@ -280,7 +280,7 @@ def _commit_ops_board_file(repo: Path, rel: str, text: str, msg: str) -> None:
     _git(repo, "checkout", "main")
 
 
-async def test_ops_board_watch_extract_quiet_and_push_flow(multi_bot) -> None:
+async def test_ops_board_watch_extract_quiet_and_push_flow(multi_bot, monkeypatch) -> None:
     from datetime import datetime
     from zoneinfo import ZoneInfo
 
@@ -304,6 +304,7 @@ async def test_ops_board_watch_extract_quiet_and_push_flow(multi_bot) -> None:
             pushes.append((title, body, url, tag))
             return 1
 
+    monkeypatch.setattr(multi, "WATCH_PUSH_KINDS", None)  # 12/10 기본은 owner 만 — 이 시험은 예전 전체 푸시 동작을 봄
     bot.router = FakeRouter()
     mh = bot.dashboard.api.multi
 
@@ -350,3 +351,33 @@ async def test_ops_board_watch_extract_quiet_and_push_flow(multi_bot) -> None:
     assert await mh.watch_tick(bot, now=morning_ts) == "pushed:1"
     assert len(pushes) == 2 and "쇼츠 총괄" in pushes[1][1]
 
+
+
+async def test_ops_board_watch_default_pushes_only_owner_decisions(multi_bot) -> None:
+    """주인 12/10 '클로드 새 글 같은 알림은 안 오게' — 기본(WATCH_PUSH_KINDS=('owner',))은 클로드 새 글·넘김을 폰에 안 보냄."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    assert multi.WATCH_PUSH_KINDS == ("owner",)
+    bot, repo = multi_bot
+    day_ts = datetime(2026, 11, 30, 14, 0, tzinfo=ZoneInfo("Asia/Seoul")).timestamp()
+    pushes: list[tuple[str, str]] = []
+
+    class FakeRouter:
+        def devices(self) -> list[dict[str, str]]:
+            return [{"id": "ipad-1"}]
+
+        async def push_event(self, title: str, body: str, *, url: str, tag: str) -> int:
+            pushes.append((title, body))
+            return 1
+
+    bot.router = FakeRouter()
+    mh = bot.dashboard.api.multi
+    assert await mh.watch_tick(bot, now=day_ts) == "init"
+    cur = _git(repo, "show", "ops-board:board.md")
+    new = cur.replace("## 진행 중인 일\n", "## 진행 중인 일\n- 12/10 [메인 6→Antigravity] 새 답장\n- [넘김] 인스타 오류 — 메인 6\n")
+    _commit_ops_board_file(repo, "board.md", new, "claude lines")
+    assert await mh.watch_tick(bot, now=day_ts + 360) == "idle"
+    assert pushes == []
+    sigs = multi.extract_watch_signals(new, {})
+    assert {s["kind"] for s in sigs} >= {"board", "handoff"}

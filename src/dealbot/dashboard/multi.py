@@ -39,6 +39,9 @@ KV_WATCH = "multi:watch_state"
 KV_CLAUDE_LIMIT = "multi:claude_limit_watch"
 WATCH_EVERY_S = 300.0  # 5분마다 무료 파이썬 확인 (AI 토큰 0원)
 WATCH_PUSH_TAG = "ops-board-watch"
+# 주인 12/10 '클로드 새 글 같은 알림은 안 오게': 폰 푸시는 주인 결정 필요(owner)만. 클로드 새 글·넘김·메시지는 Deren Studio 화면에만 (seen 기록은 그대로).
+# None 이면 예전처럼 모든 신호를 푸시.
+WATCH_PUSH_KINDS: tuple[str, ...] | None = ("owner",)
 CLAUDE_LIMIT_PUSH_TAG = "claude-limit-backup"
 CLAUDE_LIMIT_UTIL_PCT = 88
 CLAUDE_LIMIT_TITLE = "클로드 한도 임박/휴식"
@@ -794,6 +797,9 @@ class MultiHub:
                         pend_fps.add(fp)
             st["last_sha"] = sha
             st["seen"] = seen_list[-WATCH_SEEN_MAX:]
+
+        if WATCH_PUSH_KINDS is not None:
+            pending = [x for x in pending if x.get("kind") in WATCH_PUSH_KINDS]
 
         if not pending:
             st["pending"] = []
