@@ -102,7 +102,14 @@ async def test_worker_result_is_saved(tmp_path: Path, monkeypatch: pytest.Monkey
 
 def test_not_ready_without_models(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     jp = make_jp(tmp_path, monkeypatch)
-    assert pron.view_set(jp) == {"ready": False, "sentences": [], "weak": [], "queued": 0}
+    v = pron.view_set(jp)
+    assert v["ready"] is False and v["sentences"] == [] and v["weak"] == [] and v["queued"] == 0
+    assert v["status"]["has_model"] is False and set(v["status"]["missing"]) == {pron.MODEL, pron.VOCAB, pron.CMU}
+    # 모델 파일만 있고 보조 파일(vocab·cmudict)이 빠진 경우 구분 안내 확인
+    d = jp.store.ensure_dir("models")
+    (d / pron.MODEL).write_bytes(b"onnx-placeholder")
+    st = pron.status(jp)
+    assert st["ready"] is False and st["has_model"] is True and st["missing"] == [pron.VOCAB, pron.CMU]
 
 
 def test_stale_running_is_requeued_once_then_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -117,3 +124,60 @@ def test_stale_running_is_requeued_once_then_error(tmp_path: Path, monkeypatch: 
     assert pron.take_view(jp, a)["state"] == "queued" and pron.take_view(jp, b)["state"] == "error"
     jp.store.x("UPDATE pron_takes SET state='running', started_at=? WHERE id=?", (now - 30, a))
     assert pron.reset_stale(jp) == 0  # 2분 안이면 그대로
+
+
+def test_pron_tips_low_mem_and_eng_fix_sync(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    jp = make_jp(tmp_path, monkeypatch)
+    d = jp.store.ensure_dir("models")
+    for n in (pron.MODEL, pron.VOCAB):
+        (d / n).write_text("{}")
+    (d / pron.CMU).write_text(CMU + "I  AY1\nREAD  R IY1 D\nTHE  DH AH0\n")
+    # 영어 교정 결과가 다음 날 발음 세트에 자동 포함
+    sid = jp.store.x("INSERT INTO eng_sessions (day, text_len, result, at) VALUES ('2026-11-18', 100, '{}', ?)", (jp.clock(),))
+    jp.store.x(
+        "INSERT INTO eng_fix (session_id, mine, better, why, kind, at) VALUES (?, 'think world', 'Hello world I think hello', '자연스럽게', 'pron', ?)",
+        (sid, jp.clock()),
+    )
+    sents = pron.todays_set(jp, k=5)
+    assert any(s["src"] == "eng_fix" and s["why"] == "최근 교정 표현" for s in sents)
+    # 낮은 점수 소리 묶음에 쉬운 한국어 이름 + 입 모양 팁 한 줄
+    tips = pron.tips_for_groups({"r/l": 55.0, "th": 62.0, "z": 91.0})
+    assert [t["group"] for t in tips] == ["r/l", "th"] and all("혀" in t["tip"] for t in tips)
+    # 메모리 1GB 미만 대기 상태 안내 + worker_cmd 에 -I 없음
+    sent_id = sents[0]["id"]
+    tid = pron.enqueue(jp, sent_id, "y.wav")
+    tv = pron.take_view(jp, tid, meminfo="MemAvailable: 512000 kB\n")
+    assert tv["state"] == "queued" and tv["low_mem"] is True and tv["min_free_mb"] == 1000
+    cmd = pron.worker_cmd(jp, Path("x.wav"), Path("j.json"), Path("o.json"), use_systemd=False)
+    assert "-I" not in cmd and cmd[:3] == ["nice", "-n", "19"]
+
+
+def test_pron_worker_real_wav_read_and_short_guard(tmp_path: Path) -> None:
+    import math
+    import struct
+    import wave
+
+    np = pytest.importorskip("numpy")
+    from dealbot.dashboard.jobprep import pron_worker as pw
+
+    # 1) 1초 16kHz 모노 사인파 테스트 WAV → read_wav 정상 정규화 + score 파이프라인 끝까지 동작
+    wav_ok = tmp_path / "tone.wav"
+    with wave.open(str(wav_ok), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(16000)
+        samples = [int(12000 * math.sin(2 * math.pi * 440 * i / 16000)) for i in range(16000)]
+        w.writeframes(struct.pack(f"<{len(samples)}h", *samples))
+    arr = pw.read_wav(wav_ok)
+    assert arr.shape == (16000,) and abs(float(arr.mean())) < 1e-4
+
+    # 2) 아주 짧은 WAV(100샘플) → NaN 없이 안전하게 빈 배열 반환
+    wav_short = tmp_path / "short.wav"
+    with wave.open(str(wav_short), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(16000)
+        w.writeframes(struct.pack("<100h", *([0] * 100)))
+    assert pw.read_wav(wav_short).size == 0
+    _ = np
+

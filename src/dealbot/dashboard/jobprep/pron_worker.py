@@ -110,6 +110,8 @@ def score(logp: Any, job: dict[str, Any], vocab: dict[str, int], blank: int) -> 
         for i in target_ids(p["ipa"], vocab):
             ids.append(i)
             owner.append(k)
+    if not ids:
+        return {"score": 0.0, "phones": [], "groups": {}, "heard": "", "note": "비교할 발음 정보가 없어요"}
     spans = ctc_align(logp, ids, blank)
     if not spans:
         return {"score": 0.0, "phones": [], "groups": {}, "heard": "", "note": "소리가 너무 짧아요"}
@@ -146,6 +148,8 @@ def read_wav(path: Path) -> Any:
             raise ValueError("16k 모노 s16 만")
         x = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
     x = x[: 16000 * 15]
+    if x.size < 400:
+        return np.zeros((0,), dtype=np.float32)
     return (x - x.mean()) / (x.std() + 1e-7)
 
 
@@ -154,13 +158,17 @@ def main(argv: list[str]) -> int:
     import onnxruntime as ort
 
     models, wav, job_p, out_p = (Path(a) for a in argv[1:5])
+    wav_arr = read_wav(wav)
+    if wav_arr.size < 400:
+        out_p.write_text(json.dumps({"score": 0.0, "phones": [], "groups": {}, "heard": "", "note": "소리가 너무 짧아요"}, ensure_ascii=False), encoding="utf-8")
+        return 0
     vocab = json.loads((models / "vocab.json").read_text(encoding="utf-8"))
     blank = int(vocab.get("<pad>", 0))
     so = ort.SessionOptions()
     so.intra_op_num_threads = 1
     so.inter_op_num_threads = 1
     sess = ort.InferenceSession(str(models / "w2v_espeak_int8.onnx"), so, providers=["CPUExecutionProvider"])
-    x = read_wav(wav)[None, :].astype(np.float32)
+    x = wav_arr[None, :].astype(np.float32)
     logits = sess.run(None, {sess.get_inputs()[0].name: x})[0][0]
     res = score(log_softmax(logits.astype(np.float64)), json.loads(job_p.read_text(encoding="utf-8")), vocab, blank)
     out_p.write_text(json.dumps(res, ensure_ascii=False), encoding="utf-8")

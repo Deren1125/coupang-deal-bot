@@ -82,6 +82,12 @@ async def test_api_get_and_post_guard(bot: DealBot) -> None:
     assert status == 200 and data["ch"] == -1 and data["sections"]
     status, data, _ = await post_json(bot, "/dashboard/api/jobprep/code/theory/done", {"ch": -1, "done": True}, h)
     assert status == 200 and data["done"] is True and data["progress"]["done"] == 1
+    status, data, _ = await get_json(bot, "/dashboard/api/jobprep/eng/reviews", h)
+    assert status == 200 and data["reviews"] == []
+    status, data, _ = await post_json(bot, "/dashboard/api/jobprep/eng/review", {"id": 999, "ok": True}, h)
+    assert status == 404
+    status, data, _ = await post_json(bot, "/dashboard/api/jobprep/speech/transcript", {"text": "too short"}, h)
+    assert status == 400 and data["code"] == "short"
     status, data, _ = await get_json(bot, "/dashboard/api/jobprep/file/acad/../../x.jpg", h)
     assert status == 404
 

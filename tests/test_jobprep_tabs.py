@@ -292,3 +292,115 @@ def test_today_includes_code_and_jobs_summaries(jp) -> None:  # type: ignore[no-
     assert v["jobs_summary"] == {"open_n": 1, "active_n": 1, "high_fit_n": 1, "deadline_soon_n": 1}
     assert v["deadlines"][0]["d_day"] == 2
 
+
+async def test_speech_pasted_transcript_and_blocked_status(jp, monkeypatch: pytest.MonkeyPatch) -> None:  # type: ignore[no-untyped-def]
+    from dealbot.dashboard.jobprep import speech
+
+    # 1) yt-dlp 차단 시 우회 없이 speech_last 에 실패 한 줄 저장
+    async def fake_ytdlp(*args: str, timeout: float = 90) -> tuple[int, str, str]:
+        return 1, "", "ERROR: Sign in to confirm you're not a bot"
+
+    monkeypatch.setattr(speech, "_ytdlp", fake_ytdlp)
+    res = await speech.weekly(jp)
+    assert res == {"skip": "yt_blocked"}
+    v = speech.view(jp)
+    assert v["last"]["ok"] is False and "자막 붙여넣기" in v["last"]["why"]
+
+    # 2) 유튜브 앱 '스크립트 보기' 붙여넣기 파싱 + 카드 생성
+    raw = (
+        "0:00\nI told my friend I was working on a comedy routine about timing and pauses\n"
+        "0:06\nHe asked me what the secret to good comedy is in front of a crowd\n"
+        "0:13\nTiming is everything when you wait before the punchline lands cleanly\n"
+    )
+    words, has_times = speech.parse_pasted_transcript(raw)
+    assert has_times is True and len(words) >= 25
+
+    async def fake_ask(kind: str, tier: str, system: str, user: str, **kw: object) -> object:
+        return {"jokes": [{"setup": "He asked me what the secret to good comedy is", "twist": "Timing is everything", "t_start": 6.0}]}
+
+    jp.llm.ask = fake_ask  # type: ignore[method-assign]
+    out = await speech.from_transcript(jp, {"text": raw, "url": "https://youtu.be/dQw4w9WgXcQ"})
+    assert out["made"] == 1 and out["has_times"] is True
+    cards = speech.view(jp)["cards"]
+    assert len(cards) == 1 and cards[0]["link"] == "https://youtu.be/dQw4w9WgXcQ?t=6"
+    # 주소 없는 붙여넣기는 빈 링크
+    out2 = await speech.from_transcript(jp, {"text": raw + "\n0:20\nAnd another short joke right after that pause"})
+    assert out2["made"] == 1 and speech.view(jp)["cards"][0]["link"] == ""
+
+
+async def test_human_daily_slot_and_structured_30s_feedback(jp) -> None:  # type: ignore[no-untyped-def]
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from dealbot.dashboard.jobprep import speech
+
+    # 매일 06:30 슬롯에 human 이 등록되어 있어야 함
+    assert ("human", "06:30", None) in jp.slots()
+    jp.fake_clock.t = datetime(2026, 11, 24, 6, 35, tzinfo=ZoneInfo("Asia/Seoul")).timestamp()  # 화요일 06:35
+    calls: list[tuple[str, str]] = []
+
+    async def fake_ask(kind: str, tier: str, system: str, user: str, **kw: object) -> object:
+        calls.append((kind, system))
+        if kind.startswith("human.day:"):
+            return {"title": "튤립 버블의 교훈", "body": "17세기 네덜란드에서 일어난 튤립 투기 이야기입니다. " * 20}
+        return "1) 주장: 핵심이 분명해요\n2) 근거: 예시가 좋아요\n3) 한 줄 결론: 깔끔해요"
+
+    jp.llm.ask = fake_ask  # type: ignore[method-assign]
+    r = await speech.human_daily(jp)
+    assert r["made"] == 1 and speech.human_today(jp)["title"] == "튤립 버블의 교훈"
+    # 같은 날 다시 돌리면 0건 (중복 생성 안 함)
+    assert (await speech.human_daily(jp))["made"] == 0
+    # 30초 요약 피드백은 주장→근거→한 줄 결론 구조 기준
+    fb = await speech.human_say(jp, {"text": "튤립 버블은 군중 심리가 가격을 왜곡한 사례입니다."})
+    assert "주장" in fb["review"] and any("주장 → 근거 → 한 줄 결론" in s for _, s in calls)
+
+
+async def test_english_speaker_extraction_and_1_3_7_reviews(jp) -> None:  # type: ignore[no-untyped-def]
+    raw = (
+        "14:01 Gemini\nHey! How was your weekend?\n"
+        "14:02 You:\nI go to cafe yesterday with my friend and drinked coffee.\n"
+        "**Mia**: Oh nice, you went to a cafe!\n"
+        "나: Yes, it was very relax and I want to visit again.\n"
+    )
+    parsed = english.extract_user_lines(raw, partner_name="Mia")
+    assert parsed["detected"] is True and len(parsed["user_lines"]) == 2
+    assert "cafe yesterday" in parsed["user_lines"][0] and "very relax" in parsed["user_lines"][1]
+    assert "[PARTNER - DO NOT CORRECT]" in parsed["context_text"] and "[MY LINE]" in parsed["context_text"]
+
+    seen_prompts: list[str] = []
+
+    async def fake_ask(kind: str, tier: str, system: str, user: str, **kw: object) -> object:
+        seen_prompts.append(user)
+        return {
+            "fixes": [{"mine": "I go to cafe yesterday", "better": "I went to a cafe yesterday", "why": "과거 시제", "kind": "grammar"}],
+            "new_expr": ["catch up"],
+            "frequent": ["시제 누락"],
+            "expr_used": False,
+        }
+
+    jp.llm.ask = fake_ask  # type: ignore[method-assign]
+    res = await english.after(jp, {"text": raw})
+    assert res["speaker_filtered"] is True and res["user_lines_count"] == 2
+    assert "[MY LINE]" in seen_prompts[0]
+    # 당일엔 아직 복습 예정 아님 (+1일 뒤)
+    assert english.due_reviews(jp) == []
+    # +1일 뒤 1차 복습 카드 등장 → 기억나요(ok=True) → +3일 뒤 → 기억나요 → +7일 뒤 → 완료
+    jp.fake_clock.t += 86400
+    revs = english.due_reviews(jp)
+    assert len(revs) == 1 and revs[0]["gap_days"] == 1
+    fid = revs[0]["id"]
+    m1 = english.mark_review(jp, {"id": fid, "ok": True})
+    assert m1["review_stage"] == 1 and m1["done"] is False and english.due_reviews(jp) == []
+    jp.fake_clock.t += 3 * 86400
+    assert english.due_reviews(jp)[0]["gap_days"] == 3
+    m2 = english.mark_review(jp, {"id": fid, "ok": True})
+    assert m2["review_stage"] == 2 and m2["done"] is False
+    jp.fake_clock.t += 7 * 86400
+    assert english.due_reviews(jp)[0]["gap_days"] == 7
+    m3 = english.mark_review(jp, {"id": fid, "ok": True})
+    assert m3["done"] is True and english.due_reviews(jp) == []
+    # 다시 볼래요(ok=False) 는 내일(+1일)로 리셋
+    m_reset = english.mark_review(jp, {"id": fid, "ok": False})
+    assert m_reset["review_stage"] == 0 and m_reset["done"] is False
+
+

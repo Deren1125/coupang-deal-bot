@@ -52,7 +52,8 @@ CREATE TABLE IF NOT EXISTS human_topics (day TEXT PRIMARY KEY, title TEXT, body 
 CREATE TABLE IF NOT EXISTS human_takes (id INTEGER PRIMARY KEY, day TEXT, file TEXT, said TEXT, review TEXT, at REAL);
 CREATE TABLE IF NOT EXISTS eng_week (day TEXT PRIMARY KEY, body TEXT, week TEXT);
 CREATE TABLE IF NOT EXISTS eng_sessions (id INTEGER PRIMARY KEY, day TEXT, text_len INTEGER, result TEXT, at REAL);
-CREATE TABLE IF NOT EXISTS eng_fix (id INTEGER PRIMARY KEY, session_id INTEGER, mine TEXT, better TEXT, why TEXT, kind TEXT, at REAL);
+CREATE TABLE IF NOT EXISTS eng_fix (id INTEGER PRIMARY KEY, session_id INTEGER, mine TEXT, better TEXT, why TEXT, kind TEXT, at REAL,
+  review_due TEXT DEFAULT '', review_stage INTEGER DEFAULT 0, reviewed_at REAL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS eng_expr (day TEXT PRIMARY KEY, text TEXT, used INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS pron_sents (id INTEGER PRIMARY KEY, text TEXT UNIQUE, focus TEXT, src TEXT, at REAL);
 CREATE TABLE IF NOT EXISTS pron_takes (id INTEGER PRIMARY KEY, sent_id INTEGER, at REAL, score REAL, per_phone TEXT, state TEXT, file TEXT, heard TEXT,
@@ -202,8 +203,11 @@ class Store:
 
 
 # 표에 나중에 더한 칸 (예전 DB 에도 붙임 · 몇 번 돌려도 같음)
-COLUMNS = {"acad_courses": (("no_retake", "INTEGER DEFAULT 0"), ("status", "TEXT DEFAULT 'done'"), ("military", "INTEGER DEFAULT 0"),
-                            ("ge_area", "TEXT DEFAULT ''"))}
+COLUMNS = {
+    "acad_courses": (("no_retake", "INTEGER DEFAULT 0"), ("status", "TEXT DEFAULT 'done'"), ("military", "INTEGER DEFAULT 0"),
+                     ("ge_area", "TEXT DEFAULT ''")),
+    "eng_fix": (("review_due", "TEXT DEFAULT ''"), ("review_stage", "INTEGER DEFAULT 0"), ("reviewed_at", "REAL DEFAULT 0")),
+}
 
 
 def migrate(c: sqlite3.Connection) -> None:

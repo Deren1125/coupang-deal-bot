@@ -212,3 +212,12 @@ details.jp-card[open]>summary::after{transform:rotate(180deg)}
 .jp-prereq-chip{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:650;padding:4px 9px;border-radius:999px;text-decoration:none;background:var(--grey);color:var(--text);border:1px solid var(--line)}
 .jp-prereq-chip.done{background:var(--gr-soft);color:var(--gr);border-color:transparent}
 .jp-prereq-chip.need{background:var(--or-soft);color:var(--or);border-color:transparent}
+
+/* 스피치 막대 비교 & 발음 입 모양 팁 */
+.jp-cmp-box{background:var(--tile);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:8px 0}
+.jp-cmp-t{font-size:13px;color:var(--text)}
+.jp-tips{display:flex;flex-direction:column;gap:8px;margin:8px 0}
+.jp-tip-item{padding:10px 12px;border-radius:10px;background:var(--or-soft);border:1px solid transparent}
+.jp-tip-line{font-size:13px;color:var(--text);background:var(--tile);border-radius:8px;padding:6px 10px;margin:4px 0;line-height:1.45}
+.jp-chart .pt{fill:var(--chart)}
+

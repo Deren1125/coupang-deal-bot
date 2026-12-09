@@ -68,7 +68,7 @@ class Jobprep:
         ext = (datetime(2000, 1, 1, hh, mm) + timedelta(minutes=20)).strftime("%H:%M")
         out: list[tuple[str, str, int | None]] = [("collect", c.collect_time, None), ("extract", ext, None)]
         out += [(f"recheck:{t}", t, None) for t in c.recheck_times if t != c.collect_time]
-        out += [("ladder", "03:30", None), ("clean", "04:00", None), ("weekly", "05:30", 0), ("growth", "05:50", 0)]
+        out += [("ladder", "03:30", None), ("clean", "04:00", None), ("weekly", "05:30", 0), ("growth", "05:50", 0), ("human", "06:30", None)]
         return out
 
     def due(self, now: float) -> str:
@@ -157,6 +157,9 @@ class Jobprep:
             result = await ctci.pregen(self)
         elif name == "clean":
             result = self.clean()
+        elif name == "human":
+            r = await speech.human_daily(self)
+            result = {"day": r.get("day"), "made": r.get("made", 0)}
         elif name == "weekly":
             result = {}
             for key, fn in (("eng", english.make_week), ("speech", speech.weekly), ("human", speech.human_week), ("pron", pron.weekly_practice)):
@@ -210,8 +213,10 @@ class Jobprep:
         c = self.cfg()
         return {"spend": self.llm.view(), "windows": list(c.apply_windows), "discharge": c.discharge, "book_finish_by": c.book_finish_by,
                 "sandbox": {"mode": self.sandbox.mode(), "strong": self.sandbox.strong()}, "pron_ready": pron.ready(self),
+                "pron_status": pron.status(self),
                 "sources": self.store.kv_get("src_state", {}), "collect_last": self.store.kv_get("collect_last", {}),
                 "growth_last": self.store.kv_get("growth_last", {}), "speech_last": self.store.kv_get("speech_last", {}),
+                "human_last": self.store.kv_get("human_last", {}),
                 "cases_last": self.store.kv_get("cases_last", {}), "runs": self.store.kv_get("run_log", [])[:10],
                 "service_mode": bool(self.store.kv_get("service_mode", False)), "retake_max": c.retake_max_grade,
                 "exclusions": jobs.view(self, {})["exclusions"], "busy": self.task_name if self.task is not None and not self.task.done() else "",
@@ -307,7 +312,8 @@ def _routes(jp: Jobprep) -> tuple[dict[str, Any], dict[str, Any]]:
         "cases": lambda q: cases.view(jp, q), "code/today": lambda q: ctci.today_view(jp), "code/progress": lambda q: ctci.today_view(jp),
         "code/theory": lambda q: ctci_theory.list_view(jp),
         "lib": lambda q: library.view(jp, q), "speech": lambda q: speech.view(jp), "human/today": lambda q: {"topic": speech.human_today(jp)},
-        "eng/today": lambda q: english.today_view(jp), "eng/cards": lambda q: english.cards(jp), "pron/set": lambda q: pron.view_set(jp),
+        "eng/today": lambda q: english.today_view(jp), "eng/cards": lambda q: english.cards(jp), "eng/reviews": lambda q: {"reviews": english.due_reviews(jp)},
+        "pron/set": lambda q: pron.view_set(jp),
         "pron/history": lambda q: pron.history(jp), "settings": lambda q: jp.settings_view(), "chat": lambda q: chat.view(jp, q),
     }
     post = {
@@ -321,8 +327,10 @@ def _routes(jp: Jobprep) -> tuple[dict[str, Any], dict[str, Any]]:
         "code/compare": lambda b: ctci.compare(jp, b), "code/self": lambda b: ctci.self_grade(jp, b), "code/mode": lambda b: ctci.set_mode(jp, b),
         "code/theory/done": lambda b: ctci_theory.set_done(jp, b),
         "lib/add": lambda b: library.add(jp, b), "lib/del": lambda b: library.delete(jp, b), "lib/summary": lambda b: library.summarize(jp, b),
-        "speech/url": lambda b: speech.from_url(jp, b), "human/say": lambda b: speech.human_say(jp, b),
-        "eng/expr": lambda b: english.set_expr(jp, b), "eng/after": lambda b: english.after(jp, b), "chat": lambda b: chat.send(jp, b),
+        "speech/url": lambda b: speech.from_url(jp, b), "speech/transcript": lambda b: speech.from_transcript(jp, b),
+        "human/say": lambda b: speech.human_say(jp, b), "human/make": lambda b: speech.human_daily(jp, force=bool(b.get("force"))),
+        "eng/expr": lambda b: english.set_expr(jp, b), "eng/after": lambda b: english.after(jp, b),
+        "eng/review": lambda b: english.mark_review(jp, b), "chat": lambda b: chat.send(jp, b),
     }
     return get, post
 
@@ -446,7 +454,8 @@ def register(web: Any, api: Any) -> Jobprep | None:
     for name in get_routes:
         web.route(API + name, exact(name), with_headers=True)
     for name, fn in post_routes.items():
-        web.route_json(API + name, post_handler(name, fn), max_body=64 * 1024 if name not in ("eng/after", "code/run") else 160 * 1024)
+        web.route_json(API + name, post_handler(name, fn),
+                       max_body=64 * 1024 if name not in ("eng/after", "code/run", "speech/transcript") else 160 * 1024)
     web.route_stream(API + "upload", upload, max_body=lambda h: UPLOAD_MAX.get((h.get("x-jp-kind") or "").strip(), 0), tmp_path=tmp_path)
     _on = True
     return jp
