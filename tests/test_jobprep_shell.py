@@ -76,6 +76,12 @@ async def test_api_get_and_post_guard(bot: DealBot) -> None:
     assert [i["title"] for i in data["items"]] == ["메모"]
     status, data, _ = await get_json(bot, "/dashboard/api/jobprep/code/q/1.1", h)
     assert status == 404  # 목록 없음
+    status, data, hdr = await get_json(bot, "/dashboard/api/jobprep/code/theory", h)
+    assert status == 200 and hdr["Cache-Control"] == "no-store" and len(data["chapters"]) == 18
+    status, data, _ = await get_json(bot, "/dashboard/api/jobprep/code/theory/0", h)
+    assert status == 200 and data["ch"] == 0 and data["sections"]
+    status, data, _ = await post_json(bot, "/dashboard/api/jobprep/code/theory/done", {"ch": 0, "done": True}, h)
+    assert status == 200 and data["done"] is True and data["progress"]["done"] == 1
     status, data, _ = await get_json(bot, "/dashboard/api/jobprep/file/acad/../../x.jpg", h)
     assert status == 404
 

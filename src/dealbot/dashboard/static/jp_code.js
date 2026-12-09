@@ -1,9 +1,9 @@
-/* 취준 코딩 — CtCI 189문제 완주 코스 · 난이도별 커리큘럼 로드맵 · 오늘 학습 큐 · 6단계 사다리 · 코드 채점 & 자기 채점.
+/* 취준 코딩 — 0~17장 이론 교재(0원) + 책 원문 연동 · CtCI 189문제 완주 코스 · 난이도별 커리큘럼 로드맵 · 6단계 사다리 · 코드/자기 채점.
    책 글은 이 파일에 없다 (로그인 아래 API 로만 · no-store). */
 (function () {
   'use strict';
   var JP = window.JP, h = JP.h;
-  var VIEW_TAB = 'today'; // 'today' | 'roadmap'
+  var VIEW_TAB = 'today'; // 'today' | 'theory' | 'roadmap'
   var ROADMAP_SORT = 'stage'; // 'stage' | 'book' | 'stuck'
   var REV_STEP = { 1: '1차(1일)', 2: '2차(3일)', 3: '3차(7일)', 4: '최종(21일)' };
 
@@ -11,8 +11,12 @@
   function para(t) { return h('div', { cls: 'jp-text', text: t || '' }); }
 
   JP.reg('code', function (box, arg) {
-    if (arg) question(box, decodeURIComponent(arg));
-    else home(box);
+    var a = arg ? decodeURIComponent(arg) : '';
+    if (a === 'theory') { VIEW_TAB = 'theory'; home(box); return; }
+    var m = /^theory\/(\d{1,2})$/.exec(a);
+    if (m) { theoryChapter(box, parseInt(m[1], 10)); return; }
+    if (a) { question(box, a); return; }
+    home(box);
   });
 
   function home(box) {
@@ -20,10 +24,12 @@
     JP.api('code/today').then(function (d) {
       box.textContent = '';
       if (!d.ready) {
-        box.appendChild(JP.card('코딩 학습', h('p', { cls: 'jp-sub', text: d.text })));
+        box.appendChild(JP.card('코딩 학습', h('p', { cls: 'jp-sub', text: d.text }),
+          JP.link('0~17장 이론 교재 먼저 공부하기 →', '#/code/theory/0', 'jp-btn sm')));
         return;
       }
       var q = d.quota || {};
+      var tp = d.theory_progress || { done: 0, total: 18, pct: 0 };
       var pct = Number(q.pct || 0);
       var todayDone = Number(q.today_done || 0);
       var perDay = Number(q.per_day || 2);
@@ -41,7 +47,7 @@
             h('div', { cls: 'jp-prog-big', text: pct.toFixed(1).replace(/\.0$/, '') + '%' })),
           h('div', { style: 'text-align:right' },
             h('div', { style: 'font-weight:700;font-size:15px', text: (q.solved || 0) + ' / ' + (q.total || 0) + ' 문제' }),
-            h('div', { cls: 'jp-sub', text: '남은 ' + (q.remain || 0) + '문제' }))),
+            h('div', { cls: 'jp-sub', text: '이론 ' + tp.done + '/' + tp.total + '장 · 남은 ' + (q.remain || 0) + '문제' }))),
         JP.prog(pct, pct >= 100 ? 'gr' : ''),
         h('div', { cls: 'jp-stats c4' },
           JP.stat('과정 기간', courseDays ? '약 ' + courseDays + '일 과정' : '-', q.finish_by ? '목표 ~' + q.finish_by + ' (' + (q.weeks || 0) + '주)' : '', null, ''),
@@ -58,28 +64,32 @@
 
       // 커리큘럼 안내 (접이식)
       box.appendChild(h('details', { cls: 'card jp-card soft' },
-        h('summary', { text: '이 코딩 과정은 어떤 순서·난이도인가요?' }),
+        h('summary', { text: '이론 → 문제 공부 순서·난이도 안내' }),
         h('div', { cls: 'jp-sub', style: 'margin-top:8px' },
-          h('div', { cls: 'jp-item', text: '① 난이도·중요도 순 추천: 1단계 기초 자료구조(1~3장) → 2단계 핵심 알고리즘(4·8·10·5장) → 3단계 실전 심화(16·17장) 순서로 자동 추천돼요.' }),
-          h('div', { cls: 'jp-item', text: '② CS·설계 섞기: 수요일·토요일에는 수학·객체지향·시스템 설계·DB 같은 설명형 문제가 주 2문제씩 자동으로 섞여요.' }),
-          h('div', { cls: 'jp-item', text: '③ 6단계 사다리: 문제를 열면 ①개념 → ②몸풀기 → ③실전 문제 → ④3단 힌트 → ⑤책 풀이 → ⑥심화 순으로 차근차근 익혀요.' }),
+          h('div', { cls: 'jp-item', text: '① 이론 먼저(0원): 0장(Big-O)과 각 장의 한국어 이론 교재·복잡도 표·파이썬 템플릿을 먼저 익힌 뒤 문제를 풀어요.' }),
+          h('div', { cls: 'jp-item', text: '② 난이도·중요도 순: 1단계 기초 자료구조(1~3장) → 2단계 핵심 알고리즘(4·8·10·5장) → 3단계 실전 심화(16·17장) 순으로 추천돼요.' }),
+          h('div', { cls: 'jp-item', text: '③ CS·설계 섞기: 수요일·토요일에는 수학·설계·DB 같은 설명형 문제가 주 2문제씩 자동으로 섞여요.' }),
           h('div', { cls: 'jp-item', text: '④ 망각 곡선 복습: 푼 문제는 1일 → 3일 → 7일 → 21일 뒤에 자동으로 복습 목록에 올라와요.' }))));
 
-      // 2) 오늘 학습 / 전체 커리큘럼 전환 탭
+      // 2) 오늘 학습 / 이론 교재 / 전체 커리큘럼 3단 전환
       var viewWrap = h('div');
       var viewSeg = h('div', { cls: 'jp-seg' });
       var bToday = h('button', { type: 'button', text: '오늘 학습 (' + ((d.reviews || []).length + (d.new || []).length) + ')', onclick: function () { VIEW_TAB = 'today'; drawSub(); } });
-      var bMap = h('button', { type: 'button', text: '전체 커리큘럼 (' + chs.length + '장)', onclick: function () { VIEW_TAB = 'roadmap'; drawSub(); } });
+      var bTheory = h('button', { type: 'button', text: '이론 교재 (' + tp.done + '/' + tp.total + ')', onclick: function () { VIEW_TAB = 'theory'; drawSub(); } });
+      var bMap = h('button', { type: 'button', text: '커리큘럼 (' + chs.length + '장)', onclick: function () { VIEW_TAB = 'roadmap'; drawSub(); } });
       viewSeg.appendChild(bToday);
+      viewSeg.appendChild(bTheory);
       viewSeg.appendChild(bMap);
       box.appendChild(viewSeg);
       box.appendChild(viewWrap);
 
       function drawSub() {
         bToday.setAttribute('aria-pressed', VIEW_TAB === 'today' ? 'true' : 'false');
+        bTheory.setAttribute('aria-pressed', VIEW_TAB === 'theory' ? 'true' : 'false');
         bMap.setAttribute('aria-pressed', VIEW_TAB === 'roadmap' ? 'true' : 'false');
         viewWrap.textContent = '';
         if (VIEW_TAB === 'today') drawToday(viewWrap, d, todayDone, perDay);
+        else if (VIEW_TAB === 'theory') drawTheoryList(viewWrap);
         else drawRoadmap(viewWrap, d, stuckTotal);
       }
       drawSub();
@@ -88,7 +98,32 @@
 
   function drawToday(wrap, d, todayDone, perDay) {
     if (todayDone >= perDay) {
-      wrap.appendChild(h('div', { cls: 'jp-ok-banner', text: '오늘 목표(' + perDay + '문제)를 이미 달성했어요! 복습을 챙기거나 다음 문제를 미리 풀어볼 수 있어요.' }));
+      wrap.appendChild(h('div', { cls: 'jp-ok-banner', text: '오늘 목표(' + perDay + '문제)를 이미 달성했어요! 복습을 챙기거나 다음 장 이론을 미리 읽어보세요.' }));
+    }
+
+    // 0) 오늘 문제 풀기 전 "이론 먼저 공부하기" 자동 가이드
+    var preTheories = [];
+    if (!d.theory_zero_done) {
+      preTheories.push({ ch: 0, title: '0장. Big-O 시간·공간 복잡도', note: '모든 장의 필수 기초 (약 20분 · 무료 교재)' });
+    }
+    var seenCh = {};
+    (d.new || []).forEach(function (r) {
+      if (!r.theory_done && !seenCh[r.ch]) {
+        seenCh[r.ch] = true;
+        preTheories.push({ ch: r.ch, title: r.ch + '장. ' + (r.ch_title_ko || r.ch_title || ''), note: '오늘 추천 문제(' + r.qid + ') 풀기 전 필수 이론' });
+      }
+    });
+    if (preTheories.length) {
+      var tHead = h('h2', { cls: 'jp-h' }, h('span', { text: '문제 풀기 전 · 이론 먼저 공부하기' }), JP.tag('0원 무료 교재', 'on'));
+      wrap.appendChild(JP.card(tHead,
+        h('p', { cls: 'jp-lead', text: '아직 완료하지 않은 장 이론이 있어요. 원리·복잡도·파이썬 패턴을 먼저 보고 문제를 풀면 훨씬 잘 풀려요.' }),
+        preTheories.map(function (t) {
+          return h('a', { cls: 'jp-tcard ac', href: '#/code/theory/' + t.ch },
+            h('div', { cls: 'jp-qcard-body' },
+              h('div', { cls: 'jp-qcard-t', text: t.title }),
+              h('div', { cls: 'jp-sub', text: t.note })),
+            h('span', { cls: 'jp-btn sm', text: '교재 열기 →' }));
+        })));
     }
 
     // 1) 복습 대기 문제 (우선!)
@@ -122,7 +157,7 @@
                 JP.tag('추천 #' + (idx + 1), 'ac'),
                 r.level ? JP.tag(r.level) : null,
                 JP.tag(r.kind === 'code' ? '코드 풀이' : '개념 설명', r.kind === 'code' ? '' : 'warn'),
-                JP.tag(r.ladder ? '바로 시작' : '열면 자동 준비', r.ladder ? 'on' : '')),
+                r.theory_done ? JP.tag('이론 완료 ✓', 'on') : JP.tag('이론 미학습')),
               h('div', { cls: 'jp-qcard-t', text: r.qid + ' ' + r.title }),
               h('div', { cls: 'jp-sub', text: r.ch + '장 · ' + (r.ch_title_ko || r.ch_title || '') })),
             h('span', { cls: 'jp-btn sm', text: '풀기 →' }));
@@ -131,17 +166,168 @@
       wrap.appendChild(JP.card(nHead, h('p', { cls: 'jp-ok-banner', text: '모든 문제를 다 풀었어요!' })));
     }
 
-    // 3) 현재 진행 중인 단계 빠른 요약
+    // 3) 단계별 진도 요약
     var stages = d.stages || [];
     var chMap = {};
     (d.chapters || []).forEach(function (c) { chMap[c.ch] = c; });
     if (stages.length) {
-      wrap.appendChild(JP.card('단계별 진도 요약', stages.map(function (st) {
+      wrap.appendChild(JP.card('단계별 문제 진도', stages.map(function (st) {
         var tot = 0, sol = 0;
         st.chapters.forEach(function (num) { var c = chMap[num]; if (c) { tot += c.n; sol += c.solved; } });
         return JP.bar(sol, tot, st.label);
-      }), h('p', { cls: 'jp-sub', text: '장 안의 개별 문제를 고르려면 위 "전체 커리큘럼" 탭을 눌러주세요.' })));
+      }), h('p', { cls: 'jp-sub', text: '0~17장 이론을 순서대로 보려면 위 "이론 교재" 탭을 눌러주세요.' })));
     }
+  }
+
+  // ── 이론 교재 목록 (0~17장) ──
+  function drawTheoryList(wrap) {
+    JP.busy(wrap);
+    JP.api('code/theory').then(function (d) {
+      wrap.textContent = '';
+      var p = d.progress || { done: 0, total: 18, pct: 0 };
+      wrap.appendChild(JP.card(
+        h('h2', { cls: 'jp-h' }, h('span', { text: '코딩 면접 이론 교재 (0~17장)' }), JP.tag(p.done + '/' + p.total + '장 (' + p.pct + '%)', p.pct === 100 ? 'on' : 'ac')),
+        JP.prog(p.pct, p.pct === 100 ? 'gr' : ''),
+        h('p', { cls: 'jp-sub', text: '0원 무료 한국어 교과서예요. 추천 학습 순서대로 정렬돼 있으며, 각 장 안에 핵심 원리·복잡도 표·파이썬 패턴·함정·책 원문(추출 시)이 들어 있어요.' })));
+
+      (d.chapters || []).forEach(function (c) {
+        wrap.appendChild(h('a', { cls: 'jp-tcard' + (c.done ? ' done' : ''), href: '#/code/theory/' + c.ch },
+          h('div', { cls: 'jp-qcard-body' },
+            h('div', { cls: 'jp-row', style: 'margin:0' },
+              JP.tag(c.ch === 0 ? '필수 입문' : c.level, c.ch === 0 ? 'ac' : ''),
+              JP.tag('약 ' + c.est_min + '분'),
+              c.has_book ? JP.tag('책 원문 포함', 'ac') : null,
+              c.done ? JP.tag('✓ 이론 완료', 'on') : null),
+            h('div', { cls: 'jp-qcard-t', text: c.ch + '장. ' + c.title_ko }),
+            h('div', { cls: 'jp-sub', text: c.summary })),
+          h('span', { cls: 'jp-btn sm ' + (c.done ? 'ghost' : ''), text: c.done ? '복습' : '공부 →' })));
+      });
+    }, function (e) { JP.busy(wrap, e.message); });
+  }
+
+  // ── 개별 장 이론 교재 화면 (#/code/theory/<ch>) ──
+  function theoryChapter(box, ch) {
+    JP.ctx = 'theory:' + ch;
+    JP.busy(box);
+    JP.api('code/theory/' + ch).then(function (d) {
+      box.textContent = '';
+
+      // 상단 이동 바
+      box.appendChild(h('div', { cls: 'jp-between', style: 'margin:4px 0 8px' },
+        JP.link('← 이론 교재 목록', '#/code/theory', 'jp-btn ghost sm'),
+        h('div', { cls: 'jp-row', style: 'margin:0;gap:6px' },
+          d.prev_ch !== null && d.prev_ch !== undefined ? JP.link('← ' + d.prev_ch + '장', '#/code/theory/' + d.prev_ch, 'jp-btn ghost sm') : null,
+          d.next_ch !== null && d.next_ch !== undefined ? JP.link(d.next_ch + '장 →', '#/code/theory/' + d.next_ch, 'jp-btn ghost sm') : null)));
+
+      // 완료 토글 버튼 생성 함수
+      function doneBtn(full) {
+        return JP.btn(d.done ? '✓ 이론 공부 완료됨 (취소)' : '✓ 이 장 이론 완료 표시', function () {
+          JP.api('code/theory/done', { ch: d.ch, done: !d.done }).then(function (r) {
+            JP.toast(r.done ? d.ch + '장 이론 완료로 기록했어요!' : '완료 표시를 풀었어요');
+            theoryChapter(box, ch);
+          }, JP.fail);
+        }, (d.done ? 'on' : '') + (full ? ' full' : ' sm'));
+      }
+
+      // 헤더 카드
+      box.appendChild(h('section', { cls: 'card jp-card hero' },
+        h('div', { cls: 'jp-row', style: 'margin:0 0 6px' },
+          JP.tag(d.level, 'ac'),
+          JP.tag('약 ' + d.est_min + '분'),
+          JP.tag('API 비용 0원', 'on'),
+          d.done ? JP.tag('✓ 완료', 'on') : JP.tag('미학습')),
+        h('h2', { cls: 'jp-h', style: 'font-size:19px;margin:4px 0', text: d.ch + '장. ' + d.title_ko }),
+        h('div', { cls: 'jp-sub', text: d.title_en + (d.prereq && d.prereq.length ? ' · 선수 지식: ' + d.prereq.join(', ') : '') }),
+        h('p', { cls: 'jp-text', text: d.summary }),
+        h('div', { cls: 'jp-row' },
+          doneBtn(false),
+          d.first_qid ? JP.link('이 장 문제 풀기 (' + d.first_qid + ') →', '#/code/' + encodeURIComponent(d.first_qid), 'jp-btn ghost sm') : null)));
+
+      // 목차 점프 칩
+      var jumps = [['① 핵심 원리', 'th-sec'], ['② 복잡도 표', 'th-cmp'], ['③ 파이썬 패턴', 'th-pat'], ['④ 단골 함정', 'th-pit'], ['⑤ 자가 점검', 'th-chk'], ['⑥ 책 원문', 'th-book']];
+      box.appendChild(h('div', { cls: 'jp-steps' }, jumps.map(function (j, idx) {
+        return h('button', { type: 'button', cls: 'jp-step' + (idx === 0 ? ' on' : ''), text: j[0], onclick: function () {
+          var el = document.getElementById(j[1]);
+          if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        } });
+      })));
+
+      // ① 핵심 원리 (소단원)
+      var secWrap = h('div', { id: 'th-sec' });
+      (d.sections || []).forEach(function (s) {
+        secWrap.appendChild(JP.card(s.title, para(s.body), s.diagram ? pre(s.diagram) : null));
+      });
+      box.appendChild(secWrap);
+
+      // ② 시간·공간 복잡도 치트시트 표
+      if (d.complexity && d.complexity.length) {
+        var tbody = h('tbody', null, d.complexity.map(function (r) {
+          return h('tr', null, h('td', { text: r.op }), h('td', { text: r.avg }), h('td', { text: r.worst }), h('td', { text: r.note }));
+        }));
+        var tbl = h('div', { cls: 'jp-table-wrap' },
+          h('table', { cls: 'jp-ctable' },
+            h('thead', null, h('tr', null, h('th', { text: '연산 / 유형' }), h('th', { text: '평균 / 기준' }), h('th', { text: '최악' }), h('th', { text: '포인트' }))),
+            tbody));
+        var cCard = JP.card('② 시간·공간 복잡도 치트시트', tbl);
+        cCard.id = 'th-cmp';
+        box.appendChild(cCard);
+      }
+
+      // ③ 파이썬 실전 템플릿 패턴
+      if (d.patterns && d.patterns.length) {
+        var pCard = JP.card('③ 파이썬 실전 구현 패턴', d.patterns.map(function (p) {
+          return h('div', { cls: 'jp-item' },
+            h('div', { cls: 'jp-between' }, h('b', { text: p.title }), JP.btn('코드 복사', function () { JP.copy(p.code); }, 'ghost sm')),
+            h('div', { cls: 'jp-sub', text: '언제 쓰나요: ' + p.when }),
+            pre(p.code),
+            p.note ? h('p', { cls: 'jp-sub', text: '핵심 팁: ' + p.note }) : null);
+        }));
+        pCard.id = 'th-pat';
+        box.appendChild(pCard);
+      }
+
+      // ④ 면접 단골 함정 & 실수
+      if (d.pitfalls && d.pitfalls.length) {
+        var pitCard = JP.card('④ 면접 단골 함정 · 자주 하는 실수', d.pitfalls.map(function (t, i) {
+          return h('div', { cls: 'jp-pitfall', text: (i + 1) + '. ' + t });
+        }));
+        pitCard.id = 'th-pit';
+        box.appendChild(pitCard);
+      }
+
+      // ⑤ 문제 풀기 전 자가 점검
+      if (d.checklist && d.checklist.length) {
+        var chkKey = 'jp-th-chk:' + d.ch;
+        var savedChk = {};
+        try { savedChk = JSON.parse(localStorage.getItem(chkKey) || '{}'); } catch (e) { savedChk = {}; }
+        var chkCard = JP.card('⑤ 문제 풀기 전 자가 점검',
+          h('p', { cls: 'jp-sub', text: '아래 항목을 스스로 설명할 수 있다면 문제로 넘어갈 준비 끝!' }),
+          h('ul', { cls: 'jp-selfchk' }, d.checklist.map(function (t, i) {
+            var cb = h('input', { type: 'checkbox', checked: !!savedChk[i], onchange: function () {
+              savedChk[i] = cb.checked;
+              localStorage.setItem(chkKey, JSON.stringify(savedChk));
+            } });
+            return h('li', null, h('label', null, cb, h('span', { text: t })));
+          })));
+        chkCard.id = 'th-chk';
+        box.appendChild(chkCard);
+      }
+
+      // ⑥ 책 앞부분 원문 이론 (서버 추출 시 자동 연동)
+      var bk = d.book_excerpt;
+      var bookCard = h('details', { cls: 'card jp-card', id: 'th-book' },
+        h('summary', { text: bk ? '⑥ 책 앞부분 원문 함께 보기 (' + bk.part + '권 ' + bk.start_page + '~' + bk.end_page + '쪽)' : '⑥ 책 앞부분 원문 (추출 전)' }),
+        bk ? para(bk.text)
+          : h('p', { cls: 'jp-sub', style: 'margin-top:8px', text: '아직 서버에서 책 앞부분 이론 원문을 뽑지 않았어요. 서버에서 `python tools/jobprep_ctci_extract.py`를 한 번 실행하면 책 원문도 여기에 자동으로 함께 표시돼요. (위 한국어 교재만으로도 100% 공부할 수 있어요!)' }));
+      box.appendChild(bookCard);
+
+      // 하단 마무리 액션 카드
+      box.appendChild(JP.card('학습 마무리 · 다음 단계',
+        h('div', { cls: 'jp-row' },
+          doneBtn(false),
+          d.first_qid ? JP.link('이 장 문제 풀기 (' + d.first_qid + ') →', '#/code/' + encodeURIComponent(d.first_qid), 'jp-btn') : null,
+          d.next_ch !== null && d.next_ch !== undefined ? JP.link('다음 장 이론 (' + d.next_ch + '장) →', '#/code/theory/' + d.next_ch, 'jp-btn ghost') : null)));
+    }, function (e) { JP.busy(box, e.message); });
   }
 
   function drawRoadmap(wrap, d, stuckTotal) {
@@ -151,6 +337,11 @@
       JP.btn('막힌 문제만 (' + stuckTotal + ')', function () { ROADMAP_SORT = 'stuck'; drawRoadmap(wrap, d, stuckTotal); }, ROADMAP_SORT === 'stuck' ? 'on' : 'ghost'));
     wrap.textContent = '';
     wrap.appendChild(chips);
+
+    // 0장 Big-O 고정 배너
+    wrap.appendChild(h('a', { cls: 'jp-theory-link', href: '#/code/theory/0' },
+      h('span', { text: '0장. Big-O 시간·공간 복잡도 (필수 선이수 교재)' }),
+      JP.tag(d.theory_zero_done ? '✓ 이론 완료' : '먼저 읽기 →', d.theory_zero_done ? 'on' : 'ac')));
 
     var chs = d.chapters || [];
     if (ROADMAP_SORT === 'stuck') {
@@ -181,10 +372,14 @@
           h('span', { cls: 'jp-ch-name', text: c.ch + '장. ' + (c.title_ko || c.title) }),
           c.title_ko ? h('span', { cls: 'jp-ch-en', text: c.title }) : null),
         h('div', { cls: 'jp-row', style: 'margin:0;gap:4px' },
+          c.theory_done ? JP.tag('이론 ✓', 'on') : null,
           c.stuck ? JP.tag('막힘 ' + c.stuck, 'warn') : null,
           JP.tag(c.solved + '/' + c.n + ' (' + (c.pct || 0) + '%)', c.n && c.solved === c.n ? 'on' : 'ac')));
       det.appendChild(h('summary', null, top, JP.prog(c.pct || 0, c.n && c.solved === c.n ? 'gr' : '')));
       var qlist = h('div', { cls: 'jp-ch-qlist' });
+      qlist.appendChild(h('a', { cls: 'jp-theory-link', href: '#/code/theory/' + c.ch },
+        h('span', { text: c.ch + '장 이론 교재 먼저 보기' }),
+        JP.tag(c.theory_done ? '✓ 완료 · 다시 보기' : '이론 공부 →', c.theory_done ? 'on' : 'ac')));
       var qs = c.questions || [];
       if (!qs.length) {
         qlist.appendChild(h('p', { cls: 'jp-sub', text: '등록된 문제가 없어요.' }));
@@ -204,12 +399,11 @@
     }
 
     if (ROADMAP_SORT === 'book') {
-      wrap.appendChild(h('p', { cls: 'jp-sub', text: '각 장을 누르면 문제 목록이 펼쳐져요. 원하는 문제를 바로 눌러 풀 수 있어요.' }));
+      wrap.appendChild(h('p', { cls: 'jp-sub', text: '각 장을 누르면 이론 교재와 문제 목록이 펼쳐져요.' }));
       chs.forEach(function (c) { wrap.appendChild(chapterCard(c)); });
       return;
     }
 
-    // 추천 난이도 단계별 그룹
     var chMap = {};
     chs.forEach(function (c) { chMap[c.ch] = c; });
     (d.stages || []).forEach(function (st) {
@@ -232,15 +426,14 @@
     JP.busy(box);
     JP.api('code/q/' + qid).then(function (d) {
       box.textContent = '';
-      // 상단 이동 바
       var nav = h('div', { cls: 'jp-between', style: 'margin:4px 0 8px' },
         JP.link('← 코딩 홈', '#/code', 'jp-btn ghost sm'),
         h('div', { cls: 'jp-row', style: 'margin:0;gap:6px' },
+          JP.link(d.q.ch + '장 이론', '#/code/theory/' + d.q.ch, 'jp-btn ghost sm'),
           d.prev_qid ? JP.link('← ' + d.prev_qid, '#/code/' + encodeURIComponent(d.prev_qid), 'jp-btn ghost sm') : null,
           d.next_qid ? JP.link(d.next_qid + ' →', '#/code/' + encodeURIComponent(d.next_qid), 'jp-btn ghost sm') : null));
       box.appendChild(nav);
 
-      // 문제 헤더 카드
       var stTag = d.state === 'solved' ? JP.tag('✓ 완료', 'on') : d.state === 'stuck' ? JP.tag('막힘 표시', 'warn') : JP.tag('미풀이');
       var qHead = h('h2', { cls: 'jp-h' }, h('span', { text: d.q.qid + ' ' + d.q.title }), stTag);
       box.appendChild(JP.card(qHead,
@@ -253,12 +446,12 @@
 
       if (d.making) {
         box.appendChild(JP.card('학습 사다리 준비 중',
-          h('p', { cls: 'jp-sub', text: d.err ? '준비하지 못했어요: ' + d.err : '개념·몸풀기·힌트를 처음 한 번만 만들고 있어요 — 5초마다 자동 확인해요.' })));
+          h('p', { cls: 'jp-sub', text: d.err ? '준비하지 못했어요: ' + d.err : '개념·몸풀기·힌트를 처음 한 번만 만들고 있어요 — 5초마다 자동 확인해요.' }),
+          JP.link('기다리는 동안 ' + d.q.ch + '장 이론 먼저 읽기 →', '#/code/theory/' + d.q.ch, 'jp-btn ghost sm')));
         if (!d.err) setTimeout(function () { if (JP.ctx === qid && location.hash.indexOf(qid) >= 0) question(box, qid); }, 5000);
         return;
       }
 
-      // 6단계 스텝 안내 바
       var steps = d.kind === 'code'
         ? [['① 개념', 's-concept'], ['② 몸풀기', 's-warm'], ['③ 책 문제', 's-book'], ['④ 힌트', 's-hint'], ['⑤ 풀이', 's-sol'], ['⑥ 심화', 's-twist']]
         : [['① 개념', 's-concept'], ['③ 설명 답안', 's-book'], ['④ 힌트', 's-hint'], ['⑤ 풀이', 's-sol'], ['⑥ 심화', 's-twist']];

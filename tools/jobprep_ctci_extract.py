@@ -78,6 +78,16 @@ def solution_starts(pages: list[str], begin: int) -> list[int]:
     return [first[c] - 1 for c in range(1, 18)] + [end]
 
 
+def big_o_span(ol: dict[str, int], first_ch_page: int) -> tuple[int, int] | None:
+    hit = [p for t, p in ol.items() if re.search(r"\bBig\s*O\b", t, re.I)]
+    if not hit:
+        return None
+    start = hit[0]
+    nxt = sorted(p for p in ol.values() if start < p <= first_ch_page)
+    end = nxt[0] if nxt else first_ch_page
+    return (start, end) if end > start else None
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", default=os.environ.get("JOBPREP_DATA_DIR") or "~/jobprep-data")
@@ -97,10 +107,12 @@ def main() -> int:
     pages = [(p.extract_text() or "") for p in r1.pages]
     n1 = len(pages)
     pages += [(p.extract_text() or "") for p in r2.pages]
-    ch_pages = chapter_starts(outline_pages(r1))
+    ol = outline_pages(r1)
+    ch_pages = chapter_starts(ol)
     sol_pages = solution_starts(pages, ch_pages[-1])
     qs = ctci.split_questions(pages, ch_pages)
     missing = ctci.find_solutions(pages, sol_pages, qs)
+    theories = ctci.split_chapter_theories(pages, ch_pages, part1_pages=n1, big_o_span=big_o_span(ol, ch_pages[0]))
     over_p = d / "overrides.json"
     if over_p.exists():
         qs = ctci.apply_overrides(qs, json.loads(over_p.read_text(encoding="utf-8")))
@@ -110,8 +122,10 @@ def main() -> int:
     for q in qs:
         write(d / "text" / f"{q['qid']}.json", {"question": q.get("question") or "", "book_hints_raw": q.get("book_hints_raw") or "",
                                                  "solution": q.get("solution") or ""})
+    for ch, th in theories.items():
+        write(d / "theory" / f"{ch}.json", th)
     write(d / "index.json", rows)
-    print(f"문제 {len(rows)}개 · 코드 {sum(1 for r in rows if r['kind'] == 'code')} · 설명 {sum(1 for r in rows if r['kind'] == 'explain')}")
+    print(f"문제 {len(rows)}개 · 코드 {sum(1 for r in rows if r['kind'] == 'code')} · 설명 {sum(1 for r in rows if r['kind'] == 'explain')} · 이론 원문 {len(theories)}장")
     for r in rows:
         if not r["title"] or r["sol_page"] is None:
             print(f"  확인: {r['qid']} 제목='{r['title']}' 문제쪽={r['q_part']}-{r['q_page']} 풀이쪽={r['sol_part']}-{r['sol_page']}")

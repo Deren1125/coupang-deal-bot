@@ -90,6 +90,39 @@ def split_questions(pages: list[str], ch_pages: list[int]) -> list[dict[str, Any
     return out
 
 
+def split_chapter_theories(pages: list[str], ch_pages: list[int], *, part1_pages: int = 10**9,
+                           big_o_span: tuple[int, int] | None = None) -> dict[int, dict[str, Any]]:
+    """각 장 시작 쪽 ~ 'Interview Questions' 직전까지의 앞부분 이론 글 추출 (순수 함수). 0장은 big_o_span."""
+    def part_of(p: int) -> tuple[int, int]:
+        return (1, p + 1) if p < part1_pages else (2, p - part1_pages + 1)
+
+    out: dict[int, dict[str, Any]] = {}
+    if big_o_span and 0 <= big_o_span[0] < big_o_span[1]:
+        a, b = big_o_span
+        lines = _lines(pages, a, b)
+        txt = "\n".join(ln.rstrip() for _i, ln in lines).strip()
+        if txt:
+            sp, sn = part_of(a)
+            _ep, en = part_of(max(a, min(b, len(pages)) - 1))
+            out[0] = {"ch": 0, "part": sp, "start_page": sn, "end_page": en, "text": txt[:60000]}
+    for c in range(len(ch_pages) - 1):
+        ch = c + 1
+        lines = _lines(pages, ch_pages[c], ch_pages[c + 1])
+        k = next((j for j, (_i, ln) in enumerate(lines) if "Interview Questions" in ln), None)
+        if k is None:
+            k = next((j for j, (_i, ln) in enumerate(lines) if re.match(rf"^\s*{ch}\s*[.,]\s*1\s", ln)), len(lines))
+        intro = lines[:k]
+        txt = "\n".join(ln.rstrip() for _i, ln in intro).strip()
+        if not txt:
+            continue
+        first_p = intro[0][0]
+        last_p = intro[-1][0]
+        sp, sn = part_of(first_p)
+        _ep, en = part_of(last_p)
+        out[ch] = {"ch": ch, "part": sp, "start_page": sn, "end_page": en, "text": txt[:60000]}
+    return out
+
+
 def _title_in(nt: str, pre: str) -> bool:
     if not nt:
         return False
@@ -497,12 +530,16 @@ def _curriculum_sorted(idx: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def today_view(jp: Any) -> dict[str, Any]:
+    from dealbot.dashboard.jobprep import ctci_theory
+
     idx = load_index(jp)
     if not idx:
-        return {"ready": False, "text": "CtCI 목록을 아직 만들지 않았어요 (tools/jobprep_ctci_extract.py 한 번)"}
+        return {"ready": False, "text": "CtCI 목록을 아직 만들지 않았어요 (tools/jobprep_ctci_extract.py 한 번)",
+                "theory_progress": ctci_theory.progress_summary(jp)}
     qt = quota(jp)
     prog = progress_map(jp)
     lads = _ladder_qids(jp)
+    dm = ctci_theory.done_map(jp)
     rev_map = {r["qid"]: r for r in jp.store.q("SELECT qid, due, n FROM reviews")}
     pos = {ch: i + 1 for i, ch in enumerate(CURRICULUM_ORDER)}
     chapters = []
@@ -521,18 +558,20 @@ def today_view(jp: Any) -> dict[str, Any]:
         chapters.append({"ch": ch, "title": CH_TITLES[ch], "title_ko": CH_KO.get(ch, ""), "n": len(rows), "solved": solved_n,
                          "stuck": stuck_n, "pct": round(solved_n * 100 / len(rows)) if rows else 0,
                          "kind": "code" if ch in CODE_CH else "explain", "stage": st["key"], "stage_label": st["label"],
-                         "level": st["level"], "order_idx": pos.get(ch, 99), "questions": qs})
+                         "level": st["level"], "order_idx": pos.get(ch, 99), "theory_done": str(ch) in dm,
+                         "has_book_theory": ctci_theory.load_book_theory(jp, ch) is not None, "questions": qs})
     new = []
     for r in next_new(jp, max(2, qt["per_day"])):
         st = CH_STAGE.get(r["ch"], STAGES[-1])
         new.append({**r, "ch_title_ko": CH_KO.get(r["ch"], ""), "stage": st["key"], "stage_label": st["label"],
-                    "level": st["level"], "ladder": r["qid"] in lads})
+                    "level": st["level"], "ladder": r["qid"] in lads, "theory_done": str(r["ch"]) in dm})
     reviews = []
     for r in due_reviews(jp):
         st = CH_STAGE.get(r["ch"], STAGES[-1])
         reviews.append({**r, "ch_title_ko": CH_KO.get(r["ch"], ""), "stage_label": st["label"], "level": st["level"]})
     stages = [{"key": s["key"], "label": s["label"], "level": s["level"], "desc": s["desc"], "chapters": list(s["chapters"])} for s in STAGES]
     return {"ready": True, "quota": qt, "new": new, "reviews": reviews, "chapters": chapters, "stages": stages,
+            "theory_progress": ctci_theory.progress_summary(jp), "theory_zero_done": "0" in dm,
             "service_mode": bool(jp.store.kv_get("service_mode", False)), "sandbox": {"mode": jp.sandbox.mode(), "strong": jp.sandbox.strong()}}
 
 

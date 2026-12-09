@@ -299,12 +299,13 @@ def _to_jpeg(path: Path) -> bytes | None:
 
 
 def _routes(jp: Jobprep) -> tuple[dict[str, Any], dict[str, Any]]:
-    from dealbot.dashboard.jobprep import academic, cases, chat, ctci, english, jobs, library, pron, profile, speech, today
+    from dealbot.dashboard.jobprep import academic, cases, chat, ctci, ctci_theory, english, jobs, library, pron, profile, speech, today
 
     get = {
         "today": lambda q: today.view(jp), "profile": lambda q: profile.view(jp), "acad": lambda q: academic.view(jp),
         "jobs": lambda q: jobs.view(jp, q), "jobs/board": lambda q: jobs.board_view(jp), "jobs/watch": lambda q: {"watch": jobs.watch_view(jp)},
         "cases": lambda q: cases.view(jp, q), "code/today": lambda q: ctci.today_view(jp), "code/progress": lambda q: ctci.today_view(jp),
+        "code/theory": lambda q: ctci_theory.list_view(jp),
         "lib": lambda q: library.view(jp, q), "speech": lambda q: speech.view(jp), "human/today": lambda q: {"topic": speech.human_today(jp)},
         "eng/today": lambda q: english.today_view(jp), "eng/cards": lambda q: english.cards(jp), "pron/set": lambda q: pron.view_set(jp),
         "pron/history": lambda q: pron.history(jp), "settings": lambda q: jp.settings_view(), "chat": lambda q: chat.view(jp, q),
@@ -318,6 +319,7 @@ def _routes(jp: Jobprep) -> tuple[dict[str, Any], dict[str, Any]]:
         "cases/compare": lambda b: cases.compare(jp, b), "cases/add": lambda b: cases.add(jp, b),
         "code/step": lambda b: ctci.step(jp, b), "code/run": lambda b: ctci.run(jp, b), "code/feedback": lambda b: ctci.feedback(jp, b),
         "code/compare": lambda b: ctci.compare(jp, b), "code/self": lambda b: ctci.self_grade(jp, b), "code/mode": lambda b: ctci.set_mode(jp, b),
+        "code/theory/done": lambda b: ctci_theory.set_done(jp, b),
         "lib/add": lambda b: library.add(jp, b), "lib/del": lambda b: library.delete(jp, b), "lib/summary": lambda b: library.summarize(jp, b),
         "speech/url": lambda b: speech.from_url(jp, b), "human/say": lambda b: speech.human_say(jp, b),
         "eng/expr": lambda b: english.set_expr(jp, b), "eng/after": lambda b: english.after(jp, b), "chat": lambda b: chat.send(jp, b),
@@ -335,7 +337,7 @@ def register(web: Any, api: Any) -> Jobprep | None:
         return None
     from dealbot.dashboard.actions import RateWindow
     from dealbot.dashboard.api import jresp
-    from dealbot.dashboard.jobprep import ctci, page, pron, sandbox
+    from dealbot.dashboard.jobprep import ctci, ctci_theory, page, pron, sandbox
     from dealbot.dashboard.jobprep.llm import CapError, LlmError
     from dealbot.dashboard.jobprep.store import JpError, PathError
 
@@ -371,6 +373,9 @@ def register(web: Any, api: Any) -> Jobprep | None:
             m = re.fullmatch(r"code/q/(\d{1,2}\.\d{1,2})", rest)
             if m:
                 return j(200, ctci.q_view(jp, m.group(1)))
+            m = re.fullmatch(r"code/theory/(\d{1,2})", rest)
+            if m:
+                return j(200, ctci_theory.chapter_view(jp, int(m.group(1))))
             m = re.fullmatch(r"pron/take/(\d{1,9})", rest)
             if m:
                 pron.pump(jp)

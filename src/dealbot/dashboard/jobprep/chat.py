@@ -35,6 +35,14 @@ def context(jp: Any, tab: str, ctx: str) -> str:
                           "LEFT JOIN companies c ON c.id=j.company_id WHERE j.state='open' AND j.auto_out=0 ORDER BY COALESCE(j.fit,0) DESC LIMIT 200")
         rows = jobs.visible(jp.store, rows)[:20]
         parts.append("[보이는 공고] " + " / ".join(f"{r['company']}·{r['title']}·{r['loc']}·★{r['fit'] or '-'}·마감 {r['deadline'] or '-'}" for r in rows))
+    elif tab == "code" and ctx.startswith("theory:"):
+        from dealbot.dashboard.jobprep import ctci_theory
+
+        ch_s = ctx.split(":", 1)[1]
+        t = ctci_theory.THEORY.get(int(ch_s)) if ch_s.isdigit() else None
+        if t:
+            parts.append(f"[이론 교재 {t['ch']}장 {t['title_ko']} ({t['title_en']})] {t['summary']}")
+            parts.append("[소단원] " + " / ".join(s["title"] for s in t["sections"]))
     elif tab == "code" and ctx:
         q = next((r for r in ctci.load_index(jp) if r["qid"] == ctx), None)
         text = ctci.load_text(jp, ctx)

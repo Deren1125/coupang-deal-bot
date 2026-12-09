@@ -265,3 +265,56 @@ def test_curriculum_stages_pct_streak_and_chapter_questions(jp) -> None:  # type
     qv = ctci.q_view(jp, "1.2")
     assert qv["prev_qid"] == "1.1" and qv["next_qid"] == "1.3" and qv["ch_title_ko"] == "배열과 문자열"
 
+
+def test_theory_textbook_all_18_chapters_and_progress(jp) -> None:  # type: ignore[no-untyped-def]
+    from dealbot.dashboard.jobprep import chat, ctci_theory
+
+    assert set(ctci_theory.THEORY) == set(range(18))
+    for ch, t in ctci_theory.THEORY.items():
+        assert t["ch"] == ch and t["title_ko"] and t["summary"]
+        assert t["sections"] and t["complexity"] and t["patterns"] and t["pitfalls"] and t["checklist"]
+
+    lv = ctci_theory.list_view(jp)
+    assert lv["progress"] == {"done": 0, "total": 18, "pct": 0} and len(lv["chapters"]) == 18
+    assert lv["chapters"][0]["ch"] == 0
+
+    res = ctci_theory.set_done(jp, {"ch": 0, "done": True})
+    assert res["done"] is True and res["progress"]["done"] == 1
+    ctci_theory.set_done(jp, {"ch": 1, "done": True})
+
+    tv = ctci.today_view(jp)
+    assert tv["theory_zero_done"] is True and tv["theory_progress"]["done"] == 2
+    ch1 = next(c for c in tv["chapters"] if c["ch"] == 1)
+    assert ch1["theory_done"] is True
+
+    cv = ctci_theory.chapter_view(jp, 1)
+    assert cv["done"] is True and cv["prev_ch"] == 0 and cv["next_ch"] == 2 and cv["first_qid"] == "1.1"
+    assert cv["book_ready"] is False and cv["book_excerpt"] is None
+
+    ctx = chat.context(jp, "code", "theory:1")
+    assert "배열과 문자열" in ctx
+
+
+def test_split_chapter_theories_and_book_excerpt(jp) -> None:  # type: ignore[no-untyped-def]
+    import json
+    from dealbot.dashboard.jobprep import ctci_theory
+
+    pages = [
+        "VI. Big O\nBig O measures runtime growth.\n",
+        "1\nArrays and Strings\nHash tables map keys to values.\nInterview Questions\n1.1 Is Unique: text.\nHints: #1\n",
+        "2\nLinked Lists\nNodes point to next node.\nInterview Questions\n2.1 Remove Dups: text.\nHints: #2\n",
+        "X. Solutions\n",
+    ]
+    theories = ctci.split_chapter_theories(pages, [1, 2, 3], part1_pages=10, big_o_span=(0, 1))
+    assert set(theories) == {0, 1, 2}
+    assert "Big O measures" in theories[0]["text"]
+    assert "Hash tables map" in theories[1]["text"] and "Is Unique" not in theories[1]["text"]
+    assert "Nodes point" in theories[2]["text"] and "Remove Dups" not in theories[2]["text"]
+
+    tdir = ctci_theory.theory_dir(jp)
+    tdir.mkdir(parents=True, exist_ok=True)
+    (tdir / "1.json").write_text(json.dumps(theories[1], ensure_ascii=False), encoding="utf-8")
+    cv = ctci_theory.chapter_view(jp, 1)
+    assert cv["book_ready"] is True and "Hash tables map" in cv["book_excerpt"]["text"]
+
+
