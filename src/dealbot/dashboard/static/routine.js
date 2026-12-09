@@ -281,8 +281,8 @@ const DOT = {issue: '#F2B400', finance: '#3B82F6', hotdeal: '#EF4444', deals: '#
 const SEC = [['올리기', i => i.group === '발행' || i.group === '예약'], ['이웃 글 들르기 (공감·댓글)', i => i.id.startsWith('nb-visit')],
   ['서로이웃 신청', i => i.id.startsWith('nb-add')], ['그 밖', i => true]];
 const sh = (t, n) => el('p', {class: 'sg'}, t, n ? el('i', {}, n) : null);
-const UG = {past: '밀린 영상', today: '오늘 올릴 영상', tomorrow: '내일 올릴 영상'};
-const urows = () => up && up.groups ? up.groups.filter(g => UG[g.key]).flatMap(g => g.items.filter(x => !x.lb && !(g.key === 'past' && x.done)).map(x => Object.assign(x, {g: g.key}))) : [];
+const URG_ACT = new Set(['owner_todo', 'upload_error', 'claim_check']);
+const urows = () => up && Array.isArray(up.todo_items) ? up.todo_items.filter(x => !x.lb) : [];
 async function udone(x) {
   const v = !x.done;
   x.done = v; bump();
@@ -290,14 +290,30 @@ async function udone(x) {
   if (!(st === 200 && d.status === 'ok')) { x.done = !v; bump(); toast(why(st, d, '체크하지 못했어요 — 잠시 뒤 다시')); }
 }
 function vid(x) {
+  const acts = Array.isArray(x.actions) ? x.actions : [], manual = x.platform !== 'todo' && !acts.some(a => URG_ACT.has(a.kind));
   const tg = (x.tags || []).map(t => '#' + t).join(' '), d = [x.desc, tg].filter(Boolean).join('\n\n');
+  const openU = x.action_url && x.action_url !== x.watch_url && x.action_url !== x.file_url ? x.action_url : '';
+  const hint = acts.map(a => a.hint).filter(Boolean).join(' · ') || x.note || '';
   return el('div', {class: 'it mi' + (x.done ? ' dn' : ''), 'data-id': 'up:' + x.id},
-    x.gate ? el('button', {class: 'cb', type: 'button', role: 'checkbox', 'aria-checked': x.done ? 'true' : 'false', 'aria-label': x.title || x.what, onclick: () => udone(x)}, x.done ? '✓' : '') : el('span', {class: 'cb', style: 'opacity:.35'}),
-    el('div', {class: 'grow'}, el('span', {class: 't'}, [x.g === 'past' ? x.when_text : x.hm, x.plat, x.what].filter(Boolean).join(' · ')),
-      el('span', {class: 's'}, x.gate ? [x.title, x.note].filter(Boolean).join(' · ') : '검수 대기 · 아직 올리지 마세요'),
-      x.done ? null : el('div', {class: 'bt'}, x.file_url ? el('a', {class: 'sm', href: x.file_url, target: '_blank', rel: 'noopener noreferrer'}, x.gate ? '파일 받기 ↗' : '영상 보기 ↗') : null,
-        x.gate && x.title ? el('button', {class: 'sm', type: 'button', onclick: () => copy(x.title)}, '제목 복사') : null,
-        x.gate && d ? el('button', {class: 'sm', type: 'button', onclick: () => copy(d)}, '설명·태그 복사') : null)));
+    el('button', {class: 'cb', type: 'button', role: 'checkbox', 'aria-checked': x.done ? 'true' : 'false', 'aria-label': x.title || x.what, onclick: () => udone(x)}, x.done ? '✓' : ''),
+    el('div', {class: 'grow'}, el('span', {class: 't'}, acts.map(a => el('i', {class: 'sc h'}, a.badge)), x.title || [x.plat, x.what].filter(Boolean).join(' · ')),
+      el('span', {class: 's'}, [x.plat, x.what, x.hm || x.when_text, hint].filter(Boolean).join(' · ')),
+      x.done ? null : el('div', {class: 'bt'},
+        x.watch_url ? el('a', {class: 'sm', href: x.watch_url, target: '_blank', rel: 'noopener noreferrer'}, '유튜브 열기 ↗') : null,
+        openU ? el('a', {class: 'sm ac', href: openU, target: '_blank', rel: 'noopener noreferrer'}, '바로 열기 ↗') : null,
+        manual && x.file_url ? el('a', {class: 'sm', href: x.file_url, target: '_blank', rel: 'noopener noreferrer'}, '파일 받기 ↗') : null,
+        manual && x.title ? el('button', {class: 'sm', type: 'button', onclick: () => copy(x.title)}, '제목 복사') : null,
+        manual && d ? el('button', {class: 'sm', type: 'button', onclick: () => copy(d)}, '설명·태그 복사') : null)));
+}
+function shAuto() {
+  if (!up || (!up.auto_summary && !up.inbox_url)) return null;
+  const ln = (up.auto_summary && up.auto_summary.line) || (up.err || '자동 발행 정상 · 지금 손댈 영상 없어요');
+  return el('div', {class: 'it mi', 'data-id': 'sh-auto'}, el('span', {class: 'cb', style: 'opacity:.35'}),
+    el('div', {class: 'grow'}, el('span', {class: 't'}, '🤖 ' + ln),
+      el('span', {class: 's'}, '유튜브 자동 업로드·고정댓글은 할일에 넣지 않아요 (고정댓글은 알림만)'),
+      el('div', {class: 'bt'},
+        up.inbox_url ? el('a', {class: 'sm', href: up.inbox_url, target: '_blank', rel: 'noopener noreferrer'}, '📥 클립 올리기 ↗') : null,
+        el('a', {class: 'sm', href: '#/sns/shorts'}, '전체 일정 ›'))));
 }
 const ytc = () => up && up.yt && up.yt.kind ? up.yt : null;
 function ytcard(y) {
@@ -327,14 +343,15 @@ const apRow = (k, t) => el('div', {class: 'it mi', 'data-id': 'autopub:' + k}, e
   el('div', {class: 'grow'}, el('span', {class: 't'}, t), el('div', {class: 'bt'}, el('a', {class: 'sm', href: '#/connect'}, '책갈피 설치'))));
 function part(k, label, extra, hot) {
   hot = hot || [];
-  const ur = k === 'shorts' ? urows() : [], ul = ur.filter(x => x.gate && !x.done), yt = k === 'shorts' && by() ? ytc() : null, yl = yt && yt.kind === 'login' ? 1 : 0;
-  const xs = by() ? mine(k) : [], left = xs.filter(i => !i.done && !nr(i)), w = xs.filter(i => !i.done && nr(i)).length, n = left.length + extra.length + hot.length + ul.length + yl, m = left.reduce((a, i) => a + i.min, 0) + ul.length * 3;
-  const hn = hot.length + yl + ur.filter(x => x.g === 'past' && x.gate && !x.done).length, rz = k === 'issue' && by() ? rising() : null;
+  const ur = k === 'shorts' ? urows() : [], ul = ur.filter(x => !x.done), yt = k === 'shorts' && by() ? ytc() : null, yl = yt && yt.kind === 'login' ? 1 : 0;
+  const sa = k === 'shorts' && by() ? shAuto() : null;
+  const xs = by() ? mine(k) : [], left = xs.filter(i => !i.done && !nr(i)), w = xs.filter(i => !i.done && nr(i)).length, n = left.length + extra.length + hot.length + ul.length + yl, m = left.reduce((a, i) => a + i.min, 0) + ul.length * 2;
+  const hn = hot.length + yl + ul.filter(x => (x.actions || []).some(a => URG_ACT.has(a.kind))).length, rz = k === 'issue' && by() ? rising() : null;
   cnt[k] = {n, m, u: hn, w};
   const sv = data && data.seoi && data.seoi.by && data.seoi.by[k];
   if (sv) cnt[k].v = sv.visit;
-  if (!xs.length && !extra.length && !hot.length && !ur.length && !yt && !rz) return [];
-  const o = W.SBHub || (bo[k] == null ? k === 'issue' : bo[k]), bar = el('i'), all = xs.length + extra.length + hot.length + ur.filter(x => x.gate).length + yl || 1, body = [];
+  if (!xs.length && !extra.length && !hot.length && !ur.length && !yt && !sa && !rz) return [];
+  const o = W.SBHub || (bo[k] == null ? k === 'issue' : bo[k]), bar = el('i'), all = xs.length + extra.length + hot.length + ur.length + yl || 1, body = [];
   bar.style.width = Math.round(100 * Math.max(0, all - n - w) / all) + '%';
   if (o) {
     const used = new Set(), sec = (t, f, pre) => { const g = xs.filter(i => !used.has(i) && f(i)); g.forEach(i => used.add(i)); const d = g.filter(i => !i.done), q = d.filter(nr).length;
@@ -342,7 +359,8 @@ function part(k, label, extra, hot) {
     if (rz) body.push(rz);
     if (hot.length) body.push(sh('급한 것', hot.length), hot);
     if (yt) body.push(ytcard(yt));
-    Object.keys(UG).forEach(g => { const r = ur.filter(x => x.g === g); if (r.length) body.push(sh(UG[g], r.filter(x => x.gate && !x.done).length || '끝'), r.map(vid)); });
+    if (ur.length) body.push(sh('지금 내가 할 일', ul.length || '끝'), ur.map(vid));
+    if (sa) body.push(sh('자동 발행 현황', ''), sa);
     if (data && data.autopub && data.autopub[k]) body.push(apRow(k, data.autopub[k]));
     const pn = xs.filter(i => i.pubnow && !i.done && !nr(i)).sort(frCmp);
     if (pn.length) { pn.forEach(i => used.add(i)); body.push(sh('⚡ 지금 발행할 글 (신선도순)', pn.length), pn.map(item)); }

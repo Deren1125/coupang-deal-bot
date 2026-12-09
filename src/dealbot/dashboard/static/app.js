@@ -970,7 +970,7 @@ function vTodo() {
   if (R.sub === 'deal') out.push(el('div', {class: 'top'}, el('span', {class: 'sub'}, `딜만 보는 중 · ${items.length}개`), el('a', {class: 'lnk', href: '#/todo'}, '전체 보기')));
   else if (S.todo.length && !RB) out.push(glance(S.todo));
   const hu = i => i.sev === 'stop' || i.sev === 'hot' || i.cue === '급해요' || (i.expires_at && i.expires_at - now() < 3 * 3600);
-  if (RB) [['issue', '데런픽'], ['finance', '드라마'], ['hotdeal', '라커룸'], ['deals', '딜'], ['sns', 'SNS'], ['shorts', '숏폼·릴스·룩북'], ['', '기타']].forEach(([k, l]) => {
+  if (RB) [['issue', '데런픽'], ['finance', '드라마'], ['hotdeal', '라커룸'], ['deals', '딜'], ['sns', 'SNS'], ['shorts', '숏폼'], ['', '기타']].forEach(([k, l]) => {
     const xs = items.filter(i => bk(i) === k && i.kind !== 'uploads');
     out.push(...W.SBRoutine.part(k, l, xs.filter(i => !hu(i)).map(x => item(x)), xs.filter(hu).map(x => item(x))));
   });
