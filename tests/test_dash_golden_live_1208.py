@@ -201,3 +201,57 @@ def test_checklist_stays_checked_across_pub_rsv_switch_and_pasted_flag(settings:
     finally:
         bot.db.close()
 
+
+def test_late_tap_first_post_always_now_and_rest_respace_inside_golden_window() -> None:
+    """주인 12/09: 14:30에 늦게 책갈피를 누르면 첫 글은 무조건 지금 발행, 나머지 3편도 첫 발행 시각(14:30) 기준으로 황금시간대(19:30) 안으로 재조정."""
+    db = FakeDb()
+    now = datetime(2026, 12, 9, 14, 30, tzinfo=KST).timestamp()
+    rows = [
+        _row(1, blog="hotdeal", group="예약", when={"at": "2026-12-09T08:10", "label": "12/9 08:10", "rule": False}),
+        _row(2, blog="hotdeal", group="예약", when={"at": "2026-12-09T10:40", "label": "12/9 10:40", "rule": False}),
+        _row(3, blog="hotdeal", group="예약", when={"at": "2026-12-09T13:20", "label": "12/9 13:20", "rule": False}),
+        _row(4, blog="hotdeal", group="예약", when={"at": "2026-12-09T16:10", "label": "12/9 16:10", "rule": False}),
+    ]
+    slots = autopub.schedule(db, "hotdeal", rows, now, KST, first_now=True)
+    assert slots["rsv:hotdeal:1"] == ""  # 첫 글 무조건 즉시 발행
+    rest = [datetime.strptime(slots[f"rsv:hotdeal:{k}"], "%Y-%m-%dT%H:%M") for k in (2, 3, 4)]
+    assert rest == sorted(rest)
+    assert all(d.date().isoformat() == "2026-12-09" for d in rest)
+    assert (rest[0] - datetime(2026, 12, 9, 14, 30)).total_seconds() > 40 * 60
+    assert all((b - a).total_seconds() > 40 * 60 for a, b in zip(rest, rest[1:]))
+    assert (rest[-1].hour, rest[-1].minute) <= (19, 30), [d.strftime("%H:%M") for d in rest]
+
+
+def test_very_late_tap_after_golden_window_keeps_all_posts_today_from_first_publish() -> None:
+    """주인 12/09: 데런픽 황금시간대(16:50)가 지난 17:20에 늦게 눌러도 오늘 0편이면 1번 글 즉시 발행 + 나머지 3편도 오늘 22:50 안으로 자연 재조정."""
+    db = FakeDb()
+    now = datetime(2026, 12, 9, 17, 20, tzinfo=KST).timestamp()
+    rows = [_row(10 + k, blog="issue", group="예약") for k in range(4)]
+    slots = autopub.schedule(db, "issue", rows, now, KST, first_now=True)
+    assert slots["rsv:issue:10"] == ""  # 첫 글 무조건 즉시 발행
+    rest = [datetime.strptime(slots[f"rsv:issue:{10 + k}"], "%Y-%m-%dT%H:%M") for k in (1, 2, 3)]
+    assert rest == sorted(rest)
+    assert all(d.date().isoformat() == "2026-12-09" for d in rest), [d.isoformat() for d in rest]
+    assert (rest[0] - datetime(2026, 12, 9, 17, 20)).total_seconds() > 40 * 60
+    assert all((b - a).total_seconds() > 40 * 60 for a, b in zip(rest, rest[1:]))
+    assert (rest[-1].hour, rest[-1].minute) <= (22, 50)
+
+
+def test_late_tap_with_pubnow_posts_after_golden_window_keeps_second_pubnow_today() -> None:
+    """주인 12/09: 17:30(데런픽 황금시간대 16:50 이후)에 즉시 글 2편+예약 1편을 눌러도 1번 즉시 · 2번 40~50분 뒤 오늘 · 3번 오늘 뒤로."""
+    db = FakeDb()
+    now = datetime(2026, 12, 9, 17, 30, tzinfo=KST).timestamp()
+    rows = [
+        _row(21, blog="issue", pubnow=True, fresh=1.00),
+        _row(22, blog="issue", pubnow=True, fresh=0.95),
+        _row(23, blog="issue", group="예약"),
+    ]
+    slots = autopub.schedule(db, "issue", rows, now, KST, first_now=True)
+    assert slots["pub:issue:21"] == ""
+    t2 = datetime.strptime(slots["pub:issue:22"], "%Y-%m-%dT%H:%M")
+    t3 = datetime.strptime(slots["rsv:issue:23"], "%Y-%m-%dT%H:%M")
+    assert t2.date().isoformat() == "2026-12-09"
+    assert 40 <= (t2 - datetime(2026, 12, 9, 17, 30)).total_seconds() / 60 <= 55
+    assert t3.date().isoformat() == "2026-12-09" and (t3 - t2).total_seconds() > 40 * 60
+
+
