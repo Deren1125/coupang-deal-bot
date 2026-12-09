@@ -186,12 +186,13 @@ def test_routine_view_overlays_live_autopub_plan_time(settings: Settings, tmp_pa
 # ---------------------------------------------------------------- 3) 꾸미기 v18 · 하루치 v13 코드·크기 점검
 @needs_node
 def test_v18_kkumi_and_v13_autopub_sizes_and_recheck_tolerance() -> None:
-    assert kkumi.version() == 18 and autopub.version() == 13
+    assert kkumi.version() == 18 and autopub.version() == 14
     assert len(kkumi.bookmarklet()) < 31000
     assert len(autopub.view(FakeDb(), "https://52-79-136-64.sslip.io")["code"]) <= autopub.LEN_MAX
     shell = (STATIC / "autopub.js").read_text(encoding="utf-8")
     assert "const noC = " in shell
     assert "lite(it, R, 1)" in shell and "lite(it, R, 0)" in shell
+    assert "[class*=oglink]" in shell and ".se-caption" in shell and "tz(x).length < 8 ? l.join('')" in shell
     noc_line = next(line for line in shell.splitlines() if line.startswith("const noC = "))
     noc_chk = subprocess.run(
         [NODE, "-e", noc_line + "\nconsole.log(JSON.stringify([noC('글 선 글 카드 글')===noC('글 선 글'), noC('글 카드 글 카드 글')==='글', noC('글 포스트잇 카드 선 글')==='글 포스트잇 선 글']));"],

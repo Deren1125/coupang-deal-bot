@@ -48,6 +48,28 @@ def test_postit_text_really_outside_still_stops() -> None:
     assert "포스트잇 1 「120억 그다음 몸값은 얼」 글이 포스트잇 밖에도 있어요" in got["done"][0]["n"], got["done"]
 
 
+@needs_node
+def test_oglink_card_with_short_postit_phrase_is_not_counted_as_outside() -> None:
+    """주인 12/09: 링크 카드(.se-oglink) 기사 제목에 포스트잇 짧은 첫 줄('2초 매진')이 들어 있어도 오탐으로 멈추지 않음."""
+    og_mod = (
+        "</body></html>",
+        "<script>(() => { const C = document.querySelector('.se-content'), card = document.createElement('div');"
+        " card.className = 'se-component se-oglink'; card.innerHTML = '<div class=\"se-module-oglink\"><strong class=\"se-oglink-title\">김용빈 전국투어 동행 대전 대구 2초 매진 예매 안내</strong></div>';"
+        " setInterval(() => { if (C.querySelector('.se-quotation') && !C.querySelector('.se-oglink')) C.append(card); }, 80); })();</script></body></html>",
+    )
+    html = (
+        "<p>김용빈 전국투어 소식이에요.</p><p>팬들이 기다리던 일정 정리해 드려요.</p>"
+        "<blockquote><p>2초 매진</p><p>대전·대구 전석 2초 만에 매진 기록</p></blockquote>"
+        "<p>다음 도시 예매 일정도 확인해 보세요.</p>"
+        + _tags_line(["김용빈", "전국투어"], "셀럽 소식")
+    )
+    post = {"id": "pub:finance:12", "title": "김용빈 전국투어 동행 대전, 대구 2초 매진 뒤 예매는 언제?",
+            "at": "", "label": "지금", "photos": 0, "disc": False, "text": "", "html": html}
+    got = _run([post], mods=TITLE_IN + (og_mod,))
+    assert [d["r"] for d in got["done"]] == ["hold", "ok"] and len(got["pub"]) == 1, got["done"]
+    assert not any("포스트잇 밖" in (d.get("n") or "") for d in got["done"]), got["done"]
+
+
 # ── 첫 글 지금 발행 (주인 11/16 owner_decisions '오늘 발행 글 없으면 1번 글 지금 발행' — v5 에서 빠졌던 것을 되살림 · 11/24 밤 드라마 첫 글이 예약으로 감)
 import json  # noqa: E402
 from datetime import datetime, timedelta  # noqa: E402

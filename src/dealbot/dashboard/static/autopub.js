@@ -11,7 +11,7 @@
    네이버가 자동입력 방지·보호조치·이용 제한·한도 안내를 보이면 풀지 않고 그 자리에서 멈춘다 → 대시보드가 그 블로그를 24시간 쉬게 함.
    알림·확인·입력 창은 쓰지 않는다 (사파리에서 멈춤 — 모두 화면의 한 줄과 단추 하나로). */
 async CFG => {
-const V = 13;
+const V = 14;
 const W = window, D0 = document, S = m => new Promise(r => setTimeout(r, m));
 // 한글 글은 autopub.py 가 Z('…') 로 줄여 넣는다 (seoi.pack — 한 번에 책갈피 one.js 와 같은 Z · 껍데기만 · 정규식 안에 따옴표 없음 · 한글 글 안에 역슬래시 없음)
 const Z = s => s.replace(/([A-I])(..)|J(....)|\.(..)|_/g, (m, a, b, c, d) => a ? String.fromCharCode(44032 + (a.charCodeAt(0) - 65) * 1296 + parseInt(b, 36)) : c || d ? String.fromCharCode(parseInt(c || d, 16)) : ' ');
@@ -289,16 +289,17 @@ const pre = (it, name) => async k => {
 };
 // ── 점검 (하나라도 있으면 발행하지 않음) — lite: 화면에서 다시 읽는 것 (고친 뒤에도 같은 점검) · chk: 꾸미기가 넣으며 적은 것 + lite · again: 발행창을 다시 채워 보고 + lite
 const booked = () => { const r = K.any(['label,[role=radio]'], e => e.innerText.replace(/\s/g, '') === '예약'); return !!r && (r.control ? r.control.checked : r.getAttribute('aria-checked') === 'true'); };
-// v7: 밖 세기(al)는 제목 칸 글을 뺀 본문만 — SE ONE 은 제목 칸도 .se-content 안 (제목에 같은 말이 있으면 밖에 있다고 잘못 봄 · 11/24 밤 아이패드)
-const bodyAll = () => { const c = K.D.querySelector('.se-content'); let t = tz(c.textContent); for (const e of QA(c, TTL)) if (!e.parentElement.closest(TTL)) t = t.replace(tz(e.textContent), ''); return t; };
-// v5: 포스트잇 글 — 원고 인용구마다 첫 줄이 화면의 포스트잇 안에 있는지 · 밖(본문)에 더 있는지 (빈칸·안 보이는 글자 빼고)
+// v7·v14: 밖 세기(al)는 제목 칸·링크 카드([class*=oglink])·캡션(.se-caption)을 뺀 본문만 — 네이버가 가져온 링크 카드 기사 제목과 짧은 포스트잇이 겹쳐 오탐 멈춤 방지 (주인 12/09)
+const XCL = TTL + ',[class*=oglink],.se-caption';
+const bodyAll = () => { const c = K.D.querySelector('.se-content'); let t = tz(c.textContent); for (const e of QA(c, XCL)) if (!e.parentElement.closest(XCL)) t = t.replace(tz(e.textContent), ''); return t; };
+// v5·v14: 포스트잇 글 — 원고 인용구마다 첫 줄이 화면의 포스트잇 안에 있는지 · 밖(본문)에 더 있는지 (빈칸·안 보이는 글자 빼고 · 첫 줄 8자 미만 다줄 포스트잇은 이어서 16자 비교)
 const tz = t => (t || '').replace(/[\s\u200b-\u200d\u2060-\u2064\ufeff]/g, ''), nn = (a, b) => a.split(b).length - 1;
 let miss = '', nt = [];
 const pits = (src, P) => {
   const bq = QA(src, 'blockquote'), qi = tz(K.quotes().map(q => q.textContent).join('|')), al = bodyAll(), st = tz(src.textContent), sq = tz(bq.map(q => q.textContent).join('|'));
   miss = '';
   bq.forEach((q, i) => {
-    const l = QA(q, 'p').map(p => sp(p.textContent)).filter(Boolean), x = l[0] || sp(q.textContent), p = tz(x).slice(0, 16), out = nn(al, p) - nn(qi, p) > nn(st, p) - nn(sq, p), h = '포스트잇 ' + (i + 1) + ' 「' + x.slice(0, 14) + '」 ';
+    const l = QA(q, 'p').map(p => sp(p.textContent)).filter(Boolean), x = l[0] || sp(q.textContent), p = tz(l.length > 1 && tz(x).length < 8 ? l.join('') : x).slice(0, 16), out = nn(al, p) - nn(qi, p) > nn(st, p) - nn(sq, p), h = '포스트잇 ' + (i + 1) + ' 「' + x.slice(0, 14) + '」 ';
     if (!p) return;
     if (!qi.includes(p)) { P.push(h + (out ? '글이 포스트잇 밖에 들어갔어요 — 그 줄을 지우고 ' : '글이 안 들어갔어요 — ') + '「포스트잇 글 복사」 → 빈 포스트잇 안을 눌러 붙여넣기'); miss = miss || (l.length ? l.join('\n') : x); }
     else if (out) P.push(h + '글이 포스트잇 밖에도 있어요 — 밖의 줄을 지워요');
