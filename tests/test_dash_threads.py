@@ -167,3 +167,10 @@ async def test_x_ops_go_to_the_x_paths_only(bot: DealBot, threads_srv) -> None: 
     assert status == 403 and len(FakeThreads.seen) == n
     status, _, _ = await post_json(bot, "/dashboard/api/threads/act", {"op": "x_post", "args": {}}, session_headers(bot))
     assert status == 400 and len(FakeThreads.seen) == n
+
+
+def test_x_js_shows_off_line_when_both_accounts_off() -> None:
+    """주인 12/10 'X 키우기 그만' — 두 계정 on=false 면 카드 대신 '꺼져 있어요' 한 줄."""
+    js = (STATIC / "x.js").read_text(encoding="utf-8")
+    assert "X 키우기는 꺼져 있어요" in js
+    assert "!T.x.settings.on && !(T.x2 && T.x2.settings.on)" in js

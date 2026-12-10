@@ -132,6 +132,8 @@ function draw() {
   if (!box || !T) return;
   const {el} = H;
   if (T.off || !T.x) { box.replaceChildren(el('p', {class: 'empty'}, T.off || 'X 기능이 아직 서버에 없어요'), H.btn('pb soft', '다시 불러오기', load)); return; }
+  // 주인 12/10 'X 키우기 그만': 두 계정 다 꺼져 있으면 카드 없이 한 줄만 (서버 설정 on=false, 코드·기록은 남김)
+  if (!T.x.settings.on && !(T.x2 && T.x2.settings.on)) { box.replaceChildren(el('p', {class: 'empty'}, 'X 키우기는 꺼져 있어요 (Deren님 12/10)')); return; }
   const X = T[cur] || T.x, typing = D.activeElement && box.contains(D.activeElement) && /^(TEXTAREA|INPUT)$/.test(D.activeElement.tagName);
   if (typing) return;  // 댓글·설정을 고치는 중에는 다시 그리지 않음
   box.replaceChildren(...[...head(X), X.settings.phone ? phoneCards(X) : X.settings.auto ? null : inbox(X), log(X), settings(X)].filter(Boolean));
