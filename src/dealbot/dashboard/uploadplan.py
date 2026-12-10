@@ -379,6 +379,193 @@ NOTIFY_ONLY_KINDS = frozenset({"pin_comment"})  # Deren님 12/09: 고정댓글�
 AUTO_PLATFORMS = frozenset({"youtube", "yt", "youtube_shorts", "youtube_long"})
 AUTO_HANDLED_STATUSES = frozenset({"대기", "보냄", "공개", "완료", "보류", "대체됨"})
 INACTIVE_STATUSES = frozenset({"공개", "완료", "보류", "대체됨"})
+MANUAL_UPLOAD_PLATFORMS = frozenset({"instagram", "ig", "reels", "instagram_reels", "tiktok", "naver_clip", "clip", "naverclip"})
+
+# 12/10 Deren님 채널 이름 현행화 · 쉬운 상태 단어 · 계정 표기 규칙(이메일 절대 미노출)
+CHANNEL_CANON: dict[str, str] = {
+    "main": "story_short",
+    "story_short": "story_short",
+    "motivation": "cartoon_short",
+    "cartoon_short": "cartoon_short",
+    "kculture": "kculture",
+    "kculture_anime": "kculture",
+    "politics": "politics",
+    "senior": "senior",
+    "skill": "skill",
+    "subchannel": "skill",
+    "opsfile": "opsfile",
+    "animals": "animals",
+    "lookbook": "lookbook",
+    "dubu": "dubu",
+    "두부": "dubu",
+}
+CHANNEL_LABELS: dict[str, str] = {
+    "story_short": "고마운 이야기",
+    "cartoon_short": "쓸데없는데 궁금해",
+    "kculture": "Korea Rules",
+    "politics": "바른 정책노트",
+    "senior": "사연 한 숟갈",
+    "skill": "이게 왜 되지?",
+    "opsfile": "옛 정부작전파일",
+    "animals": "옛 동물 채널",
+    "lookbook": "룩북",
+    "dubu": "옛 두부",
+    "": "채널 미지정",
+}
+ACTIVE_CALENDAR_CHANNELS: tuple[str, ...] = (
+    "cartoon_short",
+    "story_short",
+    "kculture",
+    "politics",
+    "skill",
+    "senior",
+)
+RETIRED_CHANNELS = frozenset({"opsfile", "animals", "lookbook", "dubu"})
+ARCHIVED_CHANNELS = frozenset({"opsfile", "animals", "lookbook", "dubu", ""})
+ARCHIVE_HOLD_DAYS = 14  # 보류 2주 넘은 항목은 보관 접힘 칸으로
+STATUS_EASY: dict[str, str] = {
+    "대기": "예약됨",
+    "보류": "올리지 않음",
+    "보냄": "올라감(비공개)",
+    "공개": "공개됨",
+    "완료": "완료됨",
+    "대체됨": "교체됨",
+    "실패": "확인 필요",
+}
+_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+
+
+def _scrub_emails(text: str) -> str:
+    """계정 이메일 표기 규칙(accounts_map.py): 화면 지시문·메모에 이메일 주소가 절대 노출되지 않도록 가린다."""
+    return _EMAIL_RE.sub("등록된 계정", str(text or ""))
+
+
+def canonical_channel(raw: str | None) -> str:
+    s = str(raw or "").strip().lower()
+    return CHANNEL_CANON.get(s, s)
+
+
+def channel_label(raw: str | None) -> str:
+    c = canonical_channel(raw)
+    return CHANNEL_LABELS.get(c, str(raw or "").strip() or "채널 미지정")
+
+
+def easy_status(status: str | None) -> str:
+    s = str(status or "").strip()
+    return STATUS_EASY.get(s, s)
+
+
+def account_label_for(channel: str | None, platform: str | None) -> str:
+    """accounts_map.py 규칙 준수 계정 라벨(이메일 미노출)."""
+    plat = str(platform or "").strip().lower()
+    if plat in ("instagram", "ig", "reels", "instagram_reels"):
+        return "인스타 계정"
+    if plat == "tiktok":
+        return "틱톡 계정"
+    if plat in ("naver_clip", "clip", "naverclip"):
+        return "네이버 클립 계정"
+    c = canonical_channel(channel)
+    if c == "politics":
+        return "격리층 구글"
+    if c in ("skill", "animals"):
+        return "클립층 구글"
+    if c in ("story_short", "cartoon_short", "kculture", "senior", "opsfile"):
+        return "본 구글 (창작층)"
+    return "본 구글"
+
+
+def archive_reason(x: dict[str, Any], now: float, *, keep_unassigned: bool = False) -> str:
+    """보관 접힘 칸으로 옮길 사유 반환(빈 문자열이면 현행 유지 · 지우지 않고 숨김)."""
+    c = canonical_channel(x.get("channel"))
+    rid = str(x.get("id") or "").lower()
+    title = str(x.get("title") or "")
+    st = str(x.get("status") or "")
+    if "두부" in title or "dubu" in rid or "opsfile" in rid:
+        return "중단된 채널"
+    if c in RETIRED_CHANNELS:
+        return "옛 채널·미지정"
+    if st == "대체됨":
+        return "교체됨"
+    if st == "보류":
+        w = x.get("when")
+        if w is None or (now - float(w)) >= ARCHIVE_HOLD_DAYS * 86400:
+            return "2주 넘은 올리지 않음"
+    if c == "" and not keep_unassigned:
+        return "채널 미지정"
+    return ""
+
+
+def _episode_info(x: dict[str, Any]) -> tuple[str, str]:
+    """사연 한 숟갈 편별 묶음 키/라벨 추출 (예: ('ep2', '2편'))."""
+    blob = f"{x.get('id') or ''} {x.get('title') or ''} {x.get('what') or ''} {x.get('note') or ''}"
+    m = re.search(r"(?:^|[^a-z0-9])ep[_-]?0*(\d+)(?:[^0-9]|$)", blob, re.I)
+    if m:
+        n = int(m.group(1))
+        return f"ep{n}", f"{n}편"
+    m2 = re.search(r"(\d+)\s*편", blob)
+    if m2:
+        n = int(m2.group(1))
+        return f"ep{n}", f"{n}편"
+    return "ep0", "기타 편"
+
+
+def _is_senior_longform_main(x: dict[str, Any]) -> bool:
+    plat = str(x.get("platform") or "").lower()
+    what = str(x.get("what") or "")
+    return plat == "youtube_long" or "롱폼" in what or "본편" in what
+
+
+def _has_related_video_task(x: dict[str, Any]) -> bool:
+    blob = f"{x.get('note') or ''} {x.get('upload_note') or ''} {x.get('what') or ''} {x.get('title') or ''}"
+    if not any(k in blob for k in ("관련 동영상", "관련 영상")):
+        return False
+    return "연결 완료" not in blob
+
+
+def _deadline_text(x: dict[str, Any], tz: ZoneInfo) -> str:
+    w = x.get("public_at") or x.get("when")
+    if w is None:
+        return "확인 시"
+    d = datetime.fromtimestamp(float(w), tz)
+    return f"{d.month}/{d.day} {d:%H:%M}"
+
+
+def build_instruction(x: dict[str, Any], acts: list[dict[str, Any]], tz: ZoneInfo) -> str:
+    """카드 한 장 = 한 줄 지시: '[채널 이름] 무엇을 · 언제까지 · 어느 계정으로' (이메일 미노출)."""
+    ch_name = channel_label(x.get("channel"))
+    when_s = _deadline_text(x, tz)
+    acc = account_label_for(x.get("channel"), x.get("platform"))
+    plat = str(x.get("platform") or "").lower()
+    what_raw = str(x.get("what") or "").strip()
+
+    action_text = ""
+    if acts:
+        k0 = str(acts[0].get("kind") or "")
+        if k0 == "pin_comment":
+            prefix = "본편 공개 뒤 " if _is_senior_longform_main(x) else "공개 뒤 "
+            action_text = f"{prefix}첫 댓글 고정"
+        elif k0 == "related_video":
+            action_text = "쇼츠에 본편 관련 동영상 연결"
+        elif k0 == "manual_publish":
+            if plat == "tiktok":
+                action_text = "틱톡 앱 받은편지함에서 게시"
+            elif plat in ("naver_clip", "clip", "naverclip"):
+                action_text = "네이버 클립 앱에 직접 올리기"
+            else:
+                action_text = f"{x.get('plat') or '인스타'} 앱에 직접 올리기"
+        elif k0 == "upload_error":
+            action_text = "업로드·인증 오류 확인"
+        elif k0 == "claim_check":
+            action_text = "유튜브 스튜디오 저작권 확인"
+        else:
+            action_text = _scrub_emails(str(x.get("title") or what_raw or "확인·결정"))[:36]
+    elif plat in MANUAL_UPLOAD_PLATFORMS:
+        action_text = f"{x.get('plat') or plat} 수동 올리기"
+    else:
+        st_lbl = easy_status(x.get("status"))
+        action_text = f"{what_raw or '영상'} {st_lbl}".strip()
+
+    return _scrub_emails(f"[{ch_name}] {action_text} · {when_s} · {acc}")
 
 
 def _is_auto_handled(x: dict[str, Any]) -> bool:
@@ -441,8 +628,8 @@ def item_owner_actions(
 ) -> list[dict[str, Any]]:
     """항목 1개에서 주인 손이 필요한 일 목록.
 
-    - 기본(include_notify_only=False): 할일 목록에 넣을 진짜 주인 손일만 (확인·결정 / 오류·인증 / 저작권 / 앱 직접 올리기).
-    - include_notify_only=True(푸시 발송용): 고정 댓글(pin_comment) 알림도 포함 — 알림만 보내고 할일에는 넣지 않음 (Deren님 12/09).
+    - 기본(include_notify_only=False): 할일 목록에 넣을 진짜 주인 손일만 (확인·결정 / 오류·인증 / 저작권 / 관련 동영상 / 앱 직접 올리기).
+    - include_notify_only=True(푸시 발송·SNS 탭 카드용): 고정 댓글(pin_comment) 알림도 포함 — 할일 탭에는 넣지 않음 (Deren님 12/09).
     """
     rid = str(x.get("id") or "")
     if not rid or rid in done:
@@ -518,7 +705,20 @@ def item_owner_actions(
             "url": wurl,
         })
 
-    # 5) 앱에서 직접 올리기 (틱톡 받은편지함 도착 · 네이버 클립 올릴 시각 도래)
+    # 4b) 관련 동영상 연결 필요 (쇼츠 → 본편 연결)
+    if st not in ("완료", "보류", "대체됨") and _has_related_video_task(x) and not any(a["kind"] == "related_video" for a in acts):
+        acts.append({
+            "kind": "related_video",
+            "fp": f"{rid}:related_video:{x.get('platform_id') or rid}",
+            "id": rid,
+            "badge": "🔗 관련 동영상 연결",
+            "push_title": "🔗 관련 동영상 연결해 주세요",
+            "push_body": f"{title[:45]} — 쇼츠에 본편 관련 동영상 연결",
+            "hint": "유튜브 스튜디오에서 본편 '관련 동영상' 연결",
+            "url": wurl or aurl,
+        })
+
+    # 5) 앱에서 직접 올리기 (틱톡 받은편지함 도착 · 네이버 클립·인스타 수동 올리기)
     if st not in INACTIVE_STATUSES and x.get("gate", True):
         if plat == "tiktok" and st == "보냄":
             acts.append({
@@ -594,7 +794,7 @@ def _in_quiet_hours(bot: Any, now: float, tz: ZoneInfo) -> bool:
 
 
 _KIND_SHORT = {"pin_comment": "📌 고정 댓글", "owner_todo": "🗳️ 확인·결정", "upload_error": "⚠️ 확인 필요",
-               "claim_check": "🛡️ 저작권", "manual_publish": "🎬 직접 올리기"}
+               "claim_check": "🛡️ 저작권", "related_video": "🔗 관련 동영상", "manual_publish": "🎬 직접 올리기"}
 
 
 def _owner_push_payload(pending: list[dict[str, Any]]) -> tuple[str, str]:
@@ -724,8 +924,62 @@ def _needs_manual_upload_todo(x: dict[str, Any], lo: float, hi: float) -> bool:
     return w is not None and lo <= w < hi and bool(x.get("gate", True))
 
 
+def _build_calendar_7d(rows: list[dict[str, Any]], today: datetime, tz: ZoneInfo, now: float) -> dict[str, Any]:
+    """다음 7일 채널별 예약 달력 (채널 줄 × 날짜 칸 · 예약 있음 ✓ / 빈 칸 ⚠️)."""
+    days: list[dict[str, Any]] = []
+    day_keys: list[str] = []
+    for i in range(7):
+        d = today + timedelta(days=i)
+        dk = d.strftime("%Y-%m-%d")
+        day_keys.append(dk)
+        days.append({
+            "date": dk,
+            "label": f"{d.month}/{d.day}",
+            "weekday": WEEK[d.weekday()],
+            "is_today": i == 0,
+        })
+
+    counts: dict[tuple[str, str], int] = {}
+    for x in rows:
+        if archive_reason(x, now):
+            continue
+        c = canonical_channel(x.get("channel"))
+        if c not in ACTIVE_CALENDAR_CHANNELS:
+            continue
+        plat = str(x.get("platform") or "").lower()
+        if plat == "todo":
+            continue
+        st = str(x.get("status") or "")
+        if st in ("보류", "대체됨", "실패") or x.get("gate") is False:
+            continue
+        w = x.get("public_at") or x.get("when")
+        if w is None:
+            continue
+        dk = datetime.fromtimestamp(float(w), tz).strftime("%Y-%m-%d")
+        if dk in day_keys:
+            counts[(c, dk)] = counts.get((c, dk), 0) + 1
+
+    ch_rows: list[dict[str, Any]] = []
+    for cid in ACTIVE_CALENDAR_CHANNELS:
+        cells = []
+        for dk in day_keys:
+            cnt = counts.get((cid, dk), 0)
+            cells.append({
+                "date": dk,
+                "count": cnt,
+                "ok": cnt > 0,
+                "mark": "✓" if cnt > 0 else "⚠️",
+            })
+        ch_rows.append({
+            "channel_id": cid,
+            "name": CHANNEL_LABELS.get(cid, cid),
+            "cells": cells,
+        })
+    return {"days": days, "channels": ch_rows}
+
+
 def view(bot: Any, now: float | None = None, lookbook: dict[str, Any] | None = None) -> dict[str, Any]:
-    """GET /dashboard/api/uploads 몸 (할일 숏폼 탭용 todo_items·auto_summary + SNS 일정 groups)."""
+    """GET /dashboard/api/uploads 몸 (할일 숏폼 탭용 todo_items·auto_summary + SNS 숏폼/롱폼 sns_view + 호환 groups)."""
     now = now or time.time()
     tz = _tz(bot)
     c = cache(bot.db)
@@ -742,26 +996,152 @@ def view(bot: Any, now: float | None = None, lookbook: dict[str, Any] | None = N
     action_cards: list[dict[str, Any]] = []
     todo_items: list[dict[str, Any]] = []
     todo_seen: set[str] = set()
+    sns_owner_cards: list[dict[str, Any]] = []
+    sns_auto_items: list[dict[str, Any]] = []
+    sns_archived_items: list[dict[str, Any]] = []
+    senior_ep_map: dict[str, dict[str, Any]] = {}
     today_public = 0
     today_scheduled = 0
     waiting_gate = 0
 
+    yt_st = yt_view(bot.db, now, tz)
+    if isinstance(yt_st, dict) and yt_st.get("kind") == "login":
+        sns_owner_cards.append({
+            "id": "yt-login-required",
+            "channel": "skill",
+            "channel_name": "유튜브 받기 계정",
+            "account_label": "받기용 버림 계정",
+            "platform": "todo",
+            "plat": "로그인 필요",
+            "status": "실패",
+            "status_label": "확인 필요",
+            "what": "다시 로그인",
+            "title": "유튜브 받기 계정 로그인이 풀렸어요",
+            "instruction": "[유튜브 받기 계정] 다시 로그인 필요 · 지금 · 받기용 버림 계정",
+            "note": _scrub_emails(str(yt_st.get("why") or "아래 단추로 새 탭에서 로그인해 주세요")),
+            "action_url": str(yt_st.get("login_url") or ""),
+            "watch_url": "",
+            "file_url": "",
+            "comment": "",
+            "desc": "",
+            "tags": [],
+            "done": False,
+            "gate": True,
+            "auto": False,
+            "is_login_card": True,
+            "actions": [{"kind": "login", "badge": "🔐 로그인 필요", "hint": "받기용 버림 계정으로 다시 로그인", "url": str(yt_st.get("login_url") or "")}],
+            "when_text": "지금",
+            "hm": "",
+        })
+
     for x in rows:
         acts = item_owner_actions(x, now, tz, done, include_notify_only=False)
+        sns_acts = item_owner_actions(x, now, tz, done, include_notify_only=True)
+        # 댓글 고정 단독 todo 카드도 SNS 탭에서는 알림 카드로 표시 (할일 탭은 기존처럼 제외)
+        if not sns_acts and _is_pin_only_todo(x) and x["id"] not in done and str(x.get("status") or "") not in ("완료", "대체됨"):
+            sns_acts = [{
+                "kind": "pin_comment",
+                "badge": "📌 댓글 고정",
+                "hint": _scrub_emails(str(x.get("note") or "공개 뒤 첫 댓글 '고정'만 눌러 주세요")),
+                "url": _https(x.get("action_url")) or watch_url(x),
+            }]
+
         wurl = watch_url(x)
         w = x.get("when")
+        plat_l = str(x.get("platform") or "").lower()
+        st = str(x.get("status") or "")
+        # channel 이 비어 있어도 오늘·앞으로 수동 업로드나 주인 확인/오류/댓글고정 등 실제 손일은 보관 칸으로 숨기지 않음
+        keep_unassigned = (
+            x["id"] not in lbs
+            and (
+                bool(sns_acts)
+                or (
+                    plat_l in MANUAL_UPLOAD_PLATFORMS
+                    and st not in INACTIVE_STATUSES
+                    and x.get("gate", True)
+                    and (w is None or w >= today.timestamp())
+                )
+            )
+        )
+        arch_why = archive_reason(x, now, keep_unassigned=keep_unassigned)
+        ch_canon = canonical_channel(x.get("channel"))
+        ch_name = channel_label(x.get("channel"))
+        acc_label = account_label_for(x.get("channel"), x.get("platform"))
+        st_easy = easy_status(st)
+        auto_flag = _is_auto_handled(x)
+        ep_key, ep_label = _episode_info(x) if ch_canon == "senior" else ("", "")
+        is_long_main = ch_canon == "senior" and _is_senior_longform_main(x)
+        d = datetime.fromtimestamp(w, tz) if w is not None else None
+
+        enriched = {
+            **x,
+            "done": x["id"] in done,
+            "lb": x["id"] in lbs,
+            "auto": auto_flag,
+            "watch_url": wurl,
+            "channel_canon": ch_canon,
+            "channel_name": ch_name,
+            "account_label": acc_label,
+            "status_label": st_easy,
+            "note": _scrub_emails(str(x.get("note") or "")),
+            "upload_note": _scrub_emails(str(x.get("upload_note") or "")),
+            "instruction": build_instruction(x, sns_acts, tz),
+            "archived": bool(arch_why),
+            "archive_reason": arch_why,
+            "episode_key": ep_key,
+            "episode_label": ep_label,
+            "is_longform_main": is_long_main,
+            "actions": [{"kind": a["kind"], "badge": a["badge"], "hint": _scrub_emails(a["hint"]), "url": a["url"]} for a in acts],
+            "sns_actions": [{"kind": a["kind"], "badge": a["badge"], "hint": _scrub_emails(a["hint"]), "url": a["url"]} for a in sns_acts],
+            "when_text": f"{d.month}/{d.day}({WEEK[d.weekday()]}) {d:%H:%M}" if d else "날짜 미정",
+            "hm": f"{d:%H:%M}" if d else "",
+        }
+
+        # ── 1) SNS 숏폼/롱폼 정리 분류 ──
+        is_manual_sns = (
+            (not arch_why)
+            and x["id"] not in lbs
+            and (
+                bool(sns_acts)
+                or (
+                    plat_l in MANUAL_UPLOAD_PLATFORMS
+                    and st not in INACTIVE_STATUSES
+                    and x.get("gate", True)
+                )
+            )
+        )
+        if arch_why:
+            sns_archived_items.append(enriched)
+        elif ch_canon == "senior":
+            ep_bucket = senior_ep_map.setdefault(
+                ep_key or "ep0",
+                {"episode_key": ep_key or "ep0", "label": ep_label or "기타 편", "main": None, "shorts": []},
+            )
+            if is_long_main and ep_bucket["main"] is None:
+                ep_bucket["main"] = enriched
+            elif st != "보류" or is_manual_sns:
+                ep_bucket["shorts"].append(enriched)
+            if is_manual_sns:
+                sns_owner_cards.append(enriched)
+            else:
+                sns_auto_items.append(enriched)
+        else:
+            if is_manual_sns:
+                sns_owner_cards.append(enriched)
+            else:
+                sns_auto_items.append(enriched)
+
+        # ── 2) 기존 할일 탭·호환 groups 유지 ──
         if w is not None and w < today.timestamp():
             if w < lo_ts and not acts:
                 continue
             key = "past"
         elif w is None:
-            key = "today" if str(x.get("platform") or "").lower() == "todo" and acts else "later"
+            key = "today" if plat_l == "todo" and acts else "later"
         else:
             key = next((k for k, _, e in edges[1:4] if w < e.timestamp()), "later")
 
-        auto_flag = _is_auto_handled(x)
-        st = str(x.get("status") or "")
-        if key == "today" and str(x.get("platform") or "").lower() != "todo":
+        if key == "today" and plat_l != "todo":
             if st in ("공개", "완료"):
                 today_public += 1
             elif x.get("gate", True) and auto_flag and st in ("대기", "보냄"):
@@ -771,15 +1151,6 @@ def view(bot: Any, now: float | None = None, lookbook: dict[str, Any] | None = N
         elif key == "tomorrow" and x.get("gate") is False:
             waiting_gate += 1
 
-        d = datetime.fromtimestamp(w, tz) if w is not None else None
-        enriched = {
-            **x, "done": x["id"] in done, "lb": x["id"] in lbs,
-            "auto": auto_flag,
-            "watch_url": wurl,
-            "actions": [{"kind": a["kind"], "badge": a["badge"], "hint": a["hint"], "url": a["url"]} for a in acts],
-            "when_text": f"{d.month}/{d.day}({WEEK[d.weekday()]}) {d:%H:%M}" if d else "날짜 미정",
-            "hm": f"{d:%H:%M}" if d else "",
-        }
         groups[key].append(enriched)
         if acts and x["id"] not in lbs:
             action_cards.append(enriched)
@@ -794,8 +1165,16 @@ def view(bot: Any, now: float | None = None, lookbook: dict[str, Any] | None = N
     for g in groups.values():
         for x in g:
             x.pop("order", None)
-    for x in todo_items:
-        x.pop("order", None)
+    for lst in (todo_items, sns_owner_cards, sns_auto_items, sns_archived_items):
+        for x in lst:
+            x.pop("order", None)
+
+    def _ep_num(item: dict[str, Any]) -> tuple[int, str]:
+        m = re.search(r"(\d+)", str(item.get("episode_key") or ""))
+        return (-(int(m.group(1)) if m else -1), str(item.get("episode_key") or ""))
+
+    longform_episodes = sorted(senior_ep_map.values(), key=_ep_num)
+    calendar_7d = _build_calendar_7d(rows, today, tz, now)
 
     sum_parts: list[str] = []
     if today_public:
@@ -819,12 +1198,19 @@ def view(bot: Any, now: float | None = None, lookbook: dict[str, Any] | None = N
     elif state == "wait":
         err = "쇼츠 서버 일정을 읽는 중이에요 (10분마다)"
     base = (YT_BASE or "").rstrip("/")
-    return {"ok": state == "ok", "state": state, "err": err, "yt": yt_view(bot.db, now, tz), "empty": state == "none" or not rows,
+    return {"ok": state == "ok", "state": state, "err": err, "yt": yt_st, "empty": state == "none" or not rows,
             "inbox_url": f"{base}/inbox.html" if base else "",
             "upload_url": f"{base}/upload.html" if base else "",
             "owner_actions": action_cards,
             "todo_items": todo_items,
             "auto_summary": auto_summary,
+            "sns_view": {
+                "calendar_7d": calendar_7d,
+                "owner_cards": sns_owner_cards,
+                "auto_items": sns_auto_items,
+                "archived_items": sns_archived_items,
+                "longform_episodes": longform_episodes,
+            },
             "groups": [{"key": k, "label": lab, "items": groups[k]} for k, lab, _ in edges[1:] + edges[:1] if groups[k]],  # 지난 것은 맨 아래
             "todo": count(bot, now, lookbook)}
 

@@ -254,13 +254,21 @@ def test_real_browser_renders_clean(bot: DealBot, tmp_path: Path) -> None:
     tz = ZoneInfo(bot.settings.app.timezone)
     now_dt = datetime(2031, 3, 5, 14, 0, tzinfo=tz)
     put(bot, [
-        {"id": "t1", "when": iso(now_dt.replace(hour=19)), "platform": "youtube", "what": "쇼츠 A", "file_url": "https://x.example/a.mp4",
+        # 오늘 수동 업로드(채널 있음) → 'Deren님이 할 일' 첫 카드 (파일 받기·제목/설명글 복사·체크)
+        {"id": "t1", "when": iso(now_dt.replace(hour=19)), "platform": "naver_clip", "channel": "kculture", "status": "대기",
+         "what": "쇼츠 A", "file_url": "https://x.example/a.mp4",
          "title": "겨울 니트 코디 3가지 — 아주 긴 제목이 폰에서 어떻게 꺾이는지 보는 줄", "description": "설명", "tags": ["코디", "데일리룩"],
          "note": "음악은 앱에서"},
-        {"id": "t2", "when": iso(now_dt.replace(hour=21)), "platform": "naver_clip", "what": "롱폼", "title": "롱폼 제목"},
-        {"id": "t3", "when": iso(now_dt.replace(hour=22)), "platform": "youtube_long", "platform_label": "유튜브 (롱폼)", "what": "롱폼",
-         "title": "검수 전", "gate_ok": False, "file_url": "https://x.example/c.mp4", "note": "통과 전엔 올리지 마세요\n두 번째 줄"},
-        {"id": "lb-1", "when": iso(now_dt.replace(hour=20)), "platform": "instagram", "what": "룩북 릴스"},
+        # 오늘 수동 업로드(채널 미지정) → 주인 할 일이 보관 칸으로 숨지 않음
+        {"id": "t2", "when": iso(now_dt.replace(hour=21)), "platform": "naver_clip", "what": "쇼츠 B", "title": "채널 없는 오늘 클립"},
+        # 자동 유튜브 예약 → 7일 달력 ✓ + '자동 예약·공개됨' 접힘 칸
+        {"id": "t3", "when": iso(now_dt.replace(hour=22)), "platform": "youtube_shorts", "channel": "motivation", "status": "대기",
+         "what": "쇼츠", "title": "자동 예약 쇼츠", "file_url": "https://x.example/c.mp4"},
+        # 사연 한 숟갈 롱폼 본편 → '롱폼 (1)' 탭
+        {"id": "sen-1", "when": iso(now_dt.replace(hour=20)), "platform": "youtube_long", "channel": "senior", "status": "대기",
+         "what": "롱폼 본편", "title": "사연 한 숟갈 1편 본편"},
+        # 옛/룩북·어제 항목 → '보관' 접힘 칸
+        {"id": "lb-1", "when": iso(now_dt.replace(hour=20)), "platform": "instagram", "channel": "lookbook", "what": "룩북 릴스"},
         {"id": "old", "when": iso(now_dt - timedelta(days=1)), "what": "쇼츠 B", "title": "어제 것"}])
     view = uploadplan.view(bot, now=now_dt.timestamp(), lookbook={"items": [{"id": "lb-1"}]})
     out = subprocess.run([shutil.which("node") or "node", "-e", BROWSER, str(STATIC / "shorts.js"), str(STATIC / "app.css"),
@@ -271,7 +279,8 @@ def test_real_browser_renders_clean(bot: DealBot, tmp_path: Path) -> None:
     assert got["errors"] == []
     for bad in ("[object", "undefined", "NaN", "null"):
         assert bad not in got["text"], (bad, got["text"])
-    for word in ("오늘 · 남은 2", "19:00", "유튜브", "쇼츠 A", "파일 받기", "제목 복사", "설명글+태그 복사", "룩북 릴스 칸에서 올리기", "지난 것 1개", "검수 대기 · 아직 올리지 마세요", "유튜브 (롱폼)", "영상 보기"):
+    for word in ("숏폼 (2)", "롱폼 (1)", "다음 7일 예약 달력", "쓸데없는데 궁금해", "Deren님이 할 일", "Korea Rules", "19:00", "네이버 클립",
+                 "파일 받기", "제목 복사", "설명글+태그 복사", "채널 없는 오늘 클립", "자동 예약·공개됨 (2건)", "보관 (2건"):
         assert word in got["text"], word
     assert got["wide"] <= 360 and got["btn"] >= 44
     (sent,) = got["posts"]
