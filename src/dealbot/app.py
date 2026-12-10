@@ -515,6 +515,15 @@ class DealBot:
         # 알림 정책 (주인 결정 10/11): 할 일 카톡은 Blog-Auto 받은편지함으로(v2), Blog-Auto 생존 신호로 카톡이 되는지 본다
         self.notifier.owner_inbox = self.relay_to_blog
         self.notifier.status_path = settings.data_dir / "blogauto_status.json"
+        # 인스타 댓글→DM 자동 워커 (주인 12/10 결정 · @oneul_hot_deal 공식 API 전용)
+        from dealbot.publisher.ig_dm import InstagramDmWorker
+
+        self.ig_dm = InstagramDmWorker(
+            self.instagram,
+            self.db,
+            config=settings.instagram.dm,
+            notifier=self.notifier,
+        )
         # ---- 주인 알림 한 곳 (주인 10/18): 대시보드 앱 웹 푸시가 먼저, 카톡은 예비(Blog-Auto 가 보냄), 텔레그램 관리자 챗은 조용히.
         # 대시보드에서 누른 블로그 일은 Blog-Auto 에 파일로 맡긴다 (bridge/). notify.router: legacy 면 예전 그대로
         data_dir = settings.data_dir

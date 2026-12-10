@@ -627,6 +627,23 @@ class InstagramLookConfig(BaseModel):
         return _window(v) if v else None
 
 
+class InstagramDmConfig(BaseModel):
+    """인스타 댓글→DM 자동 발송 설정 (주인 12/10 결정 · @oneul_hot_deal 공식 API 전용)."""
+
+    enabled: bool = True
+    poll_interval_seconds: int = Field(120, ge=30, le=3600)
+    public_reply_enabled: bool = True  # DM 성공 댓글에만 링크 없는 공개 답글 (주인 12/10 예외 승인)
+    dm_delay_min_sec: float = Field(3.0, ge=0.0, le=60.0)
+    dm_delay_max_sec: float = Field(8.0, ge=0.0, le=120.0)
+    public_reply_delay_min_sec: float = Field(20.0, ge=0.0, le=180.0)
+    public_reply_delay_max_sec: float = Field(45.0, ge=0.0, le=300.0)
+    post_expire_days: int = Field(7, ge=1, le=30)  # 메타 Private Reply 7일 제한
+    max_per_tick: int = Field(20, ge=1, le=100)
+    daily_cap: int = Field(0, ge=0)  # 0 = 하루 상한 없음 (주인 12/10 결정)
+    require_keyword: bool = True  # True: 링크/정보/구매 등 요청 키워드 매칭 · False: 악플·혐오만 제외
+    sub_id: str = "insta_dm"  # 쿠팡 파트너스 subId 구분 태그
+
+
 class InstagramConfig(BaseModel):
     """인스타그램 자동 게시 (Instagram API with Instagram Login). 인증은 /instaauth 로 한 번만.
     사진 없는 글은 못 올리므로 봇이 만든 카드 이미지를 올린다. 본문 링크는 눌리지 않아 프로필 링크(핫딜 페이지)로 유도."""
@@ -656,6 +673,7 @@ class InstagramConfig(BaseModel):
     reels: InstagramReelsConfig = Field(default_factory=lambda: InstagramReelsConfig())
     unit_carousel: InstagramUnitConfig = Field(default_factory=lambda: InstagramUnitConfig())
     look: InstagramLookConfig = Field(default_factory=lambda: InstagramLookConfig())
+    dm: InstagramDmConfig = Field(default_factory=lambda: InstagramDmConfig())
 
     @field_validator("style", mode="before")
     @classmethod

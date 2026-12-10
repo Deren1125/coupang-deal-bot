@@ -25,6 +25,8 @@ UNKNOWN = "unknown"
 THREADS_INSIGHTS = "threads_manage_insights"
 THREADS_READ_REPLIES = "threads_read_replies"
 IG_INSIGHTS = "instagram_business_manage_insights"
+IG_COMMENTS = "instagram_business_manage_comments"
+IG_MESSAGES = "instagram_business_manage_messages"
 
 
 def _fingerprint(token: str | None) -> str:

@@ -37,6 +37,8 @@ TOKEN_URL = "https://api.instagram.com/oauth/access_token"
 # 통계(인사이트) 권한도 받아 둔다 (주인 결정 10/15). 메타 앱 Instagram 사용 사례에 주인이 먼저 더해야 하고(docs/SETUP_KEYS.md),
 # 없는 토큰이어도 발행은 그대로 — 대시보드 조회수만 '권한 필요' (scopes.py)
 SCOPES = "instagram_business_basic,instagram_business_content_publish,instagram_business_manage_insights"
+# 댓글→DM 자동용 확장 권한 (주인 12/10 결정 · 메타 앱에서 추가 승인 시 사용)
+DM_SCOPES = SCOPES + ",instagram_business_manage_comments,instagram_business_manage_messages"
 # 메타 앱에 통계 권한을 아직 안 넣었을 때 ('Invalid Scopes') 다시 연결할 수 있는 예전 권한 — 올리기만
 BASIC_SCOPES = "instagram_business_basic,instagram_business_content_publish"
 CAPTION_LIMIT = 2200
@@ -301,6 +303,45 @@ class InstagramClient:
             "GET", f"{GRAPH_BASE}/{API_VERSION}/{media_id}", params={"fields": "permalink", "access_token": token.access_token}, step="permalink"
         )
         return str(body.get("permalink") or "") or None
+
+    # ------------------------------------------------------------ 댓글→DM (공식 Graph API · 주인 12/10 결정)
+    async def list_comments(self, token: InstagramToken, media_id: str, *, limit: int = 50) -> list[dict[str, Any]]:
+        """게시물 댓글 목록 읽기 (instagram_business_manage_comments 필요)."""
+        body = await self._request(
+            "GET",
+            f"{GRAPH_BASE}/{API_VERSION}/{media_id}/comments",
+            params={
+                "fields": "id,text,timestamp,from,username",
+                "limit": max(1, min(100, int(limit))),
+                "access_token": token.access_token,
+            },
+            step="list_comments",
+        )
+        data = body.get("data")
+        return [c for c in data if isinstance(c, dict)] if isinstance(data, list) else []
+
+    async def send_private_reply(self, token: InstagramToken, comment_id: str, text: str) -> dict[str, Any]:
+        """댓글 작성자에게 공식 Private Reply 1통 발송 (instagram_business_manage_messages 필요 · 7일 기한)."""
+        return await self._request(
+            "POST",
+            f"{GRAPH_BASE}/{API_VERSION}/{token.user_id}/messages",
+            params={"access_token": token.access_token},
+            json={
+                "recipient": {"comment_id": str(comment_id)},
+                "message": {"text": str(text)[:1000]},
+            },
+            step="private_reply",
+        )
+
+    async def reply_comment(self, token: InstagramToken, comment_id: str, message: str) -> str:
+        """DM 발송 성공 댓글에 공식 공개 답글 1건 작성 (링크 금지 · instagram_business_manage_comments 필요)."""
+        body = await self._request(
+            "POST",
+            f"{GRAPH_BASE}/{API_VERSION}/{comment_id}/replies",
+            params={"message": str(message)[:300], "access_token": token.access_token},
+            step="reply_comment",
+        )
+        return str(body.get("id") or "")
 
     # ------------------------------------------------------------ 게시
     async def container_status(self, token: InstagramToken, container_id: str) -> tuple[str, str | None]:

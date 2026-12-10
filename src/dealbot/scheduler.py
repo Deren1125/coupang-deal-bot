@@ -501,6 +501,7 @@ async def instagram_loop(bot: DealBot, stop: asyncio.Event) -> None:
     if ig is None or not bot.settings.instagram.enabled:
         return
     await _sleep_or_stop(stop, 20)  # 시작 직후의 자기 점검·첫 수집이 먼저
+    last_dm_poll = 0.0
     while not stop.is_set():
         if not bot.state.paused:
             try:
@@ -511,6 +512,21 @@ async def instagram_loop(bot: DealBot, stop: asyncio.Event) -> None:
             except Exception as e:  # noqa: BLE001
                 log.exception("instagram loop error")
                 bot.db.log_event("ERROR", "instagram", f"{type(e).__name__}: {e}")
+            # 인스타 댓글→DM 공식 API 폴링 (주인 12/10 결정 · poll_interval_seconds 간격)
+            dm_worker = getattr(bot, "ig_dm", None)
+            if dm_worker is not None and bot.settings.instagram.dm.enabled:
+                now_m = time.monotonic()
+                if now_m - last_dm_poll >= max(30, int(bot.settings.instagram.dm.poll_interval_seconds)):
+                    last_dm_poll = now_m
+                    try:
+                        dm_res = await dm_worker.poll_once()
+                        if dm_res.get("dm_sent") or dm_res.get("failed"):
+                            log.info("ig_dm poll: sent=%s public=%s toxic=%s failed=%s",
+                                     dm_res.get("dm_sent"), dm_res.get("public_replied"),
+                                     dm_res.get("skipped_toxic"), dm_res.get("failed"))
+                    except Exception as e:  # noqa: BLE001
+                        log.warning("ig_dm poll error: %s", e)
+                        bot.db.log_event("WARNING", "ig_dm", f"{type(e).__name__}: {str(e)[:160]}")
         await _sleep_or_stop(stop, INSTAGRAM_TICK_SECONDS)
 
 
