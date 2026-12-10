@@ -936,7 +936,7 @@ async def test_auth_links_offer_a_basic_scope_fallback(bot) -> None:  # type: ig
     sec.instagram_app_id, sec.instagram_app_secret = "IAPP", "IS"
     bot.db.kv_set(KV_TOKEN, "")
     for msg, full, basic in ((await bot.threads_auth_url(), th_mod.SCOPES, th_mod.BASIC_SCOPES),
-                             (await bot.instagram_auth_url(), ig_mod.SCOPES, ig_mod.BASIC_SCOPES)):
+                             (await bot.instagram_auth_url(), ig_mod.DM_SCOPES, ig_mod.BASIC_SCOPES)):  # 주인 12/10 — 인스타는 댓글·메시지 권한까지
         links = [ln for ln in msg.splitlines() if ln.startswith("https://") and "oauth/authorize" in ln]
         assert len(links) == 2, msg
         scopes = [parse_qs(urlsplit(link).query)["scope"][0] for link in links]
@@ -972,7 +972,7 @@ async def test_auth_url_says_nothing_to_do_when_new_scopes_are_already_granted(b
 
     from dealbot.publisher import instagram as ig_mod
     from dealbot.publisher import threads as th_mod
-    from dealbot.publisher.scopes import IG_INSIGHTS, THREADS_INSIGHTS, THREADS_READ_REPLIES
+    from dealbot.publisher.scopes import IG_INSIGHTS, IG_MESSAGES, THREADS_INSIGHTS, THREADS_READ_REPLIES
 
     sec = bot.settings.secrets
     sec.threads_app_id, sec.threads_app_secret = "TAPP", "TS"
@@ -990,6 +990,8 @@ async def test_auth_url_says_nothing_to_do_when_new_scopes_are_already_granted(b
     assert "한 번 더 승인" in msg, "한 권한만 있으면 아직 링크를 준다"
     bot.threads.scopes.mark(THREADS_READ_REPLIES, True)
     bot.instagram.scopes.mark(IG_INSIGHTS, True)
+    assert "한 번 더 승인" in await bot.instagram_auth_url(), "주인 12/10 — 메시지 권한이 없으면 아직 링크를 준다"
+    bot.instagram.scopes.mark(IG_MESSAGES, True)
     for msg in (await bot.threads_auth_url(), await bot.instagram_auth_url()):
         assert msg.startswith("✅") and "다시 승인할 필요 없어요" in msg and "oauth/authorize" not in msg
 

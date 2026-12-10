@@ -122,7 +122,7 @@ from dealbot.publisher.digest import BlogDigestBuilder
 from dealbot.publisher.ig_scheduler import InstagramScheduler
 from dealbot.publisher.instagram import InstagramClient, InstagramError, InstagramPublisher
 from dealbot.publisher.rate_limiter import RateLimiter
-from dealbot.publisher.scopes import GRANTED, IG_INSIGHTS, THREADS_INSIGHTS, THREADS_READ_REPLIES
+from dealbot.publisher.scopes import GRANTED, IG_INSIGHTS, IG_MESSAGES, THREADS_INSIGHTS, THREADS_READ_REPLIES
 from dealbot.publisher.telegram import TelegramPublisher
 from dealbot.publisher.templates import TemplateRenderer
 from dealbot.publisher.threads import (
@@ -4117,7 +4117,11 @@ class DealBot:
         if not sec.has_instagram_app:
             return None
         state = self._ig_new_state(account)
-        return ig_authorize_url(sec.instagram_app_id or "", sec.instagram_redirect_uri, state=state)
+        if account == "look":
+            return ig_authorize_url(sec.instagram_app_id or "", sec.instagram_redirect_uri, state=state)
+        from dealbot.publisher.instagram import DM_SCOPES as IG_DM_SCOPES  # 주인 12/10 댓글→DM — 본 계정은 댓글·메시지 권한까지
+
+        return ig_authorize_url(sec.instagram_app_id or "", sec.instagram_redirect_uri, state=state, scopes=IG_DM_SCOPES)
 
     async def instagram_auth_url(self) -> str:
         sec = self.settings.secrets
@@ -4129,10 +4133,10 @@ class DealBot:
             try:
                 me = await self.instagram.client.me(token.access_token)
                 # 이미 연결돼 있어도 링크는 준다 — 새 권한(통계)을 받으려면 다시 승인해야 함 (주인 10/15)
-                if self.instagram.scopes.status(IG_INSIGHTS) == GRANTED:
-                    return (f"✅ 인스타그램은 이미 연결되어 있고(@{me.get('username')}) 통계 권한도 받아져 있어요. "
+                if self.instagram.scopes.status(IG_INSIGHTS) == GRANTED and self.instagram.scopes.status(IG_MESSAGES) == GRANTED:
+                    return (f"✅ 인스타그램은 이미 연결되어 있고(@{me.get('username')}) 통계·댓글 DM 권한도 받아져 있어요. "
                             "다시 승인할 필요 없어요.")
-                lead = (f"이미 연결되어 있어요: @{me.get('username')}. 통계 권한을 받으려면 아래 링크로 한 번 더 승인해 주세요 "
+                lead = (f"이미 연결되어 있어요: @{me.get('username')}. 통계·댓글 DM 권한을 받으려면 아래 링크로 한 번 더 승인해 주세요 "
                         "(승인해도 지금 연결은 끊기지 않아요).\n\n")
             except InstagramError:
                 pass
@@ -4142,7 +4146,9 @@ class DealBot:
         app_id = sec.instagram_app_id or ""
         redirect = sec.instagram_redirect_uri
         state = self._ig_new_state("main")
-        url = ig_authorize_url(app_id, redirect, state=state)
+        from dealbot.publisher.instagram import DM_SCOPES as IG_DM_SCOPES
+
+        url = ig_authorize_url(app_id, redirect, state=state, scopes=IG_DM_SCOPES)  # 주인 12/10 댓글→DM 권한까지
         basic_url = ig_authorize_url(app_id, redirect, state=state, scopes=IG_BASIC_SCOPES)
         register = (
             f"1) 메타 앱에 이 주소가 등록돼 있어야 합니다: <code>{redirect}</code>\n"
@@ -4153,7 +4159,7 @@ class DealBot:
             f"\n확인: 이 링크의 client_id <code>{app_id}</code> 는 같은 화면의 <b>인스타그램 앱 ID</b>와 같아야 합니다 "
             "(앱 설정 → 기본 설정 맨 위의 '앱 ID'와는 다른 번호). 인스타 계정은 프로페셔널(크리에이터/비즈니스)이어야 하고, "
             "앱이 개발 모드면 앱 역할 → Instagram 테스터에 내 계정을 넣고 인스타 앱 → 설정 → 웹사이트 권한 → 앱 및 웹사이트 → 테스터 초대에서 수락해야 합니다.\n"
-            "통계 권한(instagram_business_manage_insights)도 요청해요 — 'Invalid Scopes' 가 뜨면 앱 → 사용 사례 → "
+            "통계(instagram_business_manage_insights)·댓글(instagram_business_manage_comments)·메시지(instagram_business_manage_messages) 권한도 요청해요 — 'Invalid Scopes' 가 뜨면 앱 → 사용 사례 → "
             "Instagram 권한에서 먼저 추가해 주세요 (docs/SETUP_KEYS.md 7-7).\n"
             "지금 바로 권한을 추가하기 어려우면 이 링크(올리기만 — 통계는 꺼진 채로 연결)로 연결하세요:\n"
             f"{basic_url}"
