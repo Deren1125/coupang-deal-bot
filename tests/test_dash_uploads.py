@@ -769,3 +769,66 @@ async def test_owner_actions_bundle_retry_done_and_quiet_hours(bot: DealBot, mon
     assert len(pushes) == 3 and "새벽 확인 건" in pushes[2]["body"]
     assert uploadplan.alerts_state(bot.db)["pending"] == {}
 
+
+async def test_shorts_only_related_video_todo_excluded_from_todo_and_push_keeps_senior(
+    bot: DealBot, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """12/10 D: '관련 동영상 연결' todo-pub 카드는 롱폼 채널(사연 한 숟갈)만 유지, 쇼츠 전용 5채널은 할일·푸시 모두 제외."""
+    tz = ZoneInfo(bot.settings.app.timezone)
+    t0 = _kst(5, 17, 30)
+    pushes: list[dict] = []
+
+    class Router:
+        async def push_event(self, title: str, body: str, *, url: str, tag: str) -> int:
+            pushes.append({"title": title, "body": body, "url": url, "tag": tag})
+            return 1
+
+    bot.router = Router()  # type: ignore[assignment]
+    shorts_only_todos = [
+        {"id": "todo-pub-auto-cartoon_short-1210-yt", "when": "2031-03-05T17:40:00+09:00", "platform": "todo",
+         "channel": "motivation", "source_channel": "cartoon_short",
+         "title": "📌 [쓸데없는데 궁금해] 쇼츠 공개 — 1가지", "note": "로그인: heopremium\n① 관련 동영상 연결"},
+        {"id": "todo-pub-auto-story_short-1210-yt", "when": "2031-03-05T18:00:00+09:00", "platform": "todo",
+         "channel": "opsfile", "source_channel": "story_short",
+         "title": "📌 [고마운 이야기] 쇼츠 공개 — 1가지", "note": "로그인: derenshorts\n① 관련 동영상 연결"},
+        {"id": "todo-pub-auto-kculture-1210-yt", "when": "2031-03-05T07:30:00+09:00", "platform": "todo",
+         "channel": "kculture",
+         "title": "📌 [Korea Rules] 쇼츠 공개 — 1가지", "note": "로그인: derenshorts\n① 관련 동영상 연결"},
+        {"id": "todo-pub-auto-politics-1210-yt", "when": "2031-03-05T18:30:00+09:00", "platform": "todo",
+         "channel": "politics",
+         "title": "📌 [바른 정책노트] 쇼츠 공개 — 1가지", "note": "로그인: derenpremiumindia\n① 관련 동영상 연결"},
+        {"id": "todo-pub-skill-1210-yt", "when": "2031-03-05T17:00:00+09:00", "platform": "todo",
+         "channel": "skill",
+         "title": "📌 [이게 왜 되지?] 쇼츠 공개 — 1가지", "note": "로그인: hyeongseokheo7\n① 관련 동영상 연결"},
+    ]
+    senior_todo = {
+        "id": "todo-pub-sen-short1", "when": "2031-03-05T17:05:00+09:00", "platform": "todo",
+        "channel": "senior",
+        "title": "📌 [사연 한 숟갈] 쇼츠 공개 — 1가지", "note": "로그인: derenshorts\n① 관련 동영상 → 건물 주인편",
+    }
+
+    seq = iter([[], shorts_only_todos, [*shorts_only_todos, senior_todo]])
+
+    async def fake_fetch(tz_: ZoneInfo):  # type: ignore[no-untyped-def]
+        return "ok", uploadplan.clean(next(seq), tz_)
+
+    monkeypatch.setattr(uploadplan, "fetch", fake_fetch)
+    monkeypatch.setattr(uploadplan, "tick_yt", lambda b, n: _noop_async())
+
+    # 1) 시딩
+    await uploadplan.tick(bot, now=t0)
+    assert pushes == []
+
+    # 2) 쇼츠 전용 5채널 '관련 동영상 연결' 카드만 들어와도 푸시 0건 · 할일 0건!
+    await uploadplan.tick(bot, now=t0 + 600)
+    assert pushes == [], f"쇼츠 전용 채널 관련 동영상 알림이 발송됨: {pushes}"
+    v1 = uploadplan.view(bot, now=t0 + 600)
+    assert v1["todo"] == 0 and v1["todo_items"] == []
+
+    # 3) 롱폼 있는 채널(사연 한 숟갈)은 정상적으로 푸시 + 할일 카드 유지!
+    await uploadplan.tick(bot, now=t0 + 1200)
+    assert len(pushes) == 1 and "사연 한 숟갈" in pushes[0]["body"]
+    v2 = uploadplan.view(bot, now=t0 + 1200)
+    assert [x["id"] for x in v2["todo_items"]] == ["todo-pub-sen-short1"]
+
+

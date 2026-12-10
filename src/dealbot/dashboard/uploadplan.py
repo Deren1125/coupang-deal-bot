@@ -155,6 +155,7 @@ def clean(raw: Any, tz: ZoneInfo) -> list[dict[str, Any]]:
             "note": _s(r.get("note"), 600),
             "status": st if st in STATUSES else "",
             "channel": _s(r.get("channel"), 30),
+            "source_channel": _s(r.get("source_channel"), 30),
             "platform_id": pid if VID_RE.match(pid) else "",
             "public_url": _https(r.get("public_url")),
             "action_url": _https(r.get("action_url") or r.get("url")),
@@ -387,6 +388,9 @@ def _is_auto_handled(x: dict[str, Any]) -> bool:
     return plat in AUTO_PLATFORMS and st in AUTO_HANDLED_STATUSES
 
 
+LONGFORM_CHANNELS = frozenset({"senior"})  # Deren님 12/10 D: 롱폼이 있는 채널(사연 한 숟갈)만 '관련 동영상 연결' 할 일
+
+
 def _is_pin_only_todo(x: dict[str, Any]) -> bool:
     """Shorts-Auto 가 공개 직후 올린 '첫 댓글 고정' 단독 todo 카드인지 판별 (Deren님 12/09: 고정댓글은 알림만·할일 제외)."""
     if str(x.get("platform") or "").lower() != "todo":
@@ -398,6 +402,33 @@ def _is_pin_only_todo(x: dict[str, Any]) -> bool:
         return False
     other_work = any(k in note or k in title for k in ("관련 동영상", "목소리", "파일럿", "인증", "삭제", "저작권", "결정"))
     return ("첫 댓글 고정" in note or "고정 댓글" in note or "고정 댓글" in title) and not other_work
+
+
+def _is_shorts_only_related_video_todo(x: dict[str, Any]) -> bool:
+    """쇼츠 전용 채널(사연 한 숟갈 외)의 공개 후 '관련 동영상 연결' todo-pub 카드 차단 (Deren님 12/10 D)."""
+    if str(x.get("platform") or "").lower() != "todo":
+        return False
+    rid = str(x.get("id") or "")
+    note = str(x.get("note") or "")
+    title = str(x.get("title") or "")
+    what = str(x.get("what") or "")
+    if not (rid.startswith("todo-pub-") or "관련 동영상" in note or "관련 동영상" in title):
+        return False
+    if "관련 동영상" not in note and "관련 동영상" not in title:
+        return False
+    other_work = any(k in note or k in title for k in ("목소리", "파일럿", "인증", "삭제", "저작권", "결정", "실패"))
+    if other_work:
+        return False
+    ch = str(x.get("channel") or "").strip().lower()
+    src = str(x.get("source_channel") or "").strip().lower()
+    blob = f"{title} {what} {rid}"
+    is_longform = (
+        ch in LONGFORM_CHANNELS
+        or src in LONGFORM_CHANNELS
+        or "사연 한 숟갈" in blob
+        or "todo-pub-sen-" in rid.lower()
+    )
+    return not is_longform
 
 
 def item_owner_actions(
@@ -427,9 +458,9 @@ def item_owner_actions(
     acts: list[dict[str, Any]] = []
 
     # 1) 쇼츠 총괄 → 주인 확인·결정 할 일 (platform == "todo": 목소리 고르기·컷 수 결정·채널 인증 등)
-    #    단, '첫 댓글 고정' 단독 공개 후 카드(todo-pub-*)는 할일에서 제외 (알림만)
+    #    단, '첫 댓글 고정' 단독 카드 및 쇼츠 전용 채널의 '관련 동영상 연결' 공개 후 카드는 할일·푸시 모두 제외!
     if plat == "todo":
-        if _is_pin_only_todo(x):
+        if _is_pin_only_todo(x) or _is_shorts_only_related_video_todo(x):
             return acts
         if x.get("gate", True) and st not in ("완료", "공개", "대체됨"):
             hint = str(x.get("note") or "쇼츠 확인·결정이 필요해요")[:80]
