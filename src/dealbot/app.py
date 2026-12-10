@@ -4783,7 +4783,23 @@ class DealBot:
         if asks:
             waiting.append(f"확인(/ok)을 기다리는 딜이 {len(asks)}개 있어요.")
         self.notifier.summary("waiting", " ".join(waiting) or "", replace=True)
-        return day + (" " + " ".join(waiting) if waiting else "")
+        reel_line = ""
+        try:  # 저녁 하루 요약 한 줄: 올린 릴스·DM 보낸 수·클릭 (주인 12/10 · 오늘 활동이 있을 때만 추가)
+            from dealbot.dashboard import reel_finder
+
+            reel_line = reel_finder.evening_reel_summary_line(
+                self.db, tz_name=self.settings.app.timezone, now=now, only_if_active=True
+            )
+            if reel_line:
+                self.notifier.summary("reels", reel_line, replace=True)
+        except Exception:  # noqa: BLE001
+            reel_line = ""
+        parts = [day]
+        if waiting:
+            parts.append(" ".join(waiting))
+        if reel_line:
+            parts.append(reel_line)
+        return " ".join(parts)
 
     def heartbeat(self) -> None:
         self.db.kv_set("heartbeat", to_iso(utcnow()))

@@ -46,13 +46,14 @@ async def test_dealreel_upload_make_publish_and_reported_source_block(bot: DealB
     monkeypatch.setenv("SHORTS_SERVER_URL", "https://shorts.example.test")
     monkeypatch.setenv("DEAL_REEL_API_TOKEN", "test-tok-1210")
 
-    queued(bot, name="실리콘 주방매트 대형")
+    queued(bot, name="실리콘 주방매트 대형", affiliate_url="https://link.coupang.com/a/bOwnerTest1")
     h = session_headers(bot)
 
     # 1) 딜 목록 조회
     st, state_doc, _ = await get_json(bot, "/dashboard/api/dealreel/state", h)
     assert st == 200 and state_doc["deals"]
     deal_id = state_doc["deals"][0]["deal_id"]
+    assert state_doc["deals"][0]["has_referral"] is True
 
     # 2) 폰 영상 업로드 (mp4 매직 헤더 포함 · route_stream 은 body_path 로 전달) → upload_id 반환
     fake_mp4 = b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isomiso2mp41" + b"\x00" * 512
@@ -110,7 +111,8 @@ async def test_dealreel_upload_make_publish_and_reported_source_block(bot: DealB
             "deal_id": payload["deal_id"],
             "mp4_url": f"/o-demo/deal_reels/{payload['deal_id']}_v_1234.mp4",
             "duration_sec": 10.5,
-            "qc": {"ok": True, "errors": []},
+            "rendered_price": f"{payload['price']:,}원",
+            "qc": {"ok": True, "errors": [], "probe": {"width": 1080, "height": 1920, "duration_sec": 10.5}},
         }
 
     desk = bot.dashboard.api.dealreel  # type: ignore[union-attr]
@@ -135,7 +137,7 @@ async def test_dealreel_upload_make_publish_and_reported_source_block(bot: DealB
     assert reel["mp4_url"].startswith("https://shorts.example.test/o-demo/deal_reels/")
     assert len(seen_calls) == 1 and seen_calls[0]["has_video"] is True
 
-    # 6) '올리기' 한 번 → @oneul_hot_deal 발행 + 댓글→DM 자동 켜기 (ig_dm:posts kv 저장)
+    # 6) '올리기' 한 번 → 7항목 자동 검사 통과 → @oneul_hot_deal 발행 + 댓글→DM 자동 켜기 (ig_dm:posts kv 저장)
     pub_calls: list[tuple[str, str]] = []
 
     async def fake_publish(vurl: str, cap: str) -> SimpleNamespace:
@@ -178,12 +180,11 @@ async def test_dealreel_upload_make_publish_and_reported_source_block(bot: DealB
     assert s_again == 409 and d_again["code"] == "reported_source"
     assert "신고된 출처" in d_again["text"]
 
-    # 8) 영상 없이 상품 사진 폴백 모드로 만들기 → 정상 200 OK
+    # 8) 12/10 주인 결정: 사진으로 만드는 릴스는 중단 — 영상 없이 만들기 요청 시 400 video_required 차단!
     s_photo, d_photo, _ = await post_json(
         bot,
         "/dashboard/api/dealreel/make",
         {"deal_id": deal_id},
         h,
     )
-    assert s_photo == 200 and d_photo["ok"] is True
-    assert d_photo["reel"]["video_mode"] == "photo"
+    assert s_photo == 400 and d_photo["code"] == "video_required"

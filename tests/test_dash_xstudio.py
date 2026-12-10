@@ -1025,7 +1025,13 @@ async def test_helper_endpoint_share_route_and_manifest(bot: DealBot) -> None:
         res = await bot.web.dispatch("GET", xs.SHARE_PATH + query, h)
         assert res[0] == 302 and res[1] == want, query
     m = webapp.manifest()
-    assert m["share_target"] == {"action": "/dashboard/share", "method": "GET", "params": {"title": "title", "text": "text", "url": "url"}}
+    assert m["share_target"]["action"] == "/dashboard/share"
+    assert m["share_target"]["method"] == "POST"
+    assert m["share_target"]["enctype"] == "multipart/form-data"
+    assert m["share_target"]["params"]["title"] == "title"
+    assert m["share_target"]["params"]["text"] == "text"
+    assert m["share_target"]["params"]["url"] == "url"
+    assert any(f.get("name") == "video" for f in (m["share_target"]["params"].get("files") or []))
     assert m["id"] == "/dashboard" and m["start_url"] == "/dashboard/"  # 깔아 둔 앱은 그대로
 
 

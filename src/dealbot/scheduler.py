@@ -431,6 +431,14 @@ async def dashboard_loop(bot: DealBot, stop: asyncio.Event) -> None:
                 await mh.watch_tick(bot)
         except Exception as e:  # noqa: BLE001
             log.warning("multi board watch failed: %s", type(e).__name__)
+        try:  # 인스타 릴스 후보 발굴(매일 1회, 유튜브 공식 API) + ① 완전 자동(합법 무료/공식 영상) (주인 12/10)
+            from dealbot.dashboard import reel_finder
+
+            ran_reels = await reel_finder.tick(bot)
+            if ran_reels:
+                log.info("deal reel tick: %s", ", ".join(ran_reels))
+        except Exception as e:  # noqa: BLE001
+            log.warning("deal reel tick failed: %s", type(e).__name__)
         await _sleep_or_stop(stop, 60)
 
 

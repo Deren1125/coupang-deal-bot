@@ -103,8 +103,20 @@ def manifest() -> dict[str, Any]:
             {"src": icon_url("icon-512.png"), "sizes": "512x512", "type": "image/png", "purpose": "any"},
             {"src": icon_url("icon-maskable-512.png"), "sizes": "512x512", "type": "image/png", "purpose": "maskable"},
         ],
-        # 안드로이드 공유 시트 (주인 11/14 — X 앱·기사에서 '공유 → Sns-board' 로 바로 초안): xstudio.share_target 이 #/x/… 로 넘김
-        "share_target": {"action": SHARE_ACTION, "method": "GET", "params": {"title": "title", "text": "text", "url": "url"}},
+        # PWA Web Share Target (주인 12/10 — 영상 저장 → '공유 → Deren' 으로 릴스 후보 자동 연결 · 텍스트/URL 공유도 함께 지원)
+        "share_target": {
+            "action": SHARE_ACTION,
+            "method": "POST",
+            "enctype": "multipart/form-data",
+            "params": {
+                "title": "title",
+                "text": "text",
+                "url": "url",
+                "files": [
+                    {"name": "video", "accept": ["video/mp4", "video/quicktime", "video/*", ".mp4", ".mov"]},
+                ],
+            },
+        },
     }
 
 

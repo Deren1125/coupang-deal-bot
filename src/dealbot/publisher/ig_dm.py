@@ -21,12 +21,14 @@ import asyncio
 import hashlib
 import json
 import logging
+import os
 import random
 import re
 import urllib.parse
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from dealbot.config import InstagramDmConfig
 from dealbot.publisher.instagram import MAIN, InstagramError, InstagramPublisher, InstagramToken
@@ -37,10 +39,17 @@ log = logging.getLogger(__name__)
 
 # DB kv 키 (dealreel.py 와 동일)
 IG_DM_POSTS_KEY = "ig_dm:posts"
+KV_POSTS = IG_DM_POSTS_KEY
 IG_DM_SENT_KEY = "ig_dm:sent"
 IG_DM_UNTIL_KEY = "ig_dm:until"
 IG_DM_LOG_KEY = "ig_dm:log"
 IG_DM_STATS_KEY = "ig_dm:stats"
+KV_DAILY_STATS = "ig_dm:daily_stats"
+
+NAVER_DOMAINS: tuple[str, ...] = ("naver.com", "naver.me", "smartstore.naver.com", "brand.naver.com", "brandconnect.naver.com")
+COUPANG_REF_HOSTS: tuple[str, ...] = ("link.coupang.com", "coupa.ng")
+TOSS_REF_HOSTS: tuple[str, ...] = ("toss.im", "toss.shopping")
+LINKPRICE_REF_HOSTS: tuple[str, ...] = ("click.linkprice.com", "lase.kr", "lpweb.kr", "ac.linkprice.com")
 
 MAX_POSTS = 100
 SENT_RETENTION_DAYS = 30
@@ -253,6 +262,78 @@ def _save_json_kv(db: Any, key: str, value: Any) -> None:
     db.kv_set(key, json.dumps(value, ensure_ascii=False, separators=(",", ":")))
 
 
+def _host_matches(host: str, domain: str) -> bool:
+    h = (host or "").lower().rstrip(".")
+    d = (domain or "").lower().rstrip(".")
+    return h == d or h.endswith("." + d)
+
+
+def check_owner_referral(
+    link_url: str | None,
+    *,
+    shop: str = "",
+    mall: str = "",
+    coupang_sub_id: str | None = None,
+    linkprice_aid: str | None = None,
+    topic_kind: str = "hotdeal",
+) -> tuple[bool, str]:
+    """주인 레퍼럴(쿠팡 파트너스·토스 쉐어·링크프라이스, 네이버 제외) 엄격 검증 (12/10 주인 결정)."""
+    u = str(link_url or "").strip()
+    shop_low = str(shop or "").strip().lower()
+    mall_low = str(mall or "").strip().lower()
+
+    if shop_low == "naver" or "네이버" in mall_low:
+        return False, "네이버 상품은 릴스·DM 대상에서 제외돼요"
+    if not u:
+        return False, "주인 레퍼럴 링크(쿠팡 파트너스·토스 쉐어·링크프라이스)가 없어 진행할 수 없어요"
+
+    parsed = urllib.parse.urlparse(u)
+    if parsed.scheme.lower() != "https" or not parsed.netloc:
+        return False, "레퍼럴 링크는 https:// 주소여야 해요"
+
+    host = (parsed.hostname or "").lower().rstrip(".")
+    for nd in NAVER_DOMAINS:
+        if _host_matches(host, nd):
+            return False, "네이버 링크는 릴스·DM 대상에서 제외돼요"
+
+    if topic_kind == "own_app" and host in ("apps.apple.com", "play.google.com"):
+        return True, "own_app"
+
+    qs = urllib.parse.parse_qs(parsed.query)
+
+    if any(_host_matches(host, d) for d in COUPANG_REF_HOSTS):
+        if host == "coupa.ng":
+            return (True, "coupang") if len(parsed.path.strip("/")) >= 3 else (False, "쿠팡 파트너스 단축 링크 형식이 올바르지 않아요")
+        has_partner_param = any(k in qs for k in ("lptag", "pageKey", "itemId", "subid", "traceid")) or "/a/" in parsed.path or "/re/" in parsed.path
+        if not has_partner_param:
+            return False, "쿠팡 파트너스 레퍼럴 식별자가 없는 링크예요"
+        sub = (coupang_sub_id if coupang_sub_id is not None else os.environ.get("COUPANG_SUB_ID") or "").strip()
+        if sub and "subid" in qs and sub not in qs.get("subid", []):
+            return False, "주인 쿠팡 파트너스 subId 와 다른 링크예요"
+        return True, "coupang"
+
+    if any(_host_matches(host, d) for d in TOSS_REF_HOSTS):
+        path = parsed.path or ""
+        if (host == "toss.im" and path.startswith("/_m/")) or (host == "toss.shopping" and (path.startswith("/t/") or "share" in parsed.query.lower())):
+            return True, "toss"
+        return False, "토스 쉐어링크(toss.im/_m/ 또는 toss.shopping/t/)가 아니라서 막았어요"
+
+    if any(_host_matches(host, d) for d in LINKPRICE_REF_HOSTS):
+        aid = (linkprice_aid if linkprice_aid is not None else os.environ.get("LINKPRICE_AFFILIATE_ID") or "").strip()
+        if "a_id" in qs:
+            got_aid = (qs["a_id"][0] or "").strip()
+            if not got_aid:
+                return False, "링크프라이스 제휴 ID(a_id)가 비어 있어요"
+            if aid and got_aid != aid:
+                return False, "주인 링크프라이스 ID 와 다른 링크예요"
+            return True, "linkprice"
+        if host in ("lase.kr", "lpweb.kr") and len(parsed.path.strip("/")) >= 3:
+            return True, "linkprice"
+        return False, "링크프라이스 제휴 ID(a_id)가 없는 링크예요"
+
+    return False, "주인 레퍼럴(쿠팡 파트너스·토스 쉐어·링크프라이스) 링크만 허용돼요"
+
+
 def register_dm_post(
     db: Any,
     *,
@@ -261,22 +342,27 @@ def register_dm_post(
     price: int = 0,
     regular_price: int = 0,
     mall: str = "",
+    shop: str = "",
     disclosure: str = "",
     link_id: str = "",
     link_url: str = "",
     keyword: str = "링크",
     reel_id: str = "",
     deal_id: str = "",
+    topic_kind: str = "hotdeal",
     enabled: bool = True,
     enabled_at: str | None = None,
     expires_at: str | None = None,
     expire_days: int = COMMENT_MAX_AGE_DAYS,
     **extra: Any,
 ) -> dict[str, Any]:
-    """댓글→DM 자동 대상 게시물 등록 (dealreel.py 와 공유되는 `ig_dm:posts` kv)."""
+    """댓글→DM 자동 대상 게시물 등록 (3차 레퍼럴 게이트: 주인 레퍼럴 없으면 ValueError 로 차단)."""
     mid = str(media_id or "").strip()
     if not mid:
         raise ValueError("media_id 가 비어 있습니다")
+    ok_ref, ref_info = check_owner_referral(link_url, shop=shop, mall=mall, topic_kind=topic_kind)
+    if not ok_ref:
+        raise ValueError(f"DM 등록 차단: {ref_info}")
     now = utcnow()
     en_at = str(enabled_at or to_iso(now))
     ex_at = str(expires_at or to_iso(now + timedelta(days=max(1, int(expire_days)))))
@@ -288,6 +374,9 @@ def register_dm_post(
         "price": int(price or 0),
         "regular_price": int(regular_price or 0),
         "mall": str(mall or "").strip()[:30],
+        "shop": str(shop or "").strip()[:30],
+        "topic_kind": str(topic_kind or "hotdeal"),
+        "referral_provider": ref_info,
         "disclosure": str(disclosure or "").strip()[:160],
         "link_id": str(link_id or "").strip()[:80],
         "link_url": str(link_url or "").strip()[:500],
@@ -307,6 +396,61 @@ def register_dm_post(
 
 
 enable_post = register_dm_post
+
+
+def get_dm_post(db: Any, media_id: str) -> dict[str, Any] | None:
+    posts = _load_json_kv(db, IG_DM_POSTS_KEY, {})
+    hit = posts.get(str(media_id or "").strip())
+    return hit if isinstance(hit, dict) else None
+
+
+def _day_key(tz_name: str = "Asia/Seoul", now: datetime | None = None) -> str:
+    return (now or datetime.now(UTC)).astimezone(ZoneInfo(tz_name)).strftime("%Y-%m-%d")
+
+
+def record_dm_sent(db: Any, count: int = 1, *, tz_name: str = "Asia/Seoul", now: datetime | None = None) -> dict[str, int]:
+    day = _day_key(tz_name, now)
+    stats = _load_json_kv(db, KV_DAILY_STATS, {})
+    cur = dict(stats.get(day) or {"dm_sent": 0, "clicks": 0})
+    cur["dm_sent"] = int(cur.get("dm_sent") or 0) + max(0, int(count))
+    stats[day] = cur
+    if len(stats) > 35:
+        stats = {k: stats[k] for k in sorted(stats.keys())[-35:]}
+    _save_json_kv(db, KV_DAILY_STATS, stats)
+    return cur
+
+
+def record_link_click(db: Any, count: int = 1, *, tz_name: str = "Asia/Seoul", now: datetime | None = None) -> dict[str, int]:
+    day = _day_key(tz_name, now)
+    stats = _load_json_kv(db, KV_DAILY_STATS, {})
+    cur = dict(stats.get(day) or {"dm_sent": 0, "clicks": 0})
+    cur["clicks"] = int(cur.get("clicks") or 0) + max(0, int(count))
+    stats[day] = cur
+    if len(stats) > 35:
+        stats = {k: stats[k] for k in sorted(stats.keys())[-35:]}
+    _save_json_kv(db, KV_DAILY_STATS, stats)
+    return cur
+
+
+def daily_dm_stats(db: Any, *, tz_name: str = "Asia/Seoul", now: datetime | None = None) -> dict[str, int]:
+    """오늘 DM 발송 수(InstagramDmWorker 실로그 + 수동/후크 집계) 및 링크 클릭 수."""
+    tz = ZoneInfo(tz_name)
+    day = _day_key(tz_name, now)
+    cur = _load_json_kv(db, KV_DAILY_STATS, {}).get(day) or {}
+    # InstagramDmWorker 실전 로그(ig_dm:log)에서 오늘 sent 건수도 합산
+    logs = _load_json_kv(db, IG_DM_LOG_KEY, [])
+    log_sent = 0
+    if isinstance(logs, list):
+        for entry in logs:
+            if not isinstance(entry, dict) or entry.get("result") != "sent":
+                continue
+            dt = from_iso(entry.get("at"))
+            if dt is not None and dt.astimezone(tz).strftime("%Y-%m-%d") == day:
+                log_sent += 1
+    return {
+        "dm_sent": max(log_sent, int(cur.get("dm_sent") or 0)),
+        "clicks": int(cur.get("clicks") or 0),
+    }
 
 
 def disable_dm_post(db: Any, media_id: str) -> bool:
@@ -524,6 +668,16 @@ class InstagramDmWorker:
         c_ts = from_iso(comment.get("timestamp"))
         if c_ts is not None and (cur - c_ts) > timedelta(days=COMMENT_MAX_AGE_DAYS):
             return {"action": "skip", "reason": "expired_comment"}
+
+        # 3차 레퍼럴 게이트: 주인 레퍼럴(쿠팡 파트너스·토스 쉐어·링크프라이스)이 없으면 DM 발송 금지
+        ok_ref, _ref_reason = check_owner_referral(
+            post.get("link_url"),
+            shop=str(post.get("shop") or ""),
+            mall=str(post.get("mall") or ""),
+            topic_kind=str(post.get("topic_kind") or "hotdeal"),
+        )
+        if not ok_ref:
+            return {"action": "skip", "reason": "no_referral"}
 
         # 악플·혐오·스팸 거르개 (DM·공개답글 모두 차단)
         if is_toxic_comment(text):

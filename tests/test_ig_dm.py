@@ -301,7 +301,7 @@ async def test_dealreel_publish_calls_ig_dm_register_hook(bot: DealBot, monkeypa
 
     monkeypatch.setenv("SHORTS_SERVER_URL", "https://shorts.example.test")
     monkeypatch.setenv("DEAL_REEL_API_TOKEN", "tok-1210")
-    queued(bot, name="원터치 텀블러 특가")
+    queued(bot, name="원터치 텀블러 특가", affiliate_url="https://link.coupang.com/a/bTumbler1")
     h = session_headers(bot)
 
     desk = bot.dashboard.api.dealreel  # type: ignore[union-attr]
@@ -310,7 +310,8 @@ async def test_dealreel_publish_calls_ig_dm_register_hook(bot: DealBot, monkeypa
         "deal_id": payload["deal_id"],
         "mp4_url": "/o-demo/deal_reels/t1.mp4",
         "duration_sec": 10.5,
-        "qc": {"ok": True, "errors": []},
+        "rendered_price": f"{payload['price']:,}원",
+        "qc": {"ok": True, "errors": [], "probe": {"width": 1080, "height": 1920, "duration_sec": 10.5}},
     }
 
     async def fake_pub(_url: str, _cap: str) -> SimpleNamespace:
@@ -318,12 +319,17 @@ async def test_dealreel_publish_calls_ig_dm_register_hook(bot: DealBot, monkeypa
 
     desk.publish_fn = fake_pub
     st, st_doc, _ = await post_json(bot, "/dashboard/api/dealreel/make", {"deal_id": bot.dashboard.api.dealreel._load() and "" or ""}, h)
-    # 정상 딜 선택
+    # 정상 딜 선택 (12/10: 영상 필수 + 주인 레퍼럴 필수)
     from dash_helpers import get_json
 
     _, sdoc, _ = await get_json(bot, "/dashboard/api/dealreel/state", h)
     did = sdoc["deals"][0]["deal_id"]
-    s1, d1, _ = await post_json(bot, "/dashboard/api/dealreel/make", {"deal_id": did}, h)
+    s1, d1, _ = await post_json(
+        bot,
+        "/dashboard/api/dealreel/make",
+        {"deal_id": did, "video_url": "https://cdn.example.org/tumbler.mp4", "source_credit": "@tumbler_tip"},
+        h,
+    )
     assert s1 == 200 and d1["ok"] is True
 
     called: list[str] = []

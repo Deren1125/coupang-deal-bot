@@ -1,6 +1,9 @@
-/* 딜 탭 '릴스 만들기' 칸 (주인 12/10 결정 · @oneul_hot_deal).
+/* 딜 탭 '릴스 후보 · 만들기 · 자동 발행' 칸 (주인 12/10 결정 · @oneul_hot_deal).
    app.js 예산 보호를 위해 셸이 defer 로 받고 #/deal 화면에 스스로 붙는다.
-   글은 textContent 로만 · 바깥 주소 없음 · 입력 16px 이상(iOS 확대 방지). */
+   - 사진 릴스 중단(영상만) · 주인 레퍼럴 없으면 차단 · 올리기/DM 완전 자동
+   - ② 릴스 후보 카드: 썸네일·조회수·원본 열기·연결 상품·가격·레퍼럴✓ · 저장 영상 공유/바로 올리기→자동 편집·검사·발행
+   - ① 완전 자동(합법 무료/공식 영상) 실행 버튼 + 저녁 하루 요약 한 줄
+   - 글은 textContent 로만 · 바깥 주소 없음 · 입력 16px 이상(iOS 확대 방지). */
 'use strict';
 (() => {
 const D = document, W = window;
@@ -9,41 +12,51 @@ const BLOCKED_RE = /^(?:[a-z0-9-]+\.)?(?:instagram\.com|instagr\.am|tiktok\.com|
 const CSS =
   '#drp{margin:0 0 18px}' +
   '#drp .dr-card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;display:grid;gap:12px}' +
-  '#drp .dr-hd{display:flex;align-items:center;justify-content:space-between;gap:8px}' +
+  '#drp .dr-hd{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}' +
   '#drp .dr-hd h2{margin:0;font-size:17px}' +
   '#drp .dr-sub{margin:0;font-size:13px;color:var(--sub);line-height:1.45}' +
+  '#drp .dr-sum{padding:10px 12px;border-radius:10px;background:rgba(37,99,235,.09);border:1px solid rgba(37,99,235,.25);font-size:13px;font-weight:600;line-height:1.45}' +
   '#drp .dr-lbl{display:grid;gap:5px;font-size:13px;font-weight:600}' +
   '#drp select,#drp input[type=text],#drp textarea{width:100%;box-sizing:border-box;font-size:16px;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--fg)}' +
   '#drp textarea{min-height:68px;resize:vertical;font-family:inherit}' +
   '#drp .dr-seg{display:grid;grid-template-columns:1fr 1fr;gap:6px}' +
-  '#drp .dr-seg button{min-height:42px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--fg);font-size:14px;font-weight:600;cursor:pointer}' +
+  '#drp .dr-seg button{min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--fg);font-size:14px;font-weight:600;cursor:pointer}' +
   '#drp .dr-seg button.on{background:var(--ac,#2563eb);color:#fff;border-color:transparent}' +
   '#drp .dr-warn{padding:10px 12px;border-radius:10px;background:rgba(239,68,68,.12);border:1px solid rgba(239,68,68,.45);color:#dc2626;font-size:13px;line-height:1.45}' +
   '#drp .dr-ok{padding:10px 12px;border-radius:10px;background:rgba(16,185,129,.12);border:1px solid rgba(16,185,129,.4);font-size:13px;line-height:1.45}' +
-  '#drp .dr-btn{min-height:46px;padding:10px 14px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--fg);font-size:15px;font-weight:700;cursor:pointer}' +
+  '#drp .dr-btn{min-height:44px;padding:10px 14px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--fg);font-size:14px;font-weight:700;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box}' +
   '#drp .dr-btn.pr{background:var(--ac,#2563eb);color:#fff;border-color:transparent}' +
+  '#drp .dr-btn.go{background:#15803d;color:#fff;border-color:transparent}' +
   '#drp .dr-btn.dn{color:#dc2626;border-color:rgba(239,68,68,.45)}' +
   '#drp .dr-btn[disabled]{opacity:.45;cursor:not-allowed}' +
   '#drp .dr-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}' +
   '#drp .dr-tabs{display:flex;gap:6px;flex-wrap:wrap}' +
-  '#drp .dr-tabs button{min-height:36px;padding:6px 12px;border-radius:999px;border:1px solid var(--line);background:var(--bg);color:var(--fg);font-size:13px;cursor:pointer}' +
+  '#drp .dr-tabs button{min-height:38px;padding:6px 12px;border-radius:999px;border:1px solid var(--line);background:var(--bg);color:var(--fg);font-size:13px;cursor:pointer}' +
   '#drp .dr-tabs button.on{background:var(--fg);color:var(--bg);border-color:transparent}' +
   '#drp .dr-item{border-top:1px solid var(--line);padding-top:12px;display:grid;gap:8px}' +
+  '#drp .dr-cand{border:1px solid var(--line);border-radius:12px;padding:12px;display:grid;gap:8px}' +
+  '#drp .dr-chd{display:flex;gap:10px;align-items:flex-start}' +
+  '#drp .dr-th{width:72px;height:96px;border-radius:10px;object-fit:cover;background:#111;flex-shrink:0}' +
+  '#drp .dr-bdg{display:inline-block;font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(127,127,127,.14)}' +
+  '#drp .dr-bdg.ref{background:#dcfce7;color:#166534}' +
+  '#drp .dr-bdg.gl{background:#dbeafe;color:#1e40af}' +
+  '#drp .dr-chk{display:flex;gap:8px;align-items:center;font-size:14px;min-height:36px}' +
   '#drp video{width:100%;max-width:300px;border-radius:12px;background:#000;justify-self:center}' +
-  '#drp .dr-meta{font-size:13px;color:var(--sub);line-height:1.45}' +
+  '#drp .dr-meta{font-size:13px;color:var(--sub);line-height:1.45;overflow-wrap:anywhere}' +
   '#drp .dr-file{font-size:15px;padding:8px 0}';
 
 let box = null, data = null, at = 0, busy = false, tt = null;
 let openMaker = true;
-let tabFilter = 'made';
-let inputMode = 'file';  // 'file' | 'url'
+let showDirect = false;
+let tabFilter = 'published';
+let inputMode = 'file';
 let selectedDealId = '';
-let uploaded = null;     // {upload_id, filename, bytes}
+let uploaded = null;
 let videoUrl = '';
 let sourceCredit = '';
 let highlightsText = '';
-let previewReel = null;
-let uploading = false, making = false, publishingId = '';
+let autoPublish = true;
+let uploading = false, making = false, finding = false, autoRunning = false, publishingId = '', candBusyId = '';
 
 function el(t, a, ...kids) {
   const e = D.createElement(t);
@@ -52,6 +65,7 @@ function el(t, a, ...kids) {
     if (v == null || v === false) continue;
     if (n === 'class') e.className = v;
     else if (n === 'text') e.textContent = v;
+    else if (n === 'checked') e.checked = !!v;
     else if (n.startsWith('on')) e.addEventListener(n.slice(2), v);
     else e.setAttribute(n, v === true ? '' : v);
   }
@@ -61,6 +75,11 @@ function el(t, a, ...kids) {
 
 const on = () => /^#\/deal(\/|$)/.test(location.hash);
 const fmtWon = n => (Number(n || 0)).toLocaleString('ko-KR') + '원';
+const fmtViews = n => {
+  const v = Number(n || 0);
+  if (v >= 10000) return (v / 10000).toFixed(v >= 100000 ? 0 : 1) + '만회';
+  return v.toLocaleString('ko-KR') + '회';
+};
 const normKey = s => String(s || '').trim().replace(/^영상\s*[:：]\s*/, '').replace(/^@+/, '').toLowerCase();
 
 function toast(text) {
@@ -97,6 +116,37 @@ function reportedHit(credit) {
   return data.reported_sources.find(x => normKey(x.credit || x.key) === k) || null;
 }
 
+async function postJson(path, body) {
+  const r = await fetch('/dashboard/api/dealreel/' + path, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: {'Content-Type': 'application/json', 'X-Dash-Token': csrf()},
+    body: JSON.stringify(body || {}),
+  });
+  const d = await r.json().catch(() => ({}));
+  return {s: r.status, d};
+}
+
+async function uploadRawVideo(file) {
+  if (file.size > MAX_BYTES) return {ok: false, text: '영상 파일이 100MB 를 넘어요'};
+  const low = (file.name || '').toLowerCase();
+  if (!low.endsWith('.mp4') && !low.endsWith('.mov') && !low.endsWith('.m4v') && file.type !== 'video/mp4' && file.type !== 'video/quicktime') {
+    return {ok: false, text: 'mp4 또는 mov 영상 파일만 올릴 수 있어요'};
+  }
+  const r = await fetch('/dashboard/api/dealreel/upload', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: {
+      'X-Dash-Token': csrf(),
+      'X-File-Name': encodeURIComponent(file.name || 'clip.mp4'),
+      'Content-Type': file.type || 'video/mp4',
+    },
+    body: file,
+  });
+  const d = await r.json().catch(() => ({}));
+  return r.status === 200 && d.ok ? d : {ok: false, text: d.text || '영상 올리기에 실패했어요'};
+}
+
 async function load() {
   if (busy) return;
   busy = true;
@@ -105,7 +155,10 @@ async function load() {
     if (r.status === 200) {
       data = await r.json();
       at = Date.now();
-      if (!selectedDealId && data.deals && data.deals.length) selectedDealId = data.deals[0].deal_id;
+      if (!selectedDealId && data.deals && data.deals.length) {
+        const refDeal = data.deals.find(x => x.has_referral) || data.deals[0];
+        if (refDeal) selectedDealId = refDeal.deal_id;
+      }
     } else if (r.status === 401) {
       toast('다시 로그인해 주세요');
     }
@@ -114,40 +167,97 @@ async function load() {
   draw();
 }
 
+async function findCandidates() {
+  if (finding) return;
+  finding = true;
+  draw();
+  try {
+    const {s, d} = await postJson('find', {});
+    if (s === 200 && d.ok) {
+      toast(`후보 ${d.added || 0}개 추가 (레퍼럴 없음 ${d.dropped_no_referral || 0}개 제외)`);
+      await load();
+    } else {
+      toast(d.text || '후보를 찾지 못했어요');
+    }
+  } catch (e) {
+    toast('인터넷 연결을 확인해 주세요');
+  }
+  finding = false;
+  draw();
+}
+
+async function runAutoLegal() {
+  if (autoRunning) return;
+  autoRunning = true;
+  draw();
+  try {
+    const {s, d} = await postJson('auto_run', {});
+    if (s === 200 && d.published) {
+      toast('완전 자동 릴스를 올리고 댓글→DM 을 켰어요');
+      await load();
+    } else {
+      toast(d.reason || d.text || '퀄리티 기준을 넘는 합법 영상이 없어 올리지 않았어요');
+    }
+  } catch (e) {
+    toast('연결을 확인해 주세요');
+  }
+  autoRunning = false;
+  draw();
+}
+
+async function openCandidateSource(c) {
+  postJson('candidate_open', {candidate_id: c.id}).catch(() => {});
+  toast('영상 저장 뒤 "공유 → Deren" 하시면 이 후보에 자동 연결돼요');
+}
+
+async function handleCandidateFile(c, ev) {
+  const f = ev.target.files && ev.target.files[0];
+  ev.target.value = '';
+  if (!f || candBusyId) return;
+  candBusyId = c.id;
+  draw();
+  try {
+    toast('영상 올리는 중…');
+    const up = await uploadRawVideo(f);
+    if (!up.ok) {
+      toast(up.text);
+    } else {
+      toast('편집·자동 검사 후 바로 발행하는 중…');
+      const {s, d} = await postJson('candidate_upload', {candidate_id: c.id, upload_id: up.upload_id});
+      if (s === 200 && d.published) {
+        toast('자동 검사 통과 → 바로 발행하고 댓글→DM 을 켰어요!');
+        await load();
+      } else {
+        toast(d.text || '자동 검사에서 막혀 발행하지 않았어요');
+        await load();
+      }
+    }
+  } catch (e) {
+    toast('인터넷 연결을 확인해 주세요');
+  }
+  candBusyId = '';
+  draw();
+}
+
+async function skipCandidate(cid) {
+  const {s} = await postJson('candidate_skip', {candidate_id: cid});
+  if (s === 200) await load();
+}
+
 async function handleFilePick(ev) {
   const f = ev.target.files && ev.target.files[0];
   if (!f) return;
-  if (f.size > MAX_BYTES) {
-    toast('영상 파일이 100MB 를 넘어요 — 100MB 이하로 골라 주세요');
-    ev.target.value = '';
-    return;
-  }
-  const low = (f.name || '').toLowerCase();
-  if (!low.endsWith('.mp4') && !low.endsWith('.mov') && !low.endsWith('.m4v') && f.type !== 'video/mp4' && f.type !== 'video/quicktime') {
-    toast('mp4 또는 mov 영상 파일만 올릴 수 있어요');
-    ev.target.value = '';
-    return;
-  }
   uploading = true;
   uploaded = null;
   draw();
   try {
-    const r = await fetch('/dashboard/api/dealreel/upload', {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: {
-        'X-Dash-Token': csrf(),
-        'X-File-Name': encodeURIComponent(f.name || 'clip.mp4'),
-        'Content-Type': f.type || 'video/mp4',
-      },
-      body: f,
-    });
-    const d = await r.json().catch(() => ({}));
-    if (r.status === 200 && d.ok) {
-      uploaded = d;
-      toast('영상을 올렸어요 — 출처 적고 "만들기"를 눌러 주세요');
+    const res = await uploadRawVideo(f);
+    if (res.ok) {
+      uploaded = res;
+      toast('영상을 올렸어요 — 출처 적고 만들기/자동 발행을 눌러 주세요');
     } else {
-      toast(d.text || '영상 올리기에 실패했어요');
+      toast(res.text);
+      ev.target.value = '';
     }
   } catch (e) {
     toast('인터넷 연결을 확인해 주세요');
@@ -158,40 +268,35 @@ async function handleFilePick(ev) {
 
 async function makeReel() {
   if (making) return;
-  if (!selectedDealId) return toast('딜을 먼저 골라 주세요');
+  if (!selectedDealId) return toast('레퍼럴이 있는 상품을 먼저 골라 주세요');
   const hasVid = (inputMode === 'file' && uploaded) || (inputMode === 'url' && videoUrl.trim());
+  if (!hasVid) return toast('사진 릴스는 중단했어요 — 영상 파일이나 공개 영상 주소를 넣어 주세요');
   if (inputMode === 'url' && videoUrl.trim()) {
     const msg = checkBlockedUrl(videoUrl);
     if (msg) return toast(msg);
   }
-  if (hasVid && !sourceCredit.trim()) return toast('영상을 넣을 때는 출처(@원계정)를 꼭 적어 주세요');
+  if (!sourceCredit.trim()) return toast('출처(@원계정)를 꼭 적어 주세요');
   const rep = reportedHit(sourceCredit);
   if (rep) return toast(`신고된 출처(${sourceCredit})는 다시 쓸 수 없어요`);
 
   making = true;
   draw();
   try {
-    const body = {
+    const {s, d} = await postJson('make', {
       deal_id: selectedDealId,
       upload_id: inputMode === 'file' && uploaded ? uploaded.upload_id : '',
       video_url: inputMode === 'url' ? videoUrl.trim() : '',
       source_credit: sourceCredit.trim(),
-      highlights: highlightsText.split(/\r?\n/).map(s => s.trim()).filter(Boolean).slice(0, 3),
-    };
-    const r = await fetch('/dashboard/api/dealreel/make', {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: {'Content-Type': 'application/json', 'X-Dash-Token': csrf()},
-      body: JSON.stringify(body),
+      highlights: highlightsText.split(/\r?\n/).map(x => x.trim()).filter(Boolean).slice(0, 3),
+      auto_publish: autoPublish,
     });
-    const d = await r.json().catch(() => ({}));
-    if (r.status === 200 && d.ok && d.reel) {
-      previewReel = d.reel;
-      tabFilter = 'made';
-      toast('릴스를 만들었어요 — 아래에서 미리보고 "올리기"를 눌러 주세요');
+    if (s === 200 && d.ok) {
+      uploaded = null;
+      toast(d.published ? '자동 검사 통과 → 바로 발행하고 댓글→DM 을 켰어요!' : '릴스를 만들었어요');
+      tabFilter = d.published ? 'published' : 'made';
       await load();
     } else {
-      toast(d.text || '릴스 만들기에 실패했어요');
+      toast(d.text || '릴스 만들기/자동 검사에 실패했어요');
     }
   } catch (e) {
     toast('쇼츠 서버와 연결하지 못했어요');
@@ -202,24 +307,16 @@ async function makeReel() {
 
 async function publishReel(reelId) {
   if (publishingId) return;
-  if (!W.confirm('이 릴스를 @oneul_hot_deal 에 바로 올리고 댓글→DM 자동 답장을 켤까요?')) return;
   publishingId = reelId;
   draw();
   try {
-    const r = await fetch('/dashboard/api/dealreel/publish', {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: {'Content-Type': 'application/json', 'X-Dash-Token': csrf()},
-      body: JSON.stringify({reel_id: reelId}),
-    });
-    const d = await r.json().catch(() => ({}));
-    if (r.status === 200 && d.ok) {
-      toast('올렸어요 · 댓글→DM 자동 답장도 켰어요');
-      if (previewReel && previewReel.id === reelId) previewReel = d.reel;
+    const {s, d} = await postJson('publish', {reel_id: reelId});
+    if (s === 200 && d.ok) {
+      toast('자동 검사 통과 → 올렸어요 · 댓글→DM 자동 답장도 켰어요');
       tabFilter = 'published';
       await load();
     } else {
-      toast(d.text || '올리기에 실패했어요');
+      toast(d.text || '자동 검사에서 막혀 올리지 않았어요');
     }
   } catch (e) {
     toast('인터넷 연결을 확인해 주세요');
@@ -233,16 +330,9 @@ async function markReported(reel, newStatus) {
   const reason = W.prompt(`"${label}" 사유를 짧게 적어 주세요 (비워도 돼요)`);
   if (reason === null) return;
   try {
-    const r = await fetch('/dashboard/api/dealreel/status', {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: {'Content-Type': 'application/json', 'X-Dash-Token': csrf()},
-      body: JSON.stringify({reel_id: reel.id, status: newStatus, reason: reason || ''}),
-    });
-    const d = await r.json().catch(() => ({}));
-    if (r.status === 200 && d.ok) {
+    const {s, d} = await postJson('status', {reel_id: reel.id, status: newStatus, reason: reason || ''});
+    if (s === 200 && d.ok) {
       toast(d.blocked_credit ? `${label} 처리 · 출처(${d.blocked_credit}) 재사용 차단됨` : `${label} 처리했어요`);
-      if (previewReel && previewReel.id === reel.id) previewReel = null;
       await load();
     } else {
       toast(d.text || '상태를 바꾸지 못했어요');
@@ -252,27 +342,77 @@ async function markReported(reel, newStatus) {
   }
 }
 
+function renderCandidateCard(c) {
+  const deal = c.deal || {};
+  const isBusy = candBusyId === c.id;
+  const fid = 'dr-cf-' + c.id;
+  const fi = el('input', {
+    id: fid,
+    type: 'file',
+    accept: 'video/mp4,video/quicktime,.mp4,.mov',
+    style: 'display:none',
+    onchange: ev => handleCandidateFile(c, ev),
+  });
+  return el('div', {class: 'dr-cand', 'data-cid': c.id},
+    el('div', {class: 'dr-chd'},
+      c.thumbnail_url ? el('img', {class: 'dr-th', src: c.thumbnail_url, alt: '후보 썸네일', loading: 'lazy'}) : null,
+      el('div', {style: 'flex:1;min-width:0;display:grid;gap:4px'},
+        el('div', {class: 'dr-row'},
+          el('span', {class: 'dr-bdg' + (c.region === 'global' ? ' gl' : ''), text: c.region === 'global' ? '해외 바이럴' : '국내 인기'}),
+          el('span', {class: 'dr-bdg', text: `점수 ${Math.round(c.score || 0)}`}),
+          el('span', {class: 'dr-bdg ref', text: '레퍼럴 ✓'}),
+        ),
+        el('strong', {text: c.title || c.id}),
+        el('div', {class: 'dr-meta', text: `조회수 ${fmtViews(c.views)} · ${c.source_credit || c.channel_title || ''}`}),
+        el('div', {class: 'dr-meta', text: `연결 상품: [${deal.mall || ''}] ${deal.title || ''} · ${fmtWon(deal.price)}`}),
+      ),
+    ),
+    c.note ? el('div', {class: 'dr-warn', text: c.note}) : null,
+    fi,
+    el('div', {class: 'dr-row'},
+      c.source_url ? el('a', {
+        class: 'dr-btn',
+        href: c.source_url,
+        target: '_blank',
+        rel: 'noopener noreferrer',
+        onclick: () => openCandidateSource(c),
+      }, '원본 열기') : null,
+      el('button', {
+        class: 'dr-btn go',
+        type: 'button',
+        disabled: !!candBusyId,
+        onclick: () => fi.click(),
+      }, isBusy ? '편집·발행 중…' : '저장 영상 올리기 (자동 발행)'),
+      el('button', {
+        class: 'dr-btn',
+        type: 'button',
+        disabled: !!candBusyId,
+        onclick: () => skipCandidate(c.id),
+      }, '건너뛰기'),
+    ),
+  );
+}
+
 function renderReelCard(r) {
   const deal = r.deal || {};
   const stMap = {made: '만듦', published: '올림 · 댓글DM 켜짐', reported: '신고됨', deleted: '삭제됨'};
   const stTxt = stMap[r.status] || r.status;
-  const modeTxt = r.video_mode === 'photo' ? '상품 사진형' : '영상 재편집';
-  const creditTxt = r.source_credit ? `영상: ${r.source_credit}` : '상품 사진 사용';
+  const trackTxt = r.track === 'auto' ? '완전 자동' : '공유·편집';
+  const creditTxt = r.source_credit ? `영상: ${r.source_credit}` : '';
   const isPub = publishingId === r.id;
   return el('div', {class: 'dr-item'},
     el('div', {class: 'dr-row'},
       el('strong', {text: deal.title || r.id}),
-      el('span', {class: 'dr-meta', text: `[${stTxt} · ${modeTxt}]`})),
+      el('span', {class: 'dr-meta', text: `[${stTxt} · ${trackTxt}]`})),
     el('div', {class: 'dr-meta', text: `${deal.mall || ''} · ${fmtWon(deal.price)}${deal.discount_pct ? ` (-${deal.discount_pct}%)` : ''} · ${creditTxt}${r.duration_sec ? ` · ${r.duration_sec}초` : ''}`}),
     r.report_reason ? el('div', {class: 'dr-warn', text: `사유: ${r.report_reason}`}) : null,
-    r.mp4_url ? el('video', {controls: true, playsinline: true, preload: 'metadata', src: r.mp4_url}) : null,
     el('div', {class: 'dr-row'},
       r.status === 'made' ? el('button', {
         class: 'dr-btn pr',
         type: 'button',
         disabled: !!publishingId,
         onclick: () => publishReel(r.id),
-      }, isPub ? '올리는 중…' : '올리기 (@oneul_hot_deal + 댓글DM)') : null,
+      }, isPub ? '검사·올리는 중…' : '자동 검사 후 올리기 (+ 댓글DM)') : null,
       r.status !== 'reported' && r.status !== 'deleted' ? el('button', {
         class: 'dr-btn dn',
         type: 'button',
@@ -284,97 +424,115 @@ function renderReelCard(r) {
 function draw() {
   if (!box) return;
   const deals = (data && data.deals) || [];
+  const candidates = ((data && data.candidates) || []).filter(c => c.status === 'pending' || c.status === 'failed');
   const reels = (data && data.reels) || [];
-  const counts = (data && data.counts) || {made: 0, published: 0, reported: 0};
+  const counts = (data && data.counts) || {made: 0, published: 0, reported: 0, candidates: 0};
   const selDeal = deals.find(d => d.deal_id === selectedDealId) || deals[0] || null;
   if (selDeal && !selectedDealId) selectedDealId = selDeal.deal_id;
 
   const urlErr = inputMode === 'url' ? checkBlockedUrl(videoUrl) : '';
   const repHit = reportedHit(sourceCredit);
+  const noRef = !!(selDeal && selDeal.has_referral === false);
   const filtered = reels.filter(r => tabFilter === 'reported' ? (r.status === 'reported' || r.status === 'deleted') : r.status === tabFilter);
 
   const hd = el('div', {class: 'dr-hd'},
-    el('h2', {text: '릴스 만들기 (@oneul_hot_deal)'}),
+    el('h2', {text: '릴스 후보 · 자동 발행 (@oneul_hot_deal)'}),
     el('button', {class: 'lnk', type: 'button', onclick: () => { openMaker = !openMaker; draw(); }}, openMaker ? '접기' : '펼치기'));
 
   if (!openMaker) {
     box.replaceChildren(el('div', {class: 'dr-card'}, hd,
-      el('p', {class: 'dr-sub', text: `만든 것 ${counts.made} · 올린 것 ${counts.published} · 신고/삭제 ${counts.reported}`})));
+      el('p', {class: 'dr-sub', text: `후보 ${candidates.length} · 올린 것 ${counts.published} · 신고/삭제 ${counts.reported}`})));
     return;
   }
 
-  // 1) 딜 고르기
-  const sel = el('select', {onchange: e => { selectedDealId = e.target.value; draw(); }},
-    deals.length
-      ? deals.map(d => el('option', {
-          value: d.deal_id,
-          selected: d.deal_id === selectedDealId ? 'selected' : null,
-          text: `[${d.mall}] ${d.title} · ${fmtWon(d.price)}${d.discount_pct ? ` (-${d.discount_pct}%)` : ''}`,
-        }))
-      : el('option', {value: '', text: '고를 수 있는 딜이 아직 없어요'}));
+  // ② 릴스 후보 섹션
+  const candBar = el('div', {class: 'dr-row'},
+    el('button', {class: 'dr-btn pr', type: 'button', disabled: finding, onclick: findCandidates}, finding ? '바이럴 후보 찾는 중…' : '후보 새로 찾기'),
+    el('button', {class: 'dr-btn', type: 'button', disabled: autoRunning, onclick: runAutoLegal}, autoRunning ? '합법 영상 확인 중…' : '① 완전 자동 1회'),
+    el('button', {class: 'dr-btn', type: 'button', onclick: () => { showDirect = !showDirect; draw(); }}, showDirect ? '직접 올리기 닫기' : '직접 영상 올리기'),
+  );
 
-  // 2) 영상 넣기 (선택)
-  const seg = el('div', {class: 'dr-seg'},
-    el('button', {type: 'button', class: inputMode === 'file' ? 'on' : '', onclick: () => { inputMode = 'file'; draw(); }}, '폰 파일 올리기'),
-    el('button', {type: 'button', class: inputMode === 'url' ? 'on' : '', onclick: () => { inputMode = 'url'; draw(); }}, '영상 주소 붙여넣기'));
+  // 직접 영상 올리기 (영상 전용 — 사진 릴스 중단)
+  let directPane = null;
+  if (showDirect) {
+    const sel = el('select', {onchange: e => { selectedDealId = e.target.value; draw(); }},
+      deals.length
+        ? deals.map(d => el('option', {
+            value: d.deal_id,
+            selected: d.deal_id === selectedDealId ? 'selected' : null,
+            text: `${d.has_referral ? '[레퍼럴✓] ' : '[레퍼럴 없음] '}[${d.mall}] ${d.title} · ${fmtWon(d.price)}`,
+          }))
+        : el('option', {value: '', text: '레퍼럴이 있는 상품이 아직 없어요'}));
 
-  const vidPane = inputMode === 'file'
-    ? el('div', {},
-        el('input', {class: 'dr-file', type: 'file', accept: 'video/mp4,video/quicktime,.mp4,.mov', disabled: uploading, onchange: handleFilePick}),
-        uploading ? el('p', {class: 'dr-sub', text: '영상 올리는 중…'}) : null,
-        uploaded ? el('div', {class: 'dr-ok'},
-          `올린 파일: ${uploaded.filename} (${Math.max(0.1, uploaded.bytes / 1048576).toFixed(1)} MB) `,
-          el('button', {class: 'lnk', type: 'button', onclick: () => { uploaded = null; draw(); }}, '지우기'))
-          : el('p', {class: 'dr-sub', text: 'mp4·mov 100MB 안 · 비우면 상품 사진으로 8~12초 릴스를 만들어요'}))
-    : el('div', {},
-        el('input', {
-          type: 'text',
-          value: videoUrl,
-          placeholder: '로그인 없이 열리는 공개 영상 주소 붙여넣기',
-          oninput: e => { videoUrl = e.target.value; draw(); },
-        }),
-        urlErr ? el('div', {class: 'dr-warn', text: urlErr})
-          : el('p', {class: 'dr-sub', text: '인스타·틱톡은 폰에 저장해서 "폰 파일 올리기"로 올려 주세요'}));
+    const seg = el('div', {class: 'dr-seg'},
+      el('button', {type: 'button', class: inputMode === 'file' ? 'on' : '', onclick: () => { inputMode = 'file'; draw(); }}, '폰 파일 올리기'),
+      el('button', {type: 'button', class: inputMode === 'url' ? 'on' : '', onclick: () => { inputMode = 'url'; draw(); }}, '공개 영상 주소'));
 
-  // 3) 출처 + 설명
-  const creditInput = el('input', {
-    type: 'text',
-    value: sourceCredit,
-    placeholder: '원 계정·채널 이름 (예: @daisolife) — 영상 넣을 때 필수',
-    oninput: e => { sourceCredit = e.target.value; draw(); },
-  });
-  const hlInput = el('textarea', {
-    placeholder: '우리 설명 자막 2~3줄 (쓰임새·장점, 줄바꿈 구분 · 비우면 자동 작성)',
-    oninput: e => { highlightsText = e.target.value; },
-  });
-  hlInput.value = highlightsText;
+    const vidPane = inputMode === 'file'
+      ? el('div', {},
+          el('input', {class: 'dr-file', type: 'file', accept: 'video/mp4,video/quicktime,.mp4,.mov', disabled: uploading, onchange: handleFilePick}),
+          uploading ? el('p', {class: 'dr-sub', text: '영상 올리는 중…'}) : null,
+          uploaded ? el('div', {class: 'dr-ok'},
+            `올린 파일: ${uploaded.filename} (${Math.max(0.1, uploaded.bytes / 1048576).toFixed(1)} MB) `,
+            el('button', {class: 'lnk', type: 'button', onclick: () => { uploaded = null; draw(); }}, '지우기'))
+            : el('p', {class: 'dr-sub', text: '사진 릴스는 중단했어요 — mp4·mov 영상 파일(100MB 안)을 꼭 넣어 주세요'}))
+      : el('div', {},
+          el('input', {
+            type: 'text',
+            value: videoUrl,
+            placeholder: '로그인 없이 열리는 공개 영상 주소 붙여넣기',
+            oninput: e => { videoUrl = e.target.value; draw(); },
+          }),
+          urlErr ? el('div', {class: 'dr-warn', text: urlErr})
+            : el('p', {class: 'dr-sub', text: '인스타·틱톡은 폰에 저장해서 "폰 파일 올리기"로 올려 주세요'}));
 
-  // 4) 목록 탭
+    const creditInput = el('input', {
+      type: 'text',
+      value: sourceCredit,
+      placeholder: '원 계정·채널 이름 필수 (예: @daisolife)',
+      oninput: e => { sourceCredit = e.target.value; draw(); },
+    });
+    const hlInput = el('textarea', {
+      placeholder: '우리 설명 자막 2~3줄 (비우면 자동 작성)',
+      oninput: e => { highlightsText = e.target.value; },
+    });
+    hlInput.value = highlightsText;
+
+    directPane = el('div', {class: 'dr-cand'},
+      el('strong', {text: '직접 영상 올리기 (영상 전용 · 레퍼럴 필수)'}),
+      el('label', {class: 'dr-lbl'}, '1. 상품 고르기', sel),
+      noRef ? el('div', {class: 'dr-warn', text: '주인 레퍼럴 링크(쿠팡 파트너스·토스 쉐어·링크프라이스)가 없는 상품은 만들 수 없어요'}) : null,
+      el('div', {class: 'dr-lbl'}, '2. 영상 넣기 (필수)', seg, vidPane),
+      el('label', {class: 'dr-lbl'}, '3. 출처 (필수 · 화면 아래 "영상: @원계정" 표시)', creditInput),
+      repHit ? el('div', {class: 'dr-warn', text: `⚠ 신고된 출처예요 (${repHit.credit}: ${repHit.reason || '신고/삭제 이력'}) — 이 출처는 다시 쓸 수 없어요`}) : null,
+      el('label', {class: 'dr-lbl'}, '4. 우리 설명 자막 (선택)', hlInput),
+      el('label', {class: 'dr-chk'},
+        el('input', {type: 'checkbox', checked: autoPublish, onchange: e => { autoPublish = !!e.target.checked; }}),
+        '7항목 자동 검사 통과 시 바로 발행 + 댓글→DM 켜기'),
+      el('button', {
+        class: 'dr-btn pr',
+        type: 'button',
+        disabled: making || uploading || !selDeal || noRef || !!urlErr || !!repHit,
+        onclick: makeReel,
+      }, making ? '편집·검사 중…' : (autoPublish ? '편집 → 자동 검사 → 바로 발행' : '릴스 만들기')),
+    );
+  }
+
   const tabs = el('div', {class: 'dr-tabs'},
-    el('button', {type: 'button', class: tabFilter === 'made' ? 'on' : '', onclick: () => { tabFilter = 'made'; draw(); }}, `만든 것 (${counts.made})`),
     el('button', {type: 'button', class: tabFilter === 'published' ? 'on' : '', onclick: () => { tabFilter = 'published'; draw(); }}, `올린 것 (${counts.published})`),
+    el('button', {type: 'button', class: tabFilter === 'made' ? 'on' : '', onclick: () => { tabFilter = 'made'; draw(); }}, `만든 것 (${counts.made})`),
     el('button', {type: 'button', class: tabFilter === 'reported' ? 'on' : '', onclick: () => { tabFilter = 'reported'; draw(); }}, `신고·삭제 (${counts.reported})`));
 
   box.replaceChildren(
     el('div', {class: 'dr-card'},
       hd,
-      el('p', {class: 'dr-sub', text: '실사용 영상(또는 상품 사진)에 우리 설명 자막·가격 비교·광고 띠·출처를 입혀 새 양식으로 만들어요'}),
-      !data ? el('p', {class: 'dr-sub', text: '불러오는 중…'}) : null,
-      el('label', {class: 'dr-lbl'}, '1. 딜 고르기', sel),
-      selDeal ? el('div', {class: 'dr-meta', text: `평소가 ${fmtWon(selDeal.regular_price)} → 지금가 ${fmtWon(selDeal.price)} · 최저가 ${fmtWon(selDeal.lowest_price)} · 링크 ${selDeal.link_id}`}) : null,
-      el('div', {class: 'dr-lbl'}, '2. 영상 넣기 (선택)', seg, vidPane),
-      el('label', {class: 'dr-lbl'}, '3. 출처 (화면 아래 "영상: @원계정" 표시)', creditInput),
-      repHit ? el('div', {class: 'dr-warn', text: `⚠ 신고된 출처예요 (${repHit.credit}: ${repHit.reason || '신고/삭제 이력'}) — 이 출처는 다시 쓸 수 없어요`}) : null,
-      el('label', {class: 'dr-lbl'}, '4. 우리 설명 자막 (선택 · 2~3줄)', hlInput),
-      el('div', {class: 'dr-row'},
-        el('button', {
-          class: 'dr-btn pr',
-          type: 'button',
-          disabled: making || uploading || !selDeal || !!urlErr || !!repHit,
-          onclick: makeReel,
-        }, making ? '만드는 중… (약 10초)' : '만들기'),
-        el('button', {class: 'dr-btn', type: 'button', onclick: load}, '새로고침')),
-      previewReel ? el('div', {class: 'dr-ok'}, '방금 만든 릴스 미리보기', renderReelCard(previewReel)) : null,
+      data && data.today_summary ? el('div', {class: 'dr-sum', text: data.today_summary}) : null,
+      data && data.last_share_notice ? el('div', {class: 'dr-ok', text: data.last_share_notice}) : null,
+      el('p', {class: 'dr-sub', text: '영상만 올림 · 레퍼럴 없는 물건 자동 차단 · 원본 저장 뒤 "공유 → Deren" 하면 해당 후보에 자동 연결돼 바로 발행됩니다'}),
+      candBar,
+      directPane,
+      el('div', {class: 'dr-lbl'}, `② 릴스 후보 (${candidates.length})`),
+      candidates.length ? candidates.slice(0, 12).map(renderCandidateCard) : el('p', {class: 'dr-sub', text: '대기 중인 바이럴 후보가 없어요 — "후보 새로 찾기"를 눌러 주세요'}),
       el('div', {class: 'dr-lbl'}, '릴스 목록', tabs),
       filtered.length ? filtered.map(renderReelCard) : el('p', {class: 'dr-sub', text: '이 칸에 릴스가 없어요'})
     )
@@ -387,7 +545,7 @@ function mount() {
   if (!on()) return;
   if (!box) {
     if (!D.getElementById('dr-css')) D.head.append(el('style', {id: 'dr-css', text: CSS}));
-    box = el('section', {id: 'drp', 'aria-label': '릴스 만들기'});
+    box = el('section', {id: 'drp', 'aria-label': '릴스 후보 및 만들기'});
     draw();
   }
   if (m.firstChild !== box) m.prepend(box);
