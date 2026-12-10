@@ -640,7 +640,7 @@ class InstagramDmConfig(BaseModel):
     post_expire_days: int = Field(7, ge=1, le=30)  # 메타 Private Reply 7일 제한
     max_per_tick: int = Field(20, ge=1, le=100)
     daily_cap: int = Field(0, ge=0)  # 0 = 하루 상한 없음 (주인 12/10 결정)
-    require_keyword: bool = True  # True: 링크/정보/구매 등 요청 키워드 매칭 · False: 악플·혐오만 제외
+    require_keyword: bool = False  # 주인 12/10 '악플성 댓글이 아닌 사람한테는 다 보내' → 기본 False(악플·혐오·스팸만 제외) · True: 링크/정보/구매 키워드만
     sub_id: str = "insta_dm"  # 쿠팡 파트너스 subId 구분 태그
 
 
