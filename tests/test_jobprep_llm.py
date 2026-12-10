@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from datetime import datetime
 import logging
 from pathlib import Path
 
@@ -20,16 +22,18 @@ SCHEMA = {"type": "object", "properties": {"a": {"type": "integer"}}, "required"
 class FakeClaude:
     """claude_ask 대신 — 받은 것을 모으고, 공용 장부에 한 줄 (sonnet 값으로 usd_per_call)."""
 
-    def __init__(self, answers: list[str] | None = None, usd_per_call: float = 0.3, fail: bool = False) -> None:
+    def __init__(self, answers: list[str] | None = None, usd_per_call: float = 0.3, fail: bool = False,
+                 now: Callable[[], datetime] | None = None) -> None:
         self.answers = list(answers or [])
         self.calls: list[dict] = []
-        self.usd, self.fail = usd_per_call, fail
+        self.usd, self.fail, self.now = usd_per_call, fail, now
 
     async def __call__(self, task: str, model: str, system: str, user: str, **kw: object) -> str:
         self.calls.append({"task": task, "model": model, "system": system, "user": user, **kw})
         if self.fail:
             raise api_credit.ApiError("boom")
-        api_credit.record(task, "sonnet", {"input_tokens": int(self.usd / 3.0 * 1e6), "output_tokens": 0})
+        api_credit.record(task, "sonnet", {"input_tokens": int(self.usd / 3.0 * 1e6), "output_tokens": 0},
+                          now=self.now() if self.now else None)
         assert task.startswith("jobprep.")
         return self.answers.pop(0) if self.answers else "답"
 
@@ -40,7 +44,7 @@ def jp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):  # type: ignore[no-unty
     monkeypatch.setenv("GEMINI_API_KEY", SHARED)  # 공용 유료 키가 있어도 안 씀
     monkeypatch.setenv("ANTHROPIC_API_KEY", "anthropic-test-key")
     j = make_jp(tmp_path, monkeypatch)
-    j.fake_claude = FakeClaude()
+    j.fake_claude = FakeClaude(now=lambda: j.llm._now().replace(tzinfo=None))
     j.llm.claude_ask = j.fake_claude
     return j
 

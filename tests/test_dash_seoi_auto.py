@@ -602,8 +602,8 @@ async def test_auto_sends_thirty_mutual_requests_slowly_and_ticks_every_row(bot:
     lo, hi = seoi.GAP["add"]
     assert min(gaps) >= lo and sorted(gaps)[len(gaps) // 2] <= hi + 15  # 간격은 진짜로 GAP 아래로 안 감 (보통 GAP + 화면 여는 시간)
     assert max_per_window(ts, 3600) <= seoi.HOUR_CAP and len(ts) <= seoi.HOUR_CAP
-    # 11/18 — 서이추 10명마다 길게 (3~7분) · 그 밖에는 GAP 안
-    brk = [i for i, g in enumerate(gaps) if g > hi + 30]
+    # 11/18 — 서이추 10명마다 길게 (12/03: 1~2분 · ADD_BREAK_S) · 그 밖에는 GAP 안
+    brk = [i for i, g in enumerate(gaps) if g >= seoi.ADD_BREAK_S[0]]
     assert brk == [i for i in range(len(gaps)) if (i + 1) % seoi.ADD_BREAK_EVERY == 0] and all(gaps[i] >= seoi.ADD_BREAK_S[0] for i in brk)
     assert all(gaps[i] <= seoi.ADD_BREAK_S[1] + 30 for i in brk) and ts[-1] - ts[0] <= (len(ts) - 1) * (hi + 15) + len(brk) * seoi.ADD_BREAK_S[1]
     assert ev(got, "layer_ok") == [] and got["alerts"] == []  # 네이버 안내 창의 '확인'은 누른 적 없음 · 알림 창 없음
@@ -682,7 +682,7 @@ async def test_auto_skips_people_it_cannot_ask_without_counting_them(bot: DealBo
     assert routine.done_ids(bot.db, got["day"]) == {f"nb-add:issue:nb{i}" for i in range(7)}  # 줄은 모두 체크 (주인이 할 일이 없음)
     assert got["last"]["line"] == "오늘 할 것을 다 했어요 ✓"
     ts = [d["t"] / 1000 for d in got["docs"] if "Buddy" in d["u"]]
-    assert min(b - a for a, b in zip(ts, ts[1:], strict=False)) >= 20  # 건너뛴 뒤에도 화면은 천천히 (20초 넘게)
+    assert min(b - a for a, b in zip(ts, ts[1:], strict=False)) >= seoi.SKIP_GAP[0]  # 건너뛴 뒤에도 화면은 천천히 (SKIP_GAP 넘게)
 
 
 async def test_auto_visits_posts_reads_likes_comments_and_registers(bot: DealBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

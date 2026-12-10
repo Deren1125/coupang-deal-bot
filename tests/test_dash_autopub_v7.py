@@ -50,17 +50,18 @@ def test_postit_text_really_outside_still_stops() -> None:
 
 @needs_node
 def test_oglink_card_with_short_postit_phrase_is_not_counted_as_outside() -> None:
-    """주인 12/09: 링크 카드(.se-oglink) 기사 제목에 포스트잇 짧은 첫 줄('2초 매진')이 들어 있어도 오탐으로 멈추지 않음."""
+    """주인 12/09: 링크 카드(.se-oglink) 기사 제목에 포스트잇 문구('2초 매진' · '대전 대구 2초 매진 예매 안내')가 들어 있어도 오탐으로 멈추지 않음."""
     og_mod = (
-        "</body></html>",
-        "<script>(() => { const C = document.querySelector('.se-content'), card = document.createElement('div');"
-        " card.className = 'se-component se-oglink'; card.innerHTML = '<div class=\"se-module-oglink\"><strong class=\"se-oglink-title\">김용빈 전국투어 동행 대전 대구 2초 매진 예매 안내</strong></div>';"
-        " setInterval(() => { if (C.querySelector('.se-quotation') && !C.querySelector('.se-oglink')) C.append(card); }, 80); })();</script></body></html>",
+        "const c = comp('se-oglink', '<a>' + u + '</a>');",
+        "const c = comp('se-oglink', '<div class=\"se-module-oglink\"><strong class=\"se-oglink-title\">김용빈 전국투어 동행 대전 대구 2초 매진 예매 안내</strong><a>' + u + '</a></div>');",
     )
     html = (
         "<p>김용빈 전국투어 소식이에요.</p><p>팬들이 기다리던 일정 정리해 드려요.</p>"
         "<blockquote><p>2초 매진</p><p>대전·대구 전석 2초 만에 매진 기록</p></blockquote>"
         "<p>다음 도시 예매 일정도 확인해 보세요.</p>"
+        "<blockquote><p>대전 대구 2초 매진 예매 안내</p></blockquote>"
+        "<p>https://example.com/tour</p>"
+        "<p>마무리 안내 문단이에요.</p>"
         + _tags_line(["김용빈", "전국투어"], "셀럽 소식")
     )
     post = {"id": "pub:finance:12", "title": "김용빈 전국투어 동행 대전, 대구 2초 매진 뒤 예매는 언제?",

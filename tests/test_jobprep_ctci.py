@@ -241,7 +241,8 @@ async def test_nightly_prebuild_stays_under_daily_budget(jp, monkeypatch: pytest
 
     async def fake(task: str, model: str, system: str, user: str, **kw: object) -> str:
         calls.append(model)
-        api_credit.record(task, "sonnet", {"input_tokens": int(0.6 / 3.0 * 1e6), "output_tokens": 0})  # 사다리 하나 $0.6
+        api_credit.record(task, "sonnet", {"input_tokens": int(0.6 / 3.0 * 1e6), "output_tokens": 0},
+                          now=jp.llm._now().replace(tzinfo=None))  # 사다리 하나 $0.6
         return _json.dumps(ladder_answer([{"args": ["ab"], "expected": True}] * 9, ref))
 
     jp.llm.claude_ask = fake
