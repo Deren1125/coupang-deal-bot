@@ -161,7 +161,8 @@ def test_routine_view_and_today_show_realtime_live_count_and_slots(settings: Set
 @needs_node
 def test_routine_js_parses_and_stays_under_budget() -> None:
     p = STATIC / "routine.js"
-    assert p.stat().st_size <= 34304
+    # 12/11 +512 B: 할 일 탭에서 SNS·숏폼 뺌 (prune · HIDE) — test_dash_shell 예산 올림과 같은 몫
+    assert p.stat().st_size <= 34816
     res = subprocess.run([NODE, "--check", str(p)], capture_output=True, text=True, timeout=20)
     assert res.returncode == 0, res.stderr
 
