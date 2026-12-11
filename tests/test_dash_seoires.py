@@ -211,7 +211,7 @@ def test_screen_files_are_wired_and_safe() -> None:
     rt = (STATIC / "routine.js").read_text(encoding="utf-8")
     assert "seoiRow(k, sv, data.seoi), W.SBSeoiRes && W.SBSeoiRes.fold(k, sv.res, sf));" in rt  # 이웃 들르기 줄 바로 아래 · 사파리로 여는 sf 를 넘김
     bm = (STATIC / "seoi.js").read_text(encoding="utf-8")
-    assert "await ask({a: 'done', b: fx, w: cur.no ? 'visit' : 'add', t: cur.id, n: cur.no || '', r: res, l: lr, c: cr});" in bm
+    assert "await ask({a: 'done', b: fx, w: cur.no ? 'visit' : 'add', t: cur.id, n: cur.no || '', r: res, l: lr, c: cr, g: cur.no ? '' : gu, gf: gf.length});" in bm  # g·gf = 쓴 이웃 그룹·꽉 찬 그룹 수 (12/11)
     assert "        res = 'fail';\n        lr = cr = '-';\n" in bm  # 한 명·한 편마다 처음부터
     # 책갈피가 보내는 낱말은 모두 서버 표에 있음
     import re
