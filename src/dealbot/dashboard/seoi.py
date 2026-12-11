@@ -80,7 +80,8 @@ TEXT_MIN = 30
 BLOGS: tuple[tuple[str, str, str], ...] = tuple((nid, b, statscap.BLOG_NAMES[b]) for nid, b in sorted(statscap.BLOG_IDS.items(), key=lambda x: x[1] != "issue"))
 NAMES = {b: n for _i, b, n in BLOGS}
 KINDS = ("add", "visit")
-RESULTS = ("ok", "skip", "fail", "unsure", "login", "stop", "grp")  # a=done 의 r
+RESULTS = ("ok", "skip", "fail", "unsure", "login", "stop", "grp")
+GROUP_NAME_MAX = 20  # a=done 의 g (쓴 이웃 그룹 이름 · 12/11)  # a=done 의 r
 SKIP_GAP = (5, 12)  # 건너뛴 뒤 (이미 이웃 등 — 화면만 열어 봄) 다음까지 (주인 12/03 안 1 · 예전 20~40)
 TRIED_MAX = 300
 RES_MAX = 400  # 하루 자동 결과 줄 (서이추 30×3 + 들르기 40 보다 넉넉히)
@@ -429,14 +430,23 @@ def _guess(db: Any, blog: str, kind: str, target: str, no: str, result: str, now
     return ("ok" if tk.get("like", True) else "no"), ("ok" if tk.get("comment") else "none")
 
 
-def record(db: Any, blog: str, kind: str, target: str, no: str, result: str, like: str | None, cmt: str | None, *, now: float, tz: ZoneInfo) -> None:
-    """자동 한 명·한 편의 결과 한 줄 (아이디·글 번호·결과 낱말·시각만 — 글 본문·제목·댓글 글은 적지 않음)."""
+def record(db: Any, blog: str, kind: str, target: str, no: str, result: str, like: str | None, cmt: str | None, *, now: float, tz: ZoneInfo,
+           grp: Any = None, gfull: Any = None) -> None:
+    """자동 한 명·한 편의 결과 한 줄 (아이디·글 번호·결과 낱말·시각만 — 글 본문·제목·댓글 글은 적지 않음).
+    서이추는 쓴 이웃 그룹 이름(g · 20자)·꽉 찬 그룹 수(gf)도 (주인 12/11 '그룹이 다 차면 다른 그룹으로' — 책갈피 v6)."""
     if like is None and cmt is None:
         like, cmt = _guess(db, blog, kind, target, no, result, now)
     if kind != "visit":
         like = cmt = "-"
     row = {"b": blog, "k": kind, "t": target, "n": no if kind == "visit" else "", "r": result,
            "l": like if like in LIKES else "?", "c": cmt if cmt in CMTS else "?", "at": int(now)}
+    if kind == "add":
+        g = re.sub(r"[\x00-\x1f<>]", "", str(grp or "")).strip()[:GROUP_NAME_MAX]
+        gf = int(gfull) if isinstance(gfull, int | str) and str(gfull).isdigit() else 0
+        if g:
+            row["g"] = g
+        if 0 < gf < 100:
+            row["gf"] = gf
     day = _day(now, tz)
     same = ("b", "k", "t", "n")
     items = [x for x in _res_items(db, day) if any(x.get(f) != row[f] for f in same)]
@@ -456,6 +466,10 @@ def _res_row(x: dict[str, Any], tz: ZoneInfo) -> dict[str, Any] | None:
     if kind == "visit" and r == "fail" and not why:
         why = ["공감·댓글 가운데 안 된 것이 있어요 — 글을 열어 확인"] if "❓" in (like[0], cmt[0]) else ["글 화면이 예상과 달랐거나 네이버 알림이 떴어요"]
     at = x.get("at") if isinstance(x.get("at"), int | float) else 0
+    gp = " ".join(w for w in (f"그룹 '{x['g']}'" if kind == "add" and isinstance(x.get("g"), str) and x["g"] else "",
+                              f"(꽉 찬 그룹 {x['gf']}개)" if kind == "add" and isinstance(x.get("gf"), int) and x["gf"] > 0 else "") if w)
+    if gp:  # 서이추에 쓴 이웃 그룹 · 꽉 찬 그룹 수 (12/11)
+        why.append(gp)
     return {"who": t, "what": "서이추" if kind == "add" else "들르기", "like": like[0], "cmt": cmt[0], "res": text + (" — " + " · ".join(why) if why else ""),
             "bad": r not in ("ok", "skip") or like[1] or cmt[1], "url": f"https://m.blog.naver.com/{t}" + (f"/{n}" if kind == "visit" else ""),
             "hm": datetime.fromtimestamp(at, tz).strftime("%H:%M") if at else "", "at": at}
@@ -645,7 +659,7 @@ def queue(db: Any, blog: str, *, now: float, tz: ZoneInfo, rows: Any, done: Any,
 
 
 def finish(db: Any, blog: str, kind: str, target: str, no: str, result: str, *, now: float, tz: ZoneInfo, rows: Any, day: str | None,
-           rng: Any = random, like: str | None = None, cmt: str | None = None) -> dict[str, Any]:
+           rng: Any = random, like: str | None = None, cmt: str | None = None, grp: Any = None, gfull: Any = None) -> dict[str, Any]:
     """자동이 한 명·한 편을 끝냄 (a=done). 서이추 ok·skip = 오늘 할 일 줄 체크 + 블로그 프로그램에 '신청했어요'(nb_requested — 손으로 체크할 때와 같은 길) ·
     skip·grp 은 센 것을 되돌림 (grp = 내 이웃 그룹 500명 초과, 줄은 체크하지 않음) · 무엇이든 오늘은 다시 주지 않게 적음."""
     key = f"{blog}:{target}" + (f"/{no}" if kind == "visit" else "")
@@ -655,7 +669,7 @@ def finish(db: Any, blog: str, kind: str, target: str, no: str, result: str, *, 
         c["tried"] = [*c["tried"], key][-TRIED_MAX:]
         _put(db, f"seoi:day:{d}", c)
     try:  # 오늘 자동 결과 표 한 줄 (간격을 고치기 전에 — 옛 책갈피는 그 글의 표를 읽음) · 못 적어도 자동은 그대로
-        record(db, blog, kind, target, no, result, like, cmt, now=now, tz=tz)
+        record(db, blog, kind, target, no, result, like, cmt, now=now, tz=tz, grp=grp, gfull=gfull)
     except Exception as e:  # noqa: BLE001
         log.warning("seoi auto: 결과 적기 실패 %s", type(e).__name__)
     ticked = False
@@ -856,7 +870,8 @@ async def act(db: Any, form: dict[str, str], *, tz: ZoneInfo, now: float | None 
         target, no = str(form.get("t") or "").strip().lower(), str(form.get("n") or "")
         if kind not in KINDS or result not in RESULTS or not _BLOG_ID.fullmatch(target) or (kind == "visit" and not re.fullmatch(r"\d{6,20}", no)):
             raise CaptureError(400, "bad", "모르는 요청이에요")
-        return finish(db, blog, kind, target, no, result, now=now, tz=tz, rows=rows, day=day, rng=rng, like=form.get("l"), cmt=form.get("c"))
+        return finish(db, blog, kind, target, no, result, now=now, tz=tz, rows=rows, day=day, rng=rng, like=form.get("l"), cmt=form.get("c"),
+                      grp=form.get("g"), gfull=form.get("gf"))
     if a == "add":
         blog = _blog(form)
         target = str(form.get("t") or "").strip().lower()

@@ -221,7 +221,7 @@ async def test_stop_all_rests_both_kinds_and_queue_says_so() -> None:
 
 async def test_new_version_note_goes_away_once_the_new_bookmarklet_asks() -> None:
     db = FakeDb()
-    assert seoi.is_new(db) and seoi.view(db, "https://dash.example", tz=TZ)["note"].startswith("'이웃 관리' 책갈피가 바뀌었어요 (v5")
+    assert seoi.is_new(db) and seoi.view(db, "https://dash.example", tz=TZ)["note"].startswith("'이웃 관리' 책갈피가 바뀌었어요 (v6")
     await seoi.act(db, add_form(db, "issue", "nb1"), tz=TZ, now=NOW)  # 예전 책갈피 (v 없음) — 되긴 하지만 안내는 그대로
     assert seoi.is_new(db) and seoi.today(db, NOW, TZ)["how"].startswith("'이웃 관리' 책갈피가 바뀌었어요")
     await seoi.act(db, q(db), tz=TZ, now=NOW, rows=[], done=set(), day=DAY)
@@ -293,12 +293,12 @@ if (KIND === 'login') location.replace('https://nid.naver.com/nidlogin.login'); 
 if (KIND === 'closed') both.disabled = true;
 if (KIND === 'already') { $('#ct').style.display = 'none'; $('.head').style.display = 'none'; alertLayer('이미 추가한 이웃입니다.'); }
 if (KIND === 'weird') { $('#ct').remove(); }
-if (KIND === 'grpfull2') { const o = document.createElement('option'); o.value = '2'; o.textContent = '새 그룹 2'; $('#buddyGroupSelect').appendChild(o); }
+if (KIND === 'grpfull2' || KIND === 'grpfullall') { const o = document.createElement('option'); o.value = '2'; o.textContent = '새 그룹 2'; $('#buddyGroupSelect').appendChild(o); }
 $('.btn_ok').addEventListener('click', e => {
   e.preventDefault();
   const rel = both.checked ? '1' : '2', grp = $('#buddyGroupSelect').value;
   if (KIND === 'limit') { ev({k: 'tried', rel: rel}); alertLayer('하루에 신청 가능한 서로이웃 수를 초과하였습니다.<br>내일 다시 시도해 주세요.'); return; }
-  if (KIND === 'grpfull' || (KIND === 'grpfull2' && grp === '1')) { ev({k: 'tried', rel: rel, grp: grp}); alertLayer('선택 그룹의 이웃수가 초과되어 이웃을 추가할 수 없습니다.<br>다른 그룹을 선택해주세요.'); return; }
+  if (KIND === 'grpfull' || KIND === 'grpfullall' || (KIND === 'grpfull2' && grp === '1')) { ev({k: 'tried', rel: rel, grp: grp}); alertLayer('선택 그룹의 이웃수가 초과되어 이웃을 추가할 수 없습니다.<br>다른 그룹을 선택해주세요.'); return; }
   if (KIND === 'later') { alertLayer('잠시 후 다시 시도해 주세요'); return; }
   if (KIND === 'pending') { alertLayer('서로이웃 신청 진행중입니다.'); return; }
   if (KIND === 'blocked') { alertLayer('상대방이 이웃 관계를 제한하여,<br>이웃/서로이웃을 신청하실 수 없습니다.'); return; }
@@ -612,7 +612,7 @@ async def test_auto_sends_thirty_mutual_requests_slowly_and_ticks_every_row(bot:
     assert routine.done_ids(bot.db, got["day"]) == {f"nb-add:issue:nb{i:02d}" for i in range(cap)}
     assert sorted(r["rid"] for r in routine.relay_rows(bot.db)) == sorted(f"nb-add:issue:nb{i:02d}" for i in range(cap))
     assert [r["form"]["r"] for r in acts(got, "done")] == ["ok"] * cap and acts(got, "stop") == []
-    assert all(r["form"].get("au") == "1" and r["form"]["v"] == "5" for r in acts(got, "add")) and len(acts(got, "add")) == cap
+    assert all(r["form"].get("au") == "1" and r["form"]["v"] == "6" for r in acts(got, "add")) and len(acts(got, "add")) == cap
     assert max_per_window([r["t"] for r in got["reqs"]], 600) <= api_mod.SEOI_RATE_N  # 대시보드의 손님마다 10분 SEOI_RATE_N 번 안
     assert got["last"]["line"] == "오늘 할 것을 다 했어요 ✓" and got["last"]["title"] == f"오늘 데런픽 자동으로 할 것은 다 했어요 (서이추 {cap}/{cap} · 들르기 0)"
     assert "서로이웃을 신청하였습니다" in got["frame"] and got["closed"] is True and got["busy"] == 0
@@ -998,17 +998,67 @@ def test_bookmarklet_sends_the_notice_kind_and_reads_a_limit_page_body() -> None
 
 # ---------------------------------------------------------------- 12/04 이웃 그룹 500명 초과 분리 + 쉼 풀기 (seoi.resume)
 async def test_group_full_switches_to_next_group_and_never_sets_limit_stop(bot: DealBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """12/04: 1번 그룹이 500명 꽉 차고 2번 그룹이 있으면 자동으로 다음 그룹으로 바꿔 이어감 — a=stop·24시간 쉼 안 검."""
+    """12/04: 1번 그룹이 500명 꽉 차고 2번 그룹이 있으면 자동으로 다음 그룹으로 바꿔 이어감 — a=stop·24시간 쉼 안 검.
+    12/11 주인 '그룹이 다 차서 이웃 추가가 안 되면 다른 그룹 설정해서 진행해': 꽉 찬 그 사람(nb0)도 알림 창을 닫고 2번 그룹으로 한 번 더 →
+    다음 사람부터는 처음부터 2번 그룹 (꽉 찬 1번을 다시 누르지 않음) · 결과에 쓴 그룹·꽉 찬 그룹 수."""
     rows = [nb_row("finance", f"nb{i}", "멘트") for i in range(3)] + [visit_row("finance", "vv1", POST_NO)]
     got = await drive(bot, monkeypatch, tmp_path, rows, {"me": "derenlog", "buddies": {"nb0": "grpfull2", "nb1": "grpfull2", "nb2": "grpfull2"}})
     assert acts(got, "stop") == []
-    assert [r["form"]["r"] for r in acts(got, "done")] == ["grp", "ok", "ok", "ok"]
+    assert [r["form"]["r"] for r in acts(got, "done")] == ["ok", "ok", "ok", "ok"]
+    assert [(e["id"], e["grp"]) for e in ev(got, "tried")] == [("nb0", "1")]  # 꽉 찬 그룹으로 누른 건 nb0 한 번뿐
+    assert len(ev(got, "layer_ok")) == 1  # 그룹 꽉 참 알림 창을 닫고
     subs = ev(got, "submit")
-    assert [(s["id"], s["grp"]) for s in subs] == [("nb1", "2"), ("nb2", "2")]
+    assert [(s["id"], s["grp"]) for s in subs] == [("nb0", "2"), ("nb1", "2"), ("nb2", "2")]
+    adds = [r["form"] for r in acts(got, "done") if r["form"]["w"] == "add"]
+    assert [(f["g"], f["gf"]) for f in adds] == [("새 그룹 2", "1")] * 3
     assert [e["id"] for e in ev(got, "comment")] == [f"vv1/{POST_NO}"]
     t = seoi.today(bot.db, got["base"] + 3000, TZ)["by"]["finance"]
-    assert t["add"] == 2 and t["visit"] == 1 and t["rest"] is False and t["cool"] == {}
-    assert routine.done_ids(bot.db, got["day"]) == {"nb-add:finance:nb1", "nb-add:finance:nb2", f"nb-visit:finance:vv1:{POST_NO}"}
+    assert t["add"] == 3 and t["visit"] == 1 and t["rest"] is False and t["cool"] == {}
+    res = {r["who"]: r["res"] for r in t["res"]["rows"]}
+    assert "그룹 '새 그룹 2' (꽉 찬 그룹 1개)" in res["nb0"]
+    assert routine.done_ids(bot.db, got["day"]) == {"nb-add:finance:nb0", "nb-add:finance:nb1", "nb-add:finance:nb2", f"nb-visit:finance:vv1:{POST_NO}"}
+
+
+async def test_all_groups_full_retries_once_then_skips_adds(bot: DealBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """12/11: 그룹 둘이 다 꽉 차면 그 사람은 2번 그룹으로 한 번만 더 (두 번째도 꽉 참) → 'grp' · 남은 서이추는 건너뛰고 들르기는 계속 ·
+    모바일 이웃추가 화면엔 새 그룹 만드는 칸이 없어 만들지 않음 — 주인에게 '새 그룹을 만들어 주세요' · 제한 쉼 안 검."""
+    rows = [nb_row("finance", f"nb{i}", "멘트") for i in range(3)] + [visit_row("finance", "vv1", POST_NO)]
+    got = await drive(bot, monkeypatch, tmp_path, rows, {"me": "derenlog", "buddies": {"nb0": "grpfullall", "nb1": "grpfullall", "nb2": "grpfullall"}})
+    assert acts(got, "stop") == []
+    assert [r["form"]["r"] for r in acts(got, "done")] == ["grp", "ok"]
+    assert [(e["id"], e["grp"]) for e in ev(got, "tried")] == [("nb0", "1"), ("nb0", "2")]  # 한 사람에 두 번까지만
+    assert ev(got, "submit") == []
+    first = acts(got, "done")[0]["form"]
+    assert first["g"] == "새 그룹 2" and first["gf"] == "2"
+    assert "500명 꽉 차서" in got["last"]["line"]
+    t = seoi.today(bot.db, got["base"] + 3000, TZ)["by"]["finance"]
+    assert t["add"] == 0 and t["visit"] == 1 and t["rest"] is False and t["cool"] == {}
+    assert "(꽉 찬 그룹 2개)" in {r["who"]: r["res"] for r in t["res"]["rows"]}["nb0"]
+
+
+@needs_node
+def test_pick_group_pure() -> None:
+    """12/11: 그룹 고르기 순수 함수 (seoi.js pickGrp) — 꽉 찬 것 빼고 첫 그룹 · 다 차면 새 이름 '이웃 N'(있는 이름 피함) · 칸 없음·만들 칸 없음은 이유."""
+    src = (Path(seoi.__file__).parent / "static" / "seoi.js").read_text(encoding="utf-8")
+    (line,) = [ln for ln in src.splitlines() if ln.startswith("const pickGrp =")]
+    js = line + r"""
+const os = [['1', '새 그룹'], ['2', '이웃 2'], ['3', '친구']];
+console.log(JSON.stringify([
+  pickGrp(os, [], 0),
+  pickGrp(os, ['1'], 0),
+  pickGrp(os, ['1', '2'], 0),
+  pickGrp(os, ['1', '2', '3'], 1),
+  pickGrp(os, ['1', '2', '3'], 0),
+  pickGrp([], [], 1),
+  pickGrp([['1', '새 그룹']], ['1'], 1),
+]));
+"""
+    out = subprocess.run([NODE, "-e", js], capture_output=True, text=True, timeout=30)
+    assert out.returncode == 0, out.stderr
+    assert json.loads(out.stdout) == [
+        {"v": "1", "t": "새 그룹"}, {"v": "2", "t": "이웃 2"}, {"v": "3", "t": "친구"},
+        {"mk": "이웃 4"},  # '이웃 2' 가 있으니 3개 다음 '이웃 4' (있는 이름은 피함)
+        {"no": "그룹 3개 모두 꽉 참"}, {"no": "그룹 칸 없음"}, {"mk": "이웃 2"}]
 
 
 async def test_group_full_with_single_group_skips_add_continues_visit_and_sets_no_cooldown(bot: DealBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

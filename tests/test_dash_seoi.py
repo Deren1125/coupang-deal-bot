@@ -67,7 +67,7 @@ def test_bookmarklet_is_one_javascript_url_within_safari_limit_and_has_endpoint_
     assert "'https://dash.example/dashboard/api/seoi_act'" in js and f"'{seoi.key(db)}'" in js and "@@" not in js
     assert seoi.blogs_json() in js and "/*" not in js and "\n//" not in js
     assert len(v["steps"]) == len(seoi.STEPS) == 7 and "확인" in v["steps"][3] and "등록" in v["steps"][4]
-    assert v["steps"][5].startswith("자동 (켜 두면 알아서)") and "멈춤" in v["steps"][5] and v["version"] == seoi.version() == 5 and v["new"] is True
+    assert v["steps"][5].startswith("자동 (켜 두면 알아서)") and "멈춤" in v["steps"][5] and v["version"] == seoi.version() == 6 and v["new"] is True
     with pytest.raises(ValueError):
         seoi.bookmarklet("https://x.example/a'b", "k")
 
@@ -77,11 +77,12 @@ def test_bookmarklet_never_submits_and_has_no_tricks() -> None:
     for bad in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "Function(", "import("):
         assert bad not in js, bad
     # 누르기는 press() 한 곳 — 마지막 단추(확인·등록·신청·다음)와 submit 은 거기서 거절
-    # (자동(주인 11/15)이 도는 중(au)에 press(n, 1) 로 부른 두 곳 — 이웃추가 화면의 확인 · 댓글 등록 — 만 빼고)
+    # (자동(주인 11/15)이 도는 중(au)에 press(n, 1) 로 부른 곳 — 이웃추가 화면의 확인 · 댓글 등록 · 12/11 '그룹 꽉 참' 알림 창 닫기 — 만 빼고)
     assert js.count(".click()") == 1 and "n.click();" in js
     assert "const NO=/확인|등록|신청|보내기|완료|다음|취소|삭제|차단|submit/i;" in js
     assert "if(!(f&&au)&&(ty==='submit'||ty==='image'||NO.test(t)))return false;" in js
-    assert re.findall(r"press\(([^()]*(?:\[\d\])?),1\)", js) == ["ok[0]", "up[0]"] and js.count(",1);") == 2
+    assert re.findall(r"press\(([^()]*(?:\[\d\])?),1\)", js) == ["ok[0]", "cl[0]", "up[0]"] and js.count(",1);") == 3
+    assert "cl=qa('#_alertLayerClose').filter(vis)" in js  # 알림 창의 닫기 단추만 (그룹 꽉 참일 때 · 12/11)
     assert "const ok=qa('a.btn_ok').filter(" in js and "up=qa('.u_cbox_btn_upload').filter(vis)" in js
     assert js.count("au=1") == 2 and "go=au=1;" in js and "if(au)F.au=1;" in js  # 자동은 떠 있는 칸의 '시작'을 눌렀을 때만 켜짐 (+ 요청에 표시)
     # 자동이 여는 화면은 같은 m.blog 주소의 작은 창 둘뿐 (이웃추가 화면 · 이웃 글) — 바깥 스크립트·새 창 없음
@@ -899,9 +900,9 @@ async def test_api_code_needs_login_and_act_takes_key_only(bot: DealBot, monkeyp
     assert (await bot.web.dispatch("GET", "/dashboard/api/seoi", anon))[0] == 401
     status, v, hd = await get_json(bot, "/dashboard/api/seoi", session_headers(bot))
     assert status == 200 and v["steps"] == seoi.steps(seoi.STEPS) and seoi.key(bot.db) in unquote(v["code"]) and hd["Cache-Control"] == "no-store"
-    new = "'이웃 관리' 책갈피가 바뀌었어요 (v5 · 서이추·들르기 자동) — 연결 탭에서 코드를 다시 복사해 깔아 주세요 · "
+    new = "'이웃 관리' 책갈피가 바뀌었어요 (v6 · 서이추·들르기 자동) — 연결 탭에서 코드를 다시 복사해 깔아 주세요 · "
     assert v["note"].startswith(new + "오늘 이웃 들르기 0/40 (데런픽 0 · 드라마 0 · 라커룸 0)") and set(v["today"]["by"]) == {"issue", "finance", "hotdeal"}
-    assert v["new"] is True and v["version"] == 5
+    assert v["new"] is True and v["version"] == 6
     d = FakeDrafter()
     monkeypatch.setattr(seoi, "get_drafter", lambda: d)
     res = await _post(bot, add_form(bot.db, "hotdeal"), origin="https://m.blog.naver.com")
@@ -937,7 +938,7 @@ def test_routine_view_carries_todays_counts_per_blog(bot: DealBot, tmp_path: Pat
     seoi.gate(bot.db, "visit", "finance", "abc", now=now.timestamp(), tz=TZ)
     r = routine.view(bot, now=now.timestamp())["seoi"]
     assert r["by"]["hotdeal"]["add"] == 1 and r["by"]["finance"]["visit"] == 1 and r["visit"] == 1 and r["feed"] == seoi.FEED_URL
-    assert r["how"] == seoi.NEW.format(v=5) + " · " + seoi.HOW + " · " + seoi.HOW_AUTO  # 새 판 책갈피가 한 번 물어 오면 앞의 안내는 사라짐
+    assert r["how"] == seoi.NEW.format(v=6) + " · " + seoi.HOW + " · " + seoi.HOW_AUTO  # 새 판 책갈피가 한 번 물어 오면 앞의 안내는 사라짐
     assert r["by"]["hotdeal"]["auto"] == {"add": 0, "visit": 0, "min": 0}
     assert r["by"]["finance"]["line"] == "오늘 이웃 들르기 1 (세 블로그 합쳐 1/40) · 서이추 0/20" and set(r["by"]) == {"issue", "finance", "hotdeal"}
 
