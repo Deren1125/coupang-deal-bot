@@ -3,9 +3,9 @@
 (() => {
 const D = document, W = window;
 const evOn = () => { try { return !!JSON.parse(D.getElementById('boot').textContent).ssalmuk.show; } catch (e) { return false; } };
-const HIDE = new Set(['sns', 'shorts']);  // 주인 12/11 '할 일 탭에서, sns, 숏폼은 지워도 돼' (app.js TODO_HIDE·routine.js 와 같게 — SNS 탭은 그대로)
+const HIDE = new Set(['sns']);  // 주인 12/11 SNS 는 할 일 탭에서 뺌 · 숏폼·롱폼은 다시 넣음 ('숏폼 롱폼도 넣어는 줘야지') — app.js tvis·routine.js 와 같게
 const CATS = [['issue', '데런픽', 'issue'], ['finance', '드라마', 'finance'], ['hotdeal', '라커룸', 'hotdeal'], ['deals', '딜', 'deals'],
-  ['sns', 'SNS', 'sns'], ['shorts', '숏폼', 'shorts'], ['etc', '기타', ''], ['ev', '이벤트', null]].filter(c => (c[0] !== 'ev' || evOn()) && !HIDE.has(c[0]));
+  ['sns', 'SNS', 'sns'], ['shorts', '숏폼·롱폼', 'shorts'], ['etc', '기타', ''], ['ev', '이벤트', null]].filter(c => (c[0] !== 'ev' || evOn()) && !HIDE.has(c[0]));
 const BLOG3 = ['issue', 'finance', 'hotdeal'], STALE_MIN = 30;
 const KEYS = CATS.map(c => c[0]);
 const DOT = {issue: '#F2B400', finance: '#3B82F6', hotdeal: '#EF4444', deals: '#F97316', sns: '#10B981', shorts: '#A855F7', ev: '#0EA5E9', etc: '#94A3B8'};

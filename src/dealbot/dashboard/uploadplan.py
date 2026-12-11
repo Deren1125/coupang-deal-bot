@@ -1056,6 +1056,45 @@ def _build_calendar_7d(rows: list[dict[str, Any]], today: datetime, tz: ZoneInfo
     return {"days": days, "channels": ch_rows}
 
 
+PUB_STATUSES = ("공개", "완료")
+PUB_HOURS = 24
+PUB_MAX = 20
+
+
+def _plat_short(x: dict[str, Any]) -> str:
+    p = str(x.get("platform") or "").lower()
+    if p.startswith(("youtube", "yt")):
+        return "유튜브"
+    if p.startswith(("instagram", "ig", "reels")):
+        return "인스타"
+    if p == "tiktok":
+        return "틱톡"
+    if "clip" in p or p.startswith("naver"):
+        return "네이버 클립"
+    return str(x.get("plat") or x.get("platform") or "")[:20]
+
+
+def published(rows: list[dict[str, Any]], now: float, tz: ZoneInfo) -> list[dict[str, Any]]:
+    """오늘(최근 24시간) 올린 영상 (주인 12/11 '무슨 영상 발행했는지 할 일 탭에서') — 쇼츠 서버 일정의 status 공개·완료 줄.
+    시각은 public_at(공개된 시각) → 없으면 when(예약 시각). 최신 먼저 · 20개까지 · 채널·플랫폼·제목·숏폼/롱폼·HH:MM(KST)·https 주소만."""
+    out: list[tuple[float, dict[str, Any]]] = []
+    for x in rows:
+        if str(x.get("status") or "") not in PUB_STATUSES or str(x.get("platform") or "").lower() == "todo":
+            continue
+        t = x.get("public_at") or x.get("when")
+        if not isinstance(t, (int, float)) or not (now - PUB_HOURS * 3600 <= t <= now + 600):
+            continue
+        title = str(x.get("title") or x.get("what") or "")
+        out.append((t, {
+            "id": x.get("id"), "ch": channel_label(x.get("channel")), "plat": _plat_short(x),
+            "title": title[:60] + ("…" if len(title) > 60 else ""),
+            "form": "롱폼" if _is_senior_longform_main(x) else "숏폼",
+            "hm": f"{datetime.fromtimestamp(t, tz):%H:%M}", "url": watch_url(x),
+        }))
+    out.sort(key=lambda p: -p[0])
+    return [p for _, p in out[:PUB_MAX]]
+
+
 def view(bot: Any, now: float | None = None, lookbook: dict[str, Any] | None = None) -> dict[str, Any]:
     """GET /dashboard/api/uploads 몸 (할일 숏폼 탭용 todo_items·auto_summary + SNS 숏폼/롱폼 sns_view + 호환 groups)."""
     now = now or time.time()
@@ -1274,6 +1313,7 @@ def view(bot: Any, now: float | None = None, lookbook: dict[str, Any] | None = N
             "owner_actions": action_cards,
             "todo_items": todo_items,
             "auto_summary": auto_summary,
+            "published_24h": published(all_items, now, tz),
             "sns_view": {
                 "calendar_7d": calendar_7d,
                 "owner_cards": sns_owner_cards,

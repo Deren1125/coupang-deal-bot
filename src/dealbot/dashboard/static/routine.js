@@ -29,9 +29,9 @@ const CSS = '.rt .box,.box.rt{padding:4px 16px 6px;margin-bottom:20px}.rt .sl{di
 let box = null, data = null, at = 0, timer = null, busy = false, tt = null, open = {}, cur = '', sig = '';
 const bo = {};
 let up = null;  // 숏폼·릴스·롱폼 올리기 (uploadplan.py · 주인 11/09 '릴스·쇼츠·룩북도 다 할 일 탭에')  // 블로그별 칸 펼침 (주인 11/09 '한 블로그 로그인하면 그 블로그 일 몰아서')
-const HIDE = new Set(['sns', 'shorts']);  // 할 일 탭에서 뺀 종류 (주인 12/11 — app.js TODO_HIDE·todohub.js 와 같게 · SNS 탭·숏폼 칸은 그대로)
+const HIDE = new Set(['sns']);  // 할 일 탭에서 뺀 종류 (주인 12/11 — 숏폼·롱폼은 다시 넣음)
 const kindOf = i => i.blog || (i.group === 'SNS' ? 'sns' : '');
-function prune(d) {  // SNS 줄(블로그 프로그램 group 'SNS'·스레드 세션 몫)·숏폼 줄은 할 일 칸·'오늘 손일 n/m' 수에서 뺌
+function prune(d) {  // SNS 줄(블로그 프로그램 group 'SNS'·스레드 세션 몫)은 할 일 칸·'오늘 손일 n/m' 수에서 뺌
   if (!d || !Array.isArray(d.slots)) return d;
   for (const s of d.slots) {
     s.items = (s.items || []).filter(i => !HIDE.has(kindOf(i)));
@@ -74,7 +74,7 @@ async function load() {
   try {
     const r = await fetch('/dashboard/api/routine', {credentials: 'same-origin', cache: 'no-store', headers: {Accept: 'application/json'}});
     if (r.status === 200) { data = prune(await r.json()); at = Date.now(); }
-    if (by() && !HIDE.has('shorts')) { const u = await fetch('/dashboard/api/uploads', {credentials: 'same-origin', cache: 'no-store', headers: {Accept: 'application/json'}}); if (u.status === 200) up = await u.json(); }
+    if (by()) { const u = await fetch('/dashboard/api/uploads', {credentials: 'same-origin', cache: 'no-store', headers: {Accept: 'application/json'}}); if (u.status === 200) up = await u.json(); }
   } catch (e) { /* 다음에 다시 */ }
   busy = false;
   const c = data && (data.slots || []).find(s => s.current);
@@ -327,6 +327,13 @@ function shAuto() {
         el('a', {class: 'sm', href: '#/sns/shorts'}, '전체 일정 ›'))));
 }
 const ytc = () => up && up.yt && up.yt.kind ? up.yt : null;
+function pubs() {  // 최근 24시간 올린 영상 (주인 12/11) — uploadplan.published
+  const ps = Array.isArray(up.published_24h) ? up.published_24h : [];
+  return [sh('오늘 올린 영상 (24시간)', ps.length || ''), ps.length ? ps.map(p => el('div', {class: 'it mi', 'data-id': 'pub:' + p.id}, el('span', {class: 'cb', style: 'opacity:.35'}, '▶'),
+    el('div', {class: 'grow'}, el('span', {class: 't'}, p.title || '(제목 없음)'), el('span', {class: 's'}, [p.hm, p.ch, p.plat, p.form].filter(Boolean).join(' · ')),
+      /^https:\/\//.test(p.url || '') ? el('div', {class: 'bt'}, el('a', {class: 'sm', href: p.url, target: '_blank', rel: 'noopener noreferrer'}, '보기 ↗')) : null)))
+    : el('p', {class: 'note', 'data-id': 'pub-none'}, '오늘 올린 영상 없음')];
+}
 function ytcard(y) {
   const ok = y.kind === 'ok', lg = y.kind === 'login', hm = y.hm ? ` · ${y.hm}` : '';
   return el('div', {class: 'it mi', 'data-id': 'yt-alive'}, el('span', {class: 'cb', style: 'opacity:.35'}),
@@ -355,13 +362,13 @@ const apRow = (k, t) => el('div', {class: 'it mi', 'data-id': 'autopub:' + k}, e
 function part(k, label, extra, hot) {
   hot = hot || [];
   const ur = k === 'shorts' ? urows() : [], ul = ur.filter(x => !x.done), yt = k === 'shorts' && by() ? ytc() : null, yl = yt && yt.kind === 'login' ? 1 : 0;
-  const sa = k === 'shorts' && by() ? shAuto() : null;
+  const sa = k === 'shorts' && by() ? shAuto() : null, pv = k === 'shorts' && by() && up ? pubs() : null;
   const xs = by() ? mine(k) : [], left = xs.filter(i => !i.done && !nr(i)), w = xs.filter(i => !i.done && nr(i)).length, n = left.length + extra.length + hot.length + ul.length + yl, m = left.reduce((a, i) => a + i.min, 0) + ul.length * 2;
   const hn = hot.length + yl + ul.filter(x => (x.actions || []).some(a => URG_ACT.has(a.kind))).length, rz = k === 'issue' && by() ? rising() : null;
   cnt[k] = {n, m, u: hn, w};
   const sv = data && data.seoi && data.seoi.by && data.seoi.by[k];
   if (sv) cnt[k].v = sv.visit;
-  if (!xs.length && !extra.length && !hot.length && !ur.length && !yt && !sa && !rz) return [];
+  if (!xs.length && !extra.length && !hot.length && !ur.length && !yt && !sa && !rz && !pv) return [];
   const o = W.SBHub || (bo[k] == null ? k === 'issue' : bo[k]), bar = el('i'), all = xs.length + extra.length + hot.length + ur.length + yl || 1, body = [];
   bar.style.width = Math.round(100 * Math.max(0, all - n - w) / all) + '%';
   if (o) {
@@ -372,6 +379,7 @@ function part(k, label, extra, hot) {
     if (yt) body.push(ytcard(yt));
     if (ur.length) body.push(sh('지금 내가 할 일', ul.length || '끝'), ur.map(vid));
     if (sa) body.push(sh('자동 발행 현황', ''), sa);
+    if (pv) body.push(pv);
     if (data && data.autopub && data.autopub[k]) body.push(apRow(k, data.autopub[k]));
     const pn = xs.filter(i => i.pubnow && !i.done && !nr(i)).sort(frCmp);
     if (pn.length) { pn.forEach(i => used.add(i)); body.push(sh('⚡ 지금 발행할 글 (신선도순)', pn.length), pn.map(item)); }

@@ -318,12 +318,9 @@ global.fetch = async url => {
   return url === '/dashboard/api/routine' ? {status: 200, json: async () => ({day: 'd', today: true, slots: [], total: 0, done: 0})} : {status: 200, json: async () => UP};
 };
 (async () => {
-  // 12/11 주인 '할 일 탭에서, sns, 숏폼은 지워도 돼' — 숏폼 칸 코드는 남김 (HIDE 를 비우면 다시 켜짐) · 'hidden' 이면 지금 그대로
-  let src = require('fs').readFileSync(process.argv[1], 'utf8');
-  if (process.argv[4] !== 'hidden') src = src.replace("const HIDE = new Set(['sns', 'shorts']);", 'const HIDE = new Set();');
-  require('vm').runInThisContext(src);
+  require(process.argv[1]);
   await new Promise(r => setTimeout(r, 20));
-  const R = window.SBRoutine, p = R.part('shorts', '숏폼', [], []);
+  const R = window.SBRoutine, p = R.part('shorts', '숏폼·롱폼', [], []);
   out.urls = urls; out.parts = p.length;
   const yts = p.length ? p[0].all(c => c.attrs['data-id'] === 'yt-alive') : [];
   out.n = R.cnt.shorts.n; out.card = yts.map(c => c.textContent);
@@ -331,22 +328,66 @@ global.fetch = async url => {
   out.hot = p.length ? p[0].all(c => c.className === 'hu').map(c => c.textContent) : [];
   out.auto = p.length ? p[0].all(c => c.attrs['data-id'] === 'sh-auto').map(c => c.textContent) : [];
   out.todos = p.length ? p[0].all(c => (c.attrs['data-id'] || '').startsWith('up:')).map(c => c.textContent) : [];
+  out.pubs = p.length ? p[0].all(c => (c.attrs['data-id'] || '').startsWith('pub')).map(c => [c.attrs['data-id'], c.textContent,
+    ...c.all(a => a.tagName === 'A').map(a => [a.attrs.href, a.attrs.target, a.attrs.rel])]) : [];
   console.log(JSON.stringify(out)); process.exit(0);
 })();
 """
 
 
-def test_shorts_left_out_of_todo_tab(bot: DealBot) -> None:
-    """12/11 주인 '할 일 탭에서, sns, 숏폼은 지워도 돼': 할 일 탭은 /api/uploads 를 받지 않고 숏폼 칸도 안 그림 (SNS 탭 숏폼/롱폼은 그대로)."""
+def test_shorts_back_in_todo_tab(bot: DealBot) -> None:
+    """12/11 오후 주인 '숏폼 롱폼도 넣어는 줘야지' (오전엔 '할 일 탭에서, sns, 숏폼은 지워도 돼'): 할 일 탭이 /api/uploads 를 다시 받고 숏폼·롱폼 칸을 그림."""
     node = shutil.which("node")
     if node is None:
         pytest.skip("node 없음")
     view = _yt_view(bot, {"ok": False, "kind": "login", "why": "로그인 풀림", "at": "2031-03-05T14:07:00+09:00"})
-    out = subprocess.run([node, "-e", YT_SHIM, str(STATIC / "routine.js"), json.dumps(view, ensure_ascii=False), "", "hidden"],
-                         capture_output=True, text=True, timeout=30)
+    out = subprocess.run([node, "-e", YT_SHIM, str(STATIC / "routine.js"), json.dumps(view, ensure_ascii=False)], capture_output=True, text=True, timeout=30)
     assert out.returncode == 0, out.stderr
     got = json.loads(out.stdout)
-    assert got["urls"] == ["/dashboard/api/routine"] and got["parts"] == 0 and got["n"] == 0 and got["card"] == [] and got["hot"] == []
+    assert got["urls"] == ["/dashboard/api/routine", "/dashboard/api/uploads"] and got["parts"] == 1 and got["n"] == 1 and got["hot"] == ["급함 1"]
+
+
+def test_published_24h_list_server_and_todo_tab(bot: DealBot) -> None:
+    """12/11 주인 '무슨 영상 발행했는지 알 수 있게 — 할 일 탭에서': uploadplan.published = 쇼츠 서버 일정의 공개·완료 줄 중 최근 24시간
+    (public_at → 없으면 when) · 최신 먼저 · 채널·플랫폼·제목·숏폼/롱폼·HH:MM(KST)·https 주소 → 숏폼·롱폼 칸 '오늘 올린 영상 (24시간)'."""
+    now = datetime(2031, 3, 5, 15, 0, tzinfo=TZ)
+    put(bot, [
+        {"id": "s1", "when": iso(now - timedelta(hours=3)), "platform": "youtube_shorts", "what": "쇼츠 A", "title": "고양이 쇼츠", "status": "공개",
+         "channel": "animals", "platform_id": "abcdefghijk", "public_at": iso(now - timedelta(hours=2, minutes=30))},
+        {"id": "l1", "when": iso(now - timedelta(hours=5)), "platform": "youtube_long", "what": "롱폼", "title": "사연 1편 " + "가" * 80, "status": "완료",
+         "channel": "senior", "public_url": "https://www.youtube.com/watch?v=zyxwvutsrqp"},
+        {"id": "r1", "when": iso(now - timedelta(hours=1)), "platform": "instagram_reels", "what": "릴스", "title": "룩북 릴스", "status": "공개", "channel": "lookbook"},
+        {"id": "old", "when": iso(now - timedelta(hours=30)), "platform": "tiktok", "title": "어제 것", "status": "공개"},
+        {"id": "wait", "when": iso(now - timedelta(hours=1)), "platform": "youtube_shorts", "title": "아직 대기", "status": "대기"},
+        {"id": "todo", "when": iso(now - timedelta(hours=1)), "platform": "todo", "title": "확인", "status": "완료"},
+        {"id": "next", "when": iso(now + timedelta(hours=3)), "platform": "naver_clip", "title": "나중 공개", "status": "공개"},
+    ])
+    v = uploadplan.view(bot, now=now.timestamp())
+    ps = v["published_24h"]
+    assert [p["id"] for p in ps] == ["r1", "s1", "l1"]  # 최신 먼저 · 24시간 밖·대기·확인 줄·앞으로 것은 뺌
+    r1, s1, l1 = ps
+    assert (r1["plat"], r1["form"], r1["hm"], r1["url"]) == ("인스타", "숏폼", "14:00", "")
+    assert (s1["plat"], s1["form"], s1["hm"], s1["url"], s1["title"]) == ("유튜브", "숏폼", "12:30", "https://youtu.be/abcdefghijk", "고양이 쇼츠")
+    assert (l1["form"], l1["hm"], l1["url"]) == ("롱폼", "10:00", "https://www.youtube.com/watch?v=zyxwvutsrqp") and len(l1["title"]) == 61
+    assert all(p["ch"] for p in ps)
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node 없음")
+    out = subprocess.run([node, "-e", YT_SHIM, str(STATIC / "routine.js"), json.dumps(v, ensure_ascii=False)], capture_output=True, text=True, timeout=30)
+    assert out.returncode == 0, out.stderr
+    rows = json.loads(out.stdout)["pubs"]
+    assert [r[0] for r in rows] == ["pub:r1", "pub:s1", "pub:l1"]
+    assert rows[0][1] == f"▶룩북 릴스14:00 · {r1['ch']} · 인스타 · 숏폼" and len(rows[0]) == 2  # 주소 없으면 단추 없음
+    assert rows[1][1].startswith("▶고양이 쇼츠12:30 · ") and rows[1][1].endswith(" · 유튜브 · 숏폼보기 ↗")
+    assert rows[1][2] == ["https://youtu.be/abcdefghijk", "_blank", "noopener noreferrer"]
+    # 비었으면 '오늘 올린 영상 없음' (칸은 그대로 보임)
+    put(bot, [{"id": "wait", "when": iso(now - timedelta(hours=1)), "platform": "youtube_shorts", "title": "아직 대기", "status": "대기"}])
+    v = uploadplan.view(bot, now=now.timestamp())
+    assert v["published_24h"] == []
+    out = subprocess.run([node, "-e", YT_SHIM, str(STATIC / "routine.js"), json.dumps(v, ensure_ascii=False)], capture_output=True, text=True, timeout=30)
+    assert out.returncode == 0, out.stderr
+    got = json.loads(out.stdout)
+    assert got["parts"] == 1 and got["pubs"] == [["pub-none", "오늘 올린 영상 없음"]]
 
 
 def _yt_view(bot: DealBot, raw: dict | None) -> dict:

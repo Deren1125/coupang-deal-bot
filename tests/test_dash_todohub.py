@@ -54,10 +54,10 @@ def test_todohub_js_local_safe_and_ordered() -> None:
     assert "fetch(" not in js  # 서버를 부르지 않음 — 다른 칸이 받아 둔 수만 읽음
     # 블로그 셋 → 딜 → SNS → 숏폼 → 기타 → 이벤트 (주인 11/14 '블로그가 맨 위 · 이벤트 참여는 맨 아래')
     order = [js.index(f"['{k}', '{n}'") for k, n in (("issue", "데런픽"), ("finance", "드라마"), ("hotdeal", "라커룸"), ("deals", "딜"),
-                                                    ("sns", "SNS"), ("shorts", "숏폼"), ("etc", "기타"), ("ev", "이벤트"))]
+                                                    ("sns", "SNS"), ("shorts", "숏폼·롱폼"), ("etc", "기타"), ("ev", "이벤트"))]
     assert order == sorted(order)
-    # 12/11 주인 '할 일 탭에서, sns, 숏폼은 지워도 돼' — 목록에서 뺌 (SNS 탭은 그대로)
-    assert "const HIDE = new Set(['sns', 'shorts']);" in js and "&& !HIDE.has(c[0])" in js
+    # 12/11 주인 '할 일 탭에서, sns … 지워도 돼' — SNS 만 목록에서 뺌 · 오후 '숏폼 롱폼도 넣어는 줘야지' — 숏폼·롱폼은 다시 (SNS 탭은 그대로)
+    assert "const HIDE = new Set(['sns']);" in js and "&& !HIDE.has(c[0])" in js
     assert "xs.map(row)" in js and "xs.filter(x => x[1]).map(row)" not in js  # 할 일 수로 줄을 다시 세우지 않음 (늘 같은 자리)
     assert "r.meta && r.meta()" in js and "STALE_MIN = 30" in js  # 소식·점검 줄은 routine.js 가 받은 값으로 (app.js 는 그대로)
     assert "try { return W.localStorage.getItem('todo-cat')" in js and "try { W.localStorage.setItem('todo-cat', v); } catch" in js
@@ -199,8 +199,8 @@ async def test_real_browser_hub_and_routes(bot: DealBot, settings: Settings, tmp
     assert got["errors"] == [], got["errors"]
     cats = [r[0] for r in got["rows"]]
     # 늘 같은 순서 (주인 11/14 — 블로그 셋이 맨 위 · 이벤트가 맨 아래) · 할 일 없는 종류(라커룸)는 제자리에서 흐리게만
-    # 12/11 주인 '할 일 탭에서, sns, 숏폼은 지워도 돼': SNS·숏폼 줄 없음 (SNS 줄 'X 답글 달기'가 있어도 · 수에도 안 셈)
-    assert cats == ["issue", "finance", "hotdeal", "deals", "etc", "ev"]
+    # 12/11 주인: SNS 줄 없음 (SNS 줄 'X 답글 달기'가 있어도 · 수에도 안 셈) · 숏폼·롱폼 줄은 다시 ('숏폼 롱폼도 넣어는 줘야지')
+    assert cats == ["issue", "finance", "hotdeal", "deals", "shorts", "etc", "ev"]
     busy = [r[0] for r in got["rows"] if not r[1]]
     assert busy[:2] == ["issue", "finance"] and "deals" in busy and "ev" in busy
     assert all("할 일 없음" in r[2] for r in got["rows"] if r[1])
@@ -212,8 +212,8 @@ async def test_real_browser_hub_and_routes(bot: DealBot, settings: Settings, tmp
     for bad in ("[object", "undefined", "NaN", "null"):
         assert bad not in got["issueText"], bad
     assert got["backHash"] == "#/todo" and got["backVis"] == ["tdh"]
-    assert got["swipeHash"] == "#/todo" and got["swipeRows"] == 6
-    assert got["tabHash"] == "#/todo" and got["tabRows"] == 6
+    assert got["swipeHash"] == "#/todo" and got["swipeRows"] == 7
+    assert got["tabHash"] == "#/todo" and got["tabRows"] == 7
     assert got["evHash"] == "#/todo/ev" and got["evVis"][:2] == ["tdh", "evs"] and len(got["evVis"]) == 2
     assert got["evBack"] == "#/todo"
     assert "rtp" in got["etcVis"] and not [x for x in got["etcVis"] if x.startswith("k:") and x != "k:"] and got["last"] == "기타"
@@ -221,7 +221,7 @@ async def test_real_browser_hub_and_routes(bot: DealBot, settings: Settings, tmp
     assert got["deepVis"] == ["tdh", "k:finance"] and got["deepTitle"] == "드라마" and got["deepBack"] == "#/todo"
     assert got["unknownHash"] == "#/todo" and got["unknownVis"] == ["tdh"]
     # 넓은 화면: 블로그 탭 같은 가로 단추 (0 인 종류도 흐리게)
-    assert got["wideList"] == "none" and [s[0].rstrip("0123456789") for s in got["seg"]] == ["데런픽", "드라마", "라커룸", "딜", "기타", "이벤트"]
+    assert got["wideList"] == "none" and [s[0].rstrip("0123456789") for s in got["seg"]] == ["데런픽", "드라마", "라커룸", "딜", "숏폼·롱폼", "기타", "이벤트"]
     assert dict((s[0].rstrip("0123456789"), s[1]) for s in got["seg"])["기타"] is True
     assert got["wideHash"] == "#/todo/issue" and got["widePressed"].startswith("데런픽") and got["wideHash2"] == "#/todo/finance"
     assert got["wideBack"] == "#/todo"
@@ -295,7 +295,7 @@ async def test_hub_shows_staleness_gate_new_bookmark_and_system_stops(bot: DealB
     assert text("fresh", "g gt") == "자동 점검: 1편 고치는 중 · 1편 통과 (17:40)"
     assert got["sysGo"] == "#/todo/etc" and got["sysCard"] == 1  # 누르면 기타 칸의 그 카드로
     # 줄 순서: 할 일이 라커룸에만 있어도 데런픽·드라마가 맨 위 (흐리게) · 이벤트가 맨 아래
-    assert [r[0] for r in got["freshRows"]] == ["issue", "finance", "hotdeal", "deals", "etc", "ev"]
+    assert [r[0] for r in got["freshRows"]] == ["issue", "finance", "hotdeal", "deals", "shorts", "etc", "ev"]
     flags = [r[1] for r in got["freshRows"]]
     assert dict(got["freshRows"])["hotdeal"] is False and True in flags and flags.index(True) < len(flags) - 1 - flags[::-1].index(False), got["freshRows"]  # 흐린 줄이 할 일 있는 줄보다 위에 있어도 그대로
     assert [r[0] for r in got["noneRows"]] == [r[0] for r in got["freshRows"]]

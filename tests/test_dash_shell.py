@@ -397,6 +397,8 @@ ROUTINE_JS_GZIP_MAX += 192
 # 12/11: 할 일 탭에서 SNS·숏폼 뺌 (주인 '할 일 탭에서, sns, 숏폼은 지워도 돼') — routine.js 가 SNS·숏폼 줄을 빼고 수를 다시 셈 (prune)
 ROUTINE_JS_MAX += 512
 ROUTINE_JS_GZIP_MAX += 192
+# 12/11 오후: 할 일 탭 숏폼·롱폼 칸 다시 + '오늘 올린 영상 (24시간)' 목록 (pubs · uploadplan.published) — 원본 +681 B (gzip 은 예산 안)
+ROUTINE_JS_MAX += 768
 
 
 def test_asset_budgets() -> None:

@@ -450,10 +450,11 @@ def test_todo_tab_groups_by_blog() -> None:
     assert "W.SBRoutine = {load, mount, ids, by, part, cnt, meta}" in rt
     assert "const kindOf = i => i.blog || (i.group === 'SNS' ? 'sns' : '');" in rt and "filter(i => kindOf(i) === k)" in rt and "'이웃': 2" in rt  # 그 블로그 손일 (이웃 신청·공감 포함)
     assert "setBy(by() ? 'slot' : 'blog')" in rt  # 예전 시간대별로 돌아가기
-    # 11/14 주인 '할 일 첫 화면은 종류별 목록만': 블로그 셋 → 딜 → 기타 (이벤트는 ssalmuk.js) — 칸마다 data-k
-    # 12/11 주인 '할 일 탭에서, sns, 숏폼은 지워도 돼': SNS·숏폼 칸은 할 일 탭에서 뺌 (SNS 탭은 그대로)
-    assert "W.SBRoutine.part(k, l," in app and "[['issue', '데런픽'], ['finance', '드라마'], ['hotdeal', '라커룸'], ['deals', '딜'], ['', '기타']]" in app
-    assert "filter(i => !/^(sns|shorts)$/.test(tcat(i)))" in app and "const HIDE = new Set(['sns', 'shorts']);" in rt
+    # 11/14 주인 '할 일 첫 화면은 종류별 목록만': 블로그 셋 → 딜 → 숏폼·롱폼 → 기타 (이벤트는 ssalmuk.js) — 칸마다 data-k
+    # 12/11 주인 '할 일 탭에서, sns … 지워도 돼' → SNS 칸만 뺌 · 같은 날 '숏폼 롱폼도 넣어는 줘야지' → 숏폼·롱폼 칸 다시
+    assert "W.SBRoutine.part(k, l," in app and ("[['issue', '데런픽'], ['finance', '드라마'], ['hotdeal', '라커룸'], ['deals', '딜'], "
+                                                "['shorts', '숏폼·롱폼'], ['', '기타']]") in app
+    assert "S.todo.filter(i => tcat(i) !== 'sns')" in app and "const HIDE = new Set(['sns']);" in rt
     assert "'data-k': k" in rt and "cnt[k] = {n, m, u: hn, w};" in rt  # w = 만드는 중인 글 (남은 일로 안 셈 — 11/14)
 
 
@@ -472,8 +473,8 @@ def test_todo_tab_has_video_box() -> None:
     app = (STATIC / "app.js").read_text(encoding="utf-8")
     assert "fetch('/dashboard/api/uploads'" in rt and "action: 'uploads.done'" in rt
     assert "'지금 내가 할 일'" in rt and "'자동 발행 현황'" in rt and "고정댓글은 알림만" in rt
-    # 12/11 주인 '할 일 탭에서, sns, 숏폼은 지워도 돼': 숏폼 칸 코드는 남기고(다시 켤 때) 할 일 탭에선 부르지 않음 · /api/uploads 도 안 받음
-    assert "['shorts', '숏폼']" not in app and "i.kind !== 'uploads'" in app and "if (by() && !HIDE.has('shorts'))" in rt
+    # 12/11 오후 주인 '숏폼 롱폼도 넣어는 줘야지' — 숏폼·롱폼 칸 다시 · /api/uploads 다시 받음 (블로그별 보기일 때)
+    assert "['shorts', '숏폼·롱폼']" in app and "i.kind !== 'uploads'" in app and "if (by()) { const u = await fetch('/dashboard/api/uploads'" in rt
 
 
 def test_post_rows_sorted_by_score_with_chip(bot: DealBot, tmp_path: Path) -> None:

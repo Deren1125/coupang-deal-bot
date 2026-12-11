@@ -1717,4 +1717,4 @@ console.log(JSON.stringify(window.SBHub.CATS.map(c => c[0])));
     out = subprocess.run([NODE, "-e", js, str(STATIC / "todohub.js"), "1" if show else "0"], capture_output=True, text=True, timeout=30)
     assert out.returncode == 0, out.stderr
     cats = json.loads(out.stdout)
-    assert ("ev" in cats) is show and cats[:5] == ["issue", "finance", "hotdeal", "deals", "etc"]  # SNS·숏폼은 할 일 탭에서 뺌 (주인 12/11)
+    assert ("ev" in cats) is show and cats[:6] == ["issue", "finance", "hotdeal", "deals", "shorts", "etc"]  # SNS 는 할 일 탭에서 뺌 · 숏폼·롱폼은 다시 (주인 12/11)
