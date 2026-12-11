@@ -22,7 +22,7 @@ const rnd = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), b => (b
 
 const TABS = {todo: '할 일', deal: '딜', blog: '블로그', sns: 'SNS', stats: '통계', connect: '연결'}, SUBS = {sns: ['threads', 'x', 'lookbook', 'shorts']};
 const BLOGS = [['finance', '드라마'], ['issue', 'Pick'], ['hotdeal', '라커룸']];
-const tcat = i => /^(lookbook|ably_rank)$/.test(i.kind) ? 'shorts' : /^(issue|finance|hotdeal)$/.test(i.blog) ? i.blog
+const tcat = i => /^(lookbook|ably_rank|uploads)$/.test(i.kind) ? 'shorts' : /^(issue|finance|hotdeal)$/.test(i.blog) ? i.blog
   : i.src === 'deal' ? 'deals' : /thread|^x_|insta/.test(i.kind) || /\/(threads|x)$/.test((i.primary || {}).goto) ? 'sns' : '';
 const tvis = () => S ? S.todo.filter(i => !/^(sns|shorts)$/.test(tcat(i))) : [];  // SNS·숏폼 뺌 (12/11)
 const seg = (xs, base) => el('div', {class: 'seg', role: 'group'}, xs.map(([k, l, n]) => btn('', [l, n ? el('span', {class: 'cp hot', 'aria-label': `할 일 ${n}개`}, n) : null],

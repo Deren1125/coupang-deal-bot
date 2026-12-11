@@ -160,6 +160,25 @@ console.log(JSON.stringify(out));
     assert got["renders"] == 2  # 자동 작업 펼침 · 더 보기
 
 
+@needs_node
+def test_sns_and_shorts_rows_are_left_out_of_todo_tab_and_badge() -> None:
+    """12/11 주인 '할 일 탭에서, sns, 숏폼은 지워도 돼': 할 일 탭·배지(tvis)는 스레드·X·인스타·룩북·에이블리 랭킹·숏폼 올리기(uploads —
+    12/11 AG 고정 댓글 확인 줄 포함) 줄을 뺌 · 블로그·딜·기타는 그대로 (SNS 탭은 S.todo 를 그대로 씀)."""
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    script = todo_script(js) + r"""
+S = {todo: [{iid: 'post-issue-1', kind: 'publish', blog: 'issue', src: 'blog'}, {iid: 'deal-1', kind: 'link_request', blog: '', src: 'deal'},
+  {iid: 'uploads', kind: 'uploads', blog: '', src: 'blog', primary: {goto: '#/sns/shorts'}}, {iid: 'lb-1', kind: 'lookbook', blog: '', src: 'blog'},
+  {iid: 'ar-1', kind: 'ably_rank', blog: '', src: 'blog'}, {iid: 'x-stats', kind: 'x_stats', blog: '', src: 'blog'},
+  {iid: 'th-1', kind: 'threads_reply', blog: '', src: 'blog'}, {iid: 'ig-1', kind: 'insta_dm', blog: '', src: 'blog'},
+  {iid: 'go-x', kind: 'other', blog: '', src: 'blog', primary: {goto: '#/blog/x'}}, {iid: 'sys-1', kind: 'stalled', blog: '', src: 'blog'}]};
+console.log(JSON.stringify({shown: tvis().map(i => i.iid), cats: S.todo.map(tcat)}));
+"""
+    got = node(script)
+    assert got["shown"] == ["post-issue-1", "deal-1", "sys-1"]
+    assert got["cats"] == ["issue", "deals", "shorts", "shorts", "shorts", "sns", "sns", "sns", "sns", ""]
+    assert "const n = tvis().length; n ? N.setAppBadge" in js and "const b = $('bdg'), n = tn.length;" in js  # 배지도 보이는 것만
+
+
 def test_app_js_keeps_every_todo_footer_and_redraws_when_routine_arrives() -> None:
     js = (STATIC / "app.js").read_text(encoding="utf-8")
     todo = re.search(r"^function vTodo\(\) \{.*?^\}$", js, re.M | re.S).group(0)  # type: ignore[union-attr]
