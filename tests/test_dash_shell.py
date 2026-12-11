@@ -394,6 +394,9 @@ ROUTINE_JS_GZIP_MAX += 128
 # 12/04: 이웃 쉼 풀기(seoi.resume) 단추 — 그룹 500명 초과 오분류 등 실수로 걸린 쉼을 대시보드에서 바로 해제 (app.js 무접촉)
 ROUTINE_JS_MAX += 512
 ROUTINE_JS_GZIP_MAX += 192
+# 12/11: 할 일 탭에서 SNS·숏폼 뺌 (주인 '할 일 탭에서, sns, 숏폼은 지워도 돼') — routine.js 가 SNS·숏폼 줄을 빼고 수를 다시 셈 (prune)
+ROUTINE_JS_MAX += 512
+ROUTINE_JS_GZIP_MAX += 192
 
 
 def test_asset_budgets() -> None:

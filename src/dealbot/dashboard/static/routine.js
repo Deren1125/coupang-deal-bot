@@ -29,6 +29,17 @@ const CSS = '.rt .box,.box.rt{padding:4px 16px 6px;margin-bottom:20px}.rt .sl{di
 let box = null, data = null, at = 0, timer = null, busy = false, tt = null, open = {}, cur = '', sig = '';
 const bo = {};
 let up = null;  // 숏폼·릴스·롱폼 올리기 (uploadplan.py · 주인 11/09 '릴스·쇼츠·룩북도 다 할 일 탭에')  // 블로그별 칸 펼침 (주인 11/09 '한 블로그 로그인하면 그 블로그 일 몰아서')
+const HIDE = new Set(['sns', 'shorts']);  // 할 일 탭에서 뺀 종류 (주인 12/11 — app.js TODO_HIDE·todohub.js 와 같게 · SNS 탭·숏폼 칸은 그대로)
+const kindOf = i => i.blog || (i.group === 'SNS' ? 'sns' : '');
+function prune(d) {  // SNS 줄(블로그 프로그램 group 'SNS'·스레드 세션 몫)·숏폼 줄은 할 일 칸·'오늘 손일 n/m' 수에서 뺌
+  if (!d || !Array.isArray(d.slots)) return d;
+  for (const s of d.slots) {
+    s.items = (s.items || []).filter(i => !HIDE.has(kindOf(i)));
+    s.done = s.items.filter(i => i.done).length; s.total = s.items.length; s.min_left = s.items.reduce((n, i) => n + (i.done ? 0 : i.min), 0);
+  }
+  d.done = d.slots.reduce((n, s) => n + s.done, 0); d.total = d.slots.reduce((n, s) => n + s.total, 0);
+  return d;
+}
 const typed = {}, sent = {}, errs = {};  // 붙여 넣던 글 · 넣은 부탁(다음 목록까지 숨김) · 안 된 이유
 
 function el(t, a, ...kids) {
@@ -62,8 +73,8 @@ async function load() {
   busy = true;
   try {
     const r = await fetch('/dashboard/api/routine', {credentials: 'same-origin', cache: 'no-store', headers: {Accept: 'application/json'}});
-    if (r.status === 200) { data = await r.json(); at = Date.now(); }
-    if (by()) { const u = await fetch('/dashboard/api/uploads', {credentials: 'same-origin', cache: 'no-store', headers: {Accept: 'application/json'}}); if (u.status === 200) up = await u.json(); }
+    if (r.status === 200) { data = prune(await r.json()); at = Date.now(); }
+    if (by() && !HIDE.has('shorts')) { const u = await fetch('/dashboard/api/uploads', {credentials: 'same-origin', cache: 'no-store', headers: {Accept: 'application/json'}}); if (u.status === 200) up = await u.json(); }
   } catch (e) { /* 다음에 다시 */ }
   busy = false;
   const c = data && (data.slots || []).find(s => s.current);
@@ -275,7 +286,7 @@ const by = () => { try { return W.localStorage.getItem('rt-by') !== 'slot'; } ca
 function setBy(v) { try { W.localStorage.setItem('rt-by', v); } catch (e) { /* 이번만 */ } draw(); bump(); }
 const bump = () => by() && W.dispatchEvent && W.dispatchEvent(new Event('sb-routine'));
 const ORD = {'발행': 0, '예약': 1, '이웃': 2, 'SNS': 3};
-const mine = k => data && data.slots ? data.slots.flatMap(s => s.items).filter(i => (i.blog || (i.group === 'SNS' ? 'sns' : '')) === k)
+const mine = k => data && data.slots ? data.slots.flatMap(s => s.items).filter(i => kindOf(i) === k)
   .sort((a, b) => a.done - b.done || nr(a) - nr(b) || (b.sco + 1 || 0) - (a.sco + 1 || 0) || !!b.paste - !!a.paste || ORD[a.group] - ORD[b.group]) : [];
 const DOT = {issue: '#F2B400', finance: '#3B82F6', hotdeal: '#EF4444', deals: '#F97316', sns: '#10B981', shorts: '#A855F7', '': '#94A3B8'};
 const SEC = [['올리기', i => i.group === '발행' || i.group === '예약'], ['이웃 글 들르기 (공감·댓글)', i => i.id.startsWith('nb-visit')],

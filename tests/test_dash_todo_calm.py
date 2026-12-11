@@ -74,7 +74,8 @@ const click = (n, label) => find(n, label).a.onclick();
 
 
 def todo_script(js: str) -> str:
-    parts = [re.search(r"^const rtIds = .*$", js, re.M), re.search(r"^const GL = .*$", js, re.M), re.search(r"^const RDY = .*$", js, re.M), re.search(r"^function glance\(all\) \{.*?^\}$", js, re.M | re.S),
+    parts = [re.search(r"^const tcat = .*?;$", js, re.M | re.S), re.search(r"^const tvis = .*$", js, re.M),  # 12/11 SNS·숏폼 뺌
+             re.search(r"^const rtIds = .*$", js, re.M), re.search(r"^const GL = .*$", js, re.M), re.search(r"^const RDY = .*$", js, re.M), re.search(r"^function glance\(all\) \{.*?^\}$", js, re.M | re.S),
              re.search(r"^function autoBox\(\) \{.*?^\}$", js, re.M | re.S),
              re.search(r"^function vTodo\(\) \{.*?^\}$", js, re.M | re.S)]
     assert all(parts), "vTodo·autoBox·rtIds 를 app.js 에서 못 찾음"
@@ -204,7 +205,7 @@ def test_routine_card_sits_right_under_an_urgent_banner_and_reports_ids(bot: Dea
     assert "dispatchEvent" in shim and "get nextSibling" in shim
     got = node(shim + "(async () => {" + RT_MOUNT, str(STATIC / "routine.js"), json.dumps(view, ensure_ascii=False))
     assert got["first"] == ["bn bad", "rtp", "P"]  # 급한 알림 바로 아래
-    assert got["ids"] == ["pub:finance:1", "nb:issue:a", "sns:x:1"] and got["ev"] == ["sb-routine"]
+    assert got["ids"] == ["pub:finance:1", "nb:issue:a"] and got["ev"] == ["sb-routine"]  # SNS 줄은 할 일 탭에서 뺌 (주인 12/11)
     assert got["again"] == ["bn bad", "rtp", "DIV"] and got["ev2"] == 1  # 다시 그려도 같은 자리 · 목록이 같으면 다시 알리지 않음
     assert got["noBanner"] == ["rtp", "ARTICLE", "DIV"]
 

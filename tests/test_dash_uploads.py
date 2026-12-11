@@ -311,14 +311,20 @@ global.window = {SBHub: {}, addEventListener() {}, dispatchEvent() {}, localStor
 global.MutationObserver = class { observe() {} };
 global.document = {readyState: 'complete', visibilityState: 'visible', head: new E('head'), getElementById: i => ids[i] || null, createElement: t => new E(t), addEventListener() {}};
 const UP = JSON.parse(process.argv[2]), fail = process.argv[3] === 'fail';
+const urls = [];
 global.fetch = async url => {
+  urls.push(url);
   if (fail && url === '/dashboard/api/uploads') throw new Error('net');
   return url === '/dashboard/api/routine' ? {status: 200, json: async () => ({day: 'd', today: true, slots: [], total: 0, done: 0})} : {status: 200, json: async () => UP};
 };
 (async () => {
-  require(process.argv[1]);
+  // 12/11 주인 '할 일 탭에서, sns, 숏폼은 지워도 돼' — 숏폼 칸 코드는 남김 (HIDE 를 비우면 다시 켜짐) · 'hidden' 이면 지금 그대로
+  let src = require('fs').readFileSync(process.argv[1], 'utf8');
+  if (process.argv[4] !== 'hidden') src = src.replace("const HIDE = new Set(['sns', 'shorts']);", 'const HIDE = new Set();');
+  require('vm').runInThisContext(src);
   await new Promise(r => setTimeout(r, 20));
   const R = window.SBRoutine, p = R.part('shorts', '숏폼', [], []);
+  out.urls = urls; out.parts = p.length;
   const yts = p.length ? p[0].all(c => c.attrs['data-id'] === 'yt-alive') : [];
   out.n = R.cnt.shorts.n; out.card = yts.map(c => c.textContent);
   out.links = yts.length ? yts[0].all(c => c.tagName === 'A').map(a => [a.textContent, a.attrs.href, a.attrs.target, a.attrs.rel]) : [];
@@ -328,6 +334,19 @@ global.fetch = async url => {
   console.log(JSON.stringify(out)); process.exit(0);
 })();
 """
+
+
+def test_shorts_left_out_of_todo_tab(bot: DealBot) -> None:
+    """12/11 주인 '할 일 탭에서, sns, 숏폼은 지워도 돼': 할 일 탭은 /api/uploads 를 받지 않고 숏폼 칸도 안 그림 (SNS 탭 숏폼/롱폼은 그대로)."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node 없음")
+    view = _yt_view(bot, {"ok": False, "kind": "login", "why": "로그인 풀림", "at": "2031-03-05T14:07:00+09:00"})
+    out = subprocess.run([node, "-e", YT_SHIM, str(STATIC / "routine.js"), json.dumps(view, ensure_ascii=False), "", "hidden"],
+                         capture_output=True, text=True, timeout=30)
+    assert out.returncode == 0, out.stderr
+    got = json.loads(out.stdout)
+    assert got["urls"] == ["/dashboard/api/routine"] and got["parts"] == 0 and got["n"] == 0 and got["card"] == [] and got["hot"] == []
 
 
 def _yt_view(bot: DealBot, raw: dict | None) -> dict:

@@ -22,6 +22,9 @@ const rnd = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), b => (b
 
 const TABS = {todo: '할 일', deal: '딜', blog: '블로그', sns: 'SNS', stats: '통계', connect: '연결'}, SUBS = {sns: ['threads', 'x', 'lookbook', 'shorts']};
 const BLOGS = [['finance', '드라마'], ['issue', 'Pick'], ['hotdeal', '라커룸']];
+const tcat = i => /^(lookbook|ably_rank)$/.test(i.kind) ? 'shorts' : /^(issue|finance|hotdeal)$/.test(i.blog) ? i.blog
+  : i.src === 'deal' ? 'deals' : /thread|^x_|insta/.test(i.kind) || /\/(threads|x)$/.test((i.primary || {}).goto) ? 'sns' : '';
+const tvis = () => S ? S.todo.filter(i => !/^(sns|shorts)$/.test(tcat(i))) : [];  // SNS·숏폼 뺌 (12/11)
 const seg = (xs, base) => el('div', {class: 'seg', role: 'group'}, xs.map(([k, l, n]) => btn('', [l, n ? el('span', {class: 'cp hot', 'aria-label': `할 일 ${n}개`}, n) : null],
   () => { location.hash = base + k; }, {'aria-pressed': k === R.sub ? 'true' : 'false'})));
 const SEV = {stop: ['⛔', '멈춤'], hot: ['🔥', '핫'], info: ['ℹ️', '참고'], todo: ['', '할 일']};
@@ -108,7 +111,7 @@ function after() {
       if (n.tag === 'todo-batch' ? !S.todo.length : !open.has(n.tag)) n.close();
     })).catch(() => {});
   }
-  try { S.counts.todo ? N.setAppBadge && N.setAppBadge(S.counts.todo) : N.clearAppBadge && N.clearAppBadge(); } catch (e) { /* 지원 안 함 */ }
+  try { const n = tvis().length; n ? N.setAppBadge && N.setAppBadge(n) : N.clearAppBadge && N.clearAppBadge(); } catch (e) { /* 지원 안 함 */ }
   for (const p of S.pending || []) if (!POLL[p.id] && (p.status === 'queued' || p.status === 'running')) POLL[p.id] = {iid: p.target, action: p.action, t: Date.now()};
   if (Object.keys(POLL).length) poll();
   if (SUB && !thisOn() && !RESYNC && S.me.push_key) { RESYNC = true; sendSub().then(r => r.status === 200 && load()); }
@@ -119,14 +122,14 @@ function after() {
 
 // -- 화면 틀
 function head() {
-  const t = R.tab === 'todo' && S ? (S.todo.length ? `할 일 ${S.todo.length}개` : '할 일') : TABS[R.tab];
+  const tn = tvis(), t = R.tab === 'todo' && S ? (tn.length ? `할 일 ${tn.length}개` : '할 일') : TABS[R.tab];
   $('ttl').textContent = t;
   D.title = `${TABS[R.tab]} · Deren`;
   const o = $('old');
   o.hidden = !(OLD && S && R.tab === 'todo');
   if (!o.hidden) o.textContent = `저장된 정보 · ${ago(S.at)}`;
-  const b = $('bdg'), n = S ? S.counts.todo : 0;
-  b.hidden = !n; b.textContent = n > 99 ? '99+' : n; b.classList.toggle('urg', !!S && S.todo.some(i => i.sev === 'stop'));
+  const b = $('bdg'), n = tn.length;
+  b.hidden = !n; b.textContent = n > 99 ? '99+' : n; b.classList.toggle('urg', tn.some(i => i.sev === 'stop'));
   D.querySelectorAll('.tab').forEach(a => a.dataset.tab === R.tab ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
 }
 
@@ -959,19 +962,18 @@ function glance(all) {
 }
 const tuck = (k, t, f) => { const o = OPEN[k]; return [el('div', {class: 'box', style: 'padding:0 14px;margin-top:12px'}, btn('fold', t, () => { OPEN[k] = !o; render(); }, {'aria-expanded': o ? 'true' : 'false'})), ...(o ? f() : [])]; };
 function vTodo() {
-  const rt = rtIds(), all = (W.SBPh = {}, S.todo).flatMap(i => /^(publish|paste|app|photos)$/.test(i.kind) && rt.has(i.iid) ? (W.SBPh[i.iid] = i, []) : i.kind !== 'visits' ? [i] : (n => n ? [Object.assign({}, i, {title: `오늘 들를 이웃 글 ${n}개`})] : [])(vis(i.detail.visits).length)), out = [];
+  const rt = rtIds(), all = (W.SBPh = {}, tvis()).flatMap(i => /^(publish|paste|app|photos)$/.test(i.kind) && rt.has(i.iid) ? (W.SBPh[i.iid] = i, []) : i.kind !== 'visits' ? [i] : (n => n ? [Object.assign({}, i, {title: `오늘 들를 이웃 글 ${n}개`})] : [])(vis(i.detail.visits).length)), out = [];
   // 할 일 첫 화면은 종류별 목록 (주인 11/14 — todohub.js) · 종류마다 routine.js part() 한 칸 (#/todo/<종류> 에서 그 칸만)
-  const RB = R.sub !== 'deal' && W.SBRoutine && W.SBRoutine.by && W.SBRoutine.by(), bk = i => /^(lookbook|ably_rank)$/.test(i.kind) ? 'shorts' : /^(issue|finance|hotdeal)$/.test(i.blog) ? i.blog
-    : i.src === 'deal' ? 'deals' : /thread|^x_|insta/.test(i.kind) || /\/(threads|x)$/.test((i.primary || {}).goto) ? 'sns' : '';
+  const RB = R.sub !== 'deal' && W.SBRoutine && W.SBRoutine.by && W.SBRoutine.by();
   let items = R.sub === 'deal' ? all.filter(i => i.src === 'deal') : all, k = 0, rest = 0;
   if (!RB && R.sub !== 'deal' && !ALL) items = items.filter(i => i.kind !== 'link_request' || ++k <= 3 || !++rest);
   const b = banner(), urg = b && b.classList.contains('bad');
   if (urg) out.push(b);  // 급한 알림만 맨 위
   if (R.sub === 'deal') out.push(el('div', {class: 'top'}, el('span', {class: 'sub'}, `딜만 보는 중 · ${items.length}개`), el('a', {class: 'lnk', href: '#/todo'}, '전체 보기')));
-  else if (S.todo.length && !RB) out.push(glance(S.todo));
+  else if (!RB && tvis().length) out.push(glance(tvis()));
   const hu = i => i.sev === 'stop' || i.sev === 'hot' || i.cue === '급해요' || (i.expires_at && i.expires_at - now() < 3 * 3600);
-  if (RB) [['issue', '데런픽'], ['finance', '드라마'], ['hotdeal', '라커룸'], ['deals', '딜'], ['sns', 'SNS'], ['shorts', '숏폼'], ['', '기타']].forEach(([k, l]) => {
-    const xs = items.filter(i => bk(i) === k && i.kind !== 'uploads');
+  if (RB) [['issue', '데런픽'], ['finance', '드라마'], ['hotdeal', '라커룸'], ['deals', '딜'], ['', '기타']].forEach(([k, l]) => {
+    const xs = items.filter(i => tcat(i) === k && i.kind !== 'uploads');
     out.push(...W.SBRoutine.part(k, l, xs.filter(i => !hu(i)).map(x => item(x)), xs.filter(hu).map(x => item(x))));
   });
   if (!items.length && !RB) out.push(el('p', {class: 'empty'}, '할 일 없어요'));
