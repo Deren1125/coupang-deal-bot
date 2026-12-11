@@ -161,6 +161,12 @@ def clean(raw: Any, tz: ZoneInfo) -> list[dict[str, Any]]:
             "action_url": _https(r.get("action_url") or r.get("url")),
             "upload_note": _s(r.get("upload_note"), 400),
             "comment": _s(r.get("comment"), 1000),
+            "comment_posted": r.get("comment_posted") if isinstance(r.get("comment_posted"), bool) else None,
+            "comment_pinned": bool(r.get("comment_pinned")),
+            "comment_pin_checked_at": _when(r.get("comment_pin_checked_at"), tz),
+            "comment_pin_check_error": _s(r.get("comment_pin_check_error"), 200),
+            "comment_pin_alerted_day": _s(r.get("comment_pin_alerted_day"), 20),
+            "pin_todo": r.get("pin_todo") if isinstance(r.get("pin_todo"), dict) else None,
             "claim_check": cc if cc in CLAIMS else "",
             "error": _s(r.get("error"), 300),
             "publish_failed": _s(r.get("publish_failed"), 40),
@@ -541,9 +547,10 @@ def build_instruction(x: dict[str, Any], acts: list[dict[str, Any]], tz: ZoneInf
     action_text = ""
     if acts:
         k0 = str(acts[0].get("kind") or "")
-        if k0 == "pin_comment":
+        if k0 in ("pin_comment", "pin_comment_overdue", "pin_comment_check_failed"):
             prefix = "본편 공개 뒤 " if _is_senior_longform_main(x) else "공개 뒤 "
-            action_text = f"{prefix}첫 댓글 고정"
+            suffix = " (24시간 경과)" if k0 == "pin_comment_overdue" else (" (자동 확인 실패)" if k0 == "pin_comment_check_failed" else "")
+            action_text = f"{prefix}첫 댓글 고정{suffix}"
         elif k0 == "related_video":
             action_text = "쇼츠에 본편 관련 동영상 연결"
         elif k0 == "manual_publish":
@@ -618,6 +625,47 @@ def _is_shorts_only_related_video_todo(x: dict[str, Any]) -> bool:
     return not is_longform
 
 
+PIN_OVERDUE_HOURS = 24.0
+
+
+def _pin_todo_state(x: dict[str, Any], now: float, tz: ZoneInfo) -> dict[str, Any]:
+    """Deren님 12/11 '첫 댓글 고정' 할 일 판정 (Shorts-Auto comment_pin.pin_todo_state 와 동일).
+
+    - `comment_pinned=True` 또는 `upload_note` 에 '고정 완료' → 할 일 0 (`pinned`)
+    - 쇼츠 서버 API `pin_todo` 값이 있으면 그대로 따름
+    - 확인 실패(`comment_pin_check_error`) → 숨기지 말고 띄움 (`check_failed`)
+    - 공개 후 24시간 안 → 할 일 숨김 (`within_24h`)
+    - 공개 후 24시간 경과 미고정 → 할 일 + 하루 1번 알림 (`overdue_24h`)
+    """
+    unote = str(x.get("upload_note") or "")
+    if x.get("comment_pinned") is True or "고정 완료" in unote:
+        return {"needs_todo": False, "needs_alert": False, "state": "pinned"}
+    if x.get("comment_posted") is False:
+        return {"needs_todo": False, "needs_alert": False, "state": "no_comment"}
+    api_state = x.get("pin_todo")
+    if isinstance(api_state, dict) and "needs_todo" in api_state:
+        return {
+            "needs_todo": bool(api_state.get("needs_todo")),
+            "needs_alert": bool(api_state.get("needs_alert")),
+            "state": str(api_state.get("state") or ("overdue_24h" if api_state.get("needs_todo") else "within_24h")),
+        }
+    has_pin_cue = (x.get("comment_posted") is True) or ("고정" in unote) or bool(x.get("comment"))
+    if not has_pin_cue:
+        return {"needs_todo": False, "needs_alert": False, "state": "no_comment"}
+    if str(x.get("comment_pin_check_error") or "").strip():
+        return {"needs_todo": True, "needs_alert": False, "state": "check_failed"}
+    pub_ts = x.get("public_at") or x.get("when")
+    if pub_ts is not None:
+        try:
+            age_h = (now - float(pub_ts)) / 3600.0
+            if age_h < PIN_OVERDUE_HOURS:
+                return {"needs_todo": False, "needs_alert": False, "state": "within_24h"}
+            return {"needs_todo": True, "needs_alert": True, "state": "overdue_24h"}
+        except (TypeError, ValueError):
+            pass
+    return {"needs_todo": True, "needs_alert": True, "state": "overdue_unknown_age"}
+
+
 def item_owner_actions(
     x: dict[str, Any],
     now: float,
@@ -628,8 +676,8 @@ def item_owner_actions(
 ) -> list[dict[str, Any]]:
     """항목 1개에서 주인 손이 필요한 일 목록.
 
-    - 기본(include_notify_only=False): 할일 목록에 넣을 진짜 주인 손일만 (확인·결정 / 오류·인증 / 저작권 / 관련 동영상 / 앱 직접 올리기).
-    - include_notify_only=True(푸시 발송·SNS 탭 카드용): 고정 댓글(pin_comment) 알림도 포함 — 할일 탭에는 넣지 않음 (Deren님 12/09).
+    - 기본(include_notify_only=False): 할일 탭·SNS 숏폼 탭 공통 (확인·결정 / 오류·인증 / 저작권 / 관련 동영상 / 앱 직접 올리기 / 24시간 지난 미고정·확인 실패 댓글 고정).
+    - include_notify_only=True(푸시 발송용): 공개 24시간 안 첫 댓글 고정 즉시 알림(`pin_comment`) 포함 — 단 `comment_pinned=True` 면 알림도 0.
     """
     rid = str(x.get("id") or "")
     if not rid or rid in done:
@@ -663,9 +711,38 @@ def item_owner_actions(
             })
         return acts
 
-    # 2) 유튜브 공개 완료 + 고정 댓글 알림 (알림 전용 · 할일 목록에는 절대 넣지 않음!)
-    if include_notify_only and plat.startswith("youtube") and st == "공개" and _recent_enough(x, now, tz):
-        if ("고정" in unote or bool(x.get("comment"))) and "고정 완료" not in unote:
+    # 2) 유튜브 공개 완료 + 첫 댓글 고정 자동 확인 판정 (Deren님 12/11)
+    #    - 고정 완료(comment_pinned=True) → 할 일·알림 0
+    #    - 확인 실패(comment_pin_check_error) → 숨기지 않고 할 일에 표시
+    #    - 공개 후 24시간 경과 미고정 → 할 일 + 하루 1번 폰 알림
+    #    - 공개 후 24시간 안 미고정 → 할 일 숨김 (푸시 발송용 include_notify_only=True 에서만 즉시 알림)
+    if plat.startswith("youtube") and st == "공개" and _recent_enough(x, now, tz):
+        pst = _pin_todo_state(x, now, tz)
+        today_str = datetime.fromtimestamp(now, tz).strftime("%Y-%m-%d")
+        if pst["state"] == "check_failed":
+            perr = str(x.get("comment_pin_check_error") or "확인 실패")[:60]
+            acts.append({
+                "kind": "pin_comment_check_failed",
+                "fp": f"{rid}:pin_check_failed:{today_str}",
+                "id": rid,
+                "badge": "📌 댓글 고정 확인 필요",
+                "push_title": "📌 댓글 고정 확인 필요",
+                "push_body": f"{title[:40]} — 자동 확인 실패({perr[:35]}), 직접 확인해 주세요",
+                "hint": f"자동 확인 실패({perr}) — 유튜브 앱에서 첫 댓글 '고정' 확인",
+                "url": wurl,
+            })
+        elif pst["needs_todo"]:
+            acts.append({
+                "kind": "pin_comment_overdue",
+                "fp": f"{rid}:pin_overdue:{today_str}",
+                "id": rid,
+                "badge": "📌 고정 댓글 필요 (24h 경과)",
+                "push_title": "📌 첫 댓글 고정 필요 (24시간 경과)",
+                "push_body": f"{title[:42]} — 공개 후 하루가 지나도 첫 댓글이 아직 미고정이에요",
+                "hint": "공개 후 24시간 경과 — 유튜브 앱에서 첫 댓글 '고정' 눌러 주세요",
+                "url": wurl,
+            })
+        elif include_notify_only and pst["state"] == "within_24h":
             acts.append({
                 "kind": "pin_comment",
                 "fp": f"{rid}:pin_comment:{x.get('platform_id') or ''}:{int(x.get('public_at') or 0)}",
@@ -793,7 +870,8 @@ def _in_quiet_hours(bot: Any, now: float, tz: ZoneInfo) -> bool:
     return (s <= cur < e) if s < e else (cur >= s or cur < e)
 
 
-_KIND_SHORT = {"pin_comment": "📌 고정 댓글", "owner_todo": "🗳️ 확인·결정", "upload_error": "⚠️ 확인 필요",
+_KIND_SHORT = {"pin_comment": "📌 고정 댓글", "pin_comment_overdue": "📌 고정 댓글(24h)",
+               "pin_comment_check_failed": "📌 고정 확인 필요", "owner_todo": "🗳️ 확인·결정", "upload_error": "⚠️ 확인 필요",
                "claim_check": "🛡️ 저작권", "related_video": "🔗 관련 동영상", "manual_publish": "🎬 직접 올리기"}
 
 
@@ -1036,15 +1114,7 @@ def view(bot: Any, now: float | None = None, lookbook: dict[str, Any] | None = N
 
     for x in rows:
         acts = item_owner_actions(x, now, tz, done, include_notify_only=False)
-        sns_acts = item_owner_actions(x, now, tz, done, include_notify_only=True)
-        # 댓글 고정 단독 todo 카드도 SNS 탭에서는 알림 카드로 표시 (할일 탭은 기존처럼 제외)
-        if not sns_acts and _is_pin_only_todo(x) and x["id"] not in done and str(x.get("status") or "") not in ("완료", "대체됨"):
-            sns_acts = [{
-                "kind": "pin_comment",
-                "badge": "📌 댓글 고정",
-                "hint": _scrub_emails(str(x.get("note") or "공개 뒤 첫 댓글 '고정'만 눌러 주세요")),
-                "url": _https(x.get("action_url")) or watch_url(x),
-            }]
+        sns_acts = list(acts)
 
         wurl = watch_url(x)
         w = x.get("when")

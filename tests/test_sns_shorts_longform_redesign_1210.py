@@ -54,11 +54,15 @@ def test_sns_view_owner_only_cards_easy_status_channel_names_no_email_and_archiv
             {"id": "clip-1", "when": iso(now_dt.replace(hour=18)), "platform": "naver_clip",
              "channel": "kculture", "status": "대기", "what": "쇼츠", "title": "Korean convenience store cup ice",
              "file_url": "https://3-35-144-76.sslip.io/a.mp4", "gate_ok": True},
-            # 수동 손일 2: 사연 한 숟갈 본편 공개 + 첫 댓글 고정 알림 (이메일 노출 금지 검증 포함!)
-            {"id": "sen-ep2-main", "when": iso(now_dt.replace(hour=17)), "public_at": iso(now_dt.replace(hour=17)),
+            # 수동 손일 2: 사연 한 숟갈 본편 공개 후 25시간 경과 + 첫 댓글 미고정 (이메일 노출 금지 검증 포함!)
+            {"id": "sen-ep2-main", "when": iso(now_dt - timedelta(hours=25)), "public_at": iso(now_dt - timedelta(hours=25)),
              "platform": "youtube_long", "channel": "senior", "status": "공개", "what": "롱폼 본편",
-             "title": "사연 한 숟갈 2편 본편", "platform_id": "abcdefghijk",
+             "title": "사연 한 숟갈 2편 본편", "platform_id": "abcdefghijk", "comment_posted": True,
              "comment": "여러분 생각은 어떠신가요?", "note": "eunji.secret@gmail.com 으로 고정하세요", "gate_ok": True},
+            # 24시간 안 미고정 영상 → 할 일 탭·숏폼 탭 둘 다 숨김 (12/11 규칙)
+            {"id": "yt-within-24h", "when": iso(now_dt - timedelta(hours=3)), "public_at": iso(now_dt - timedelta(hours=3)),
+             "platform": "youtube_shorts", "channel": "main", "status": "공개", "what": "쇼츠",
+             "title": "방금 공개된 미고정 쇼츠", "platform_id": "Within24h01", "comment_posted": True, "comment": "댓글", "gate_ok": True},
             # 수동 손일 3: 사연 한 숟갈 2편 딸린 쇼츠 + 관련 동영상 연결 필요
             {"id": "sen-ep2-sh1", "when": iso(now_dt + timedelta(hours=2)), "platform": "youtube_shorts",
              "channel": "senior", "status": "공개", "what": "쇼츠 A", "title": "2편 예고 쇼츠 A",
@@ -80,11 +84,12 @@ def test_sns_view_owner_only_cards_easy_status_channel_names_no_email_and_archiv
     v = uploadplan.view(bot, now=now_dt.timestamp())
     sv = v["sns_view"]
 
-    # 1) 기본 화면 'Deren님이 할 일'에는 수동 손일 + 로그인 필요 + 댓글 고정 + 관련 동영상만 (자동 유튜브·보관 제외!)
+    # 1) 기본 화면 'Deren님이 할 일'에는 수동 손일 + 로그인 필요 + 24시간 지난 미고정 댓글 + 관련 동영상만 (자동 유튜브·24h안·보관 제외!)
     owner_ids = {c["id"] for c in sv["owner_cards"]}
     assert {"yt-login-required", "clip-1", "sen-ep2-main", "sen-ep2-sh1"} <= owner_ids
     assert "yt-auto-1" not in owner_ids
     assert "yt-auto-2" not in owner_ids
+    assert "yt-within-24h" not in owner_ids
     assert not ({"old-ops", "old-ani", "old-lb", "old-dubu", "old-noch", "old-rep", "old-hold"} & owner_ids)
 
     # 2) 한 줄 지시 + 계정 표기 규칙(이메일 미노출) + 쉬운 상태 단어
@@ -122,8 +127,10 @@ def test_sns_view_owner_only_cards_easy_status_channel_names_no_email_and_archiv
     assert eps[0]["main"]["id"] == "sen-ep2-main"
     assert {s["id"] for s in eps[0]["shorts"]} == {"sen-ep2-sh1", "sen-ep2-sh2"}
 
-    # 6) 할일 탭(todo_items / count)에서는 여전히 댓글 고정 단독 카드를 제외(12/09 원칙 유지)
-    assert "sen-ep2-main" not in {x["id"] for x in v["todo_items"]}
+    # 6) 할일 탭(todo_items)도 숏폼 탭과 동일: 24시간 안 미고정은 숨기고 24시간 지난 미고정은 표시 (12/11 원칙)
+    todo_ids = {x["id"] for x in v["todo_items"]}
+    assert "yt-within-24h" not in todo_ids
+    assert "sen-ep2-main" in todo_ids
 
 
 def test_shorts_js_syntax_and_ui_markers() -> None:
