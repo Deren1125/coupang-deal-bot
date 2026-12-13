@@ -377,32 +377,36 @@ async def test_dashboard_find_reports_all_five_drop_reasons_and_logs_warning(
     bot: DealBot, caplog: pytest.LogCaptureFixture
 ) -> None:
     """⑥ 탈락 이유 5종(예산·0건·가격·레퍼럴·불일치)이 대시보드 /find·/state 응답에 표시되고 검색 오류는 warning 로깅."""
-    budget = ApiBudget(10, reserve={"deeplink": 3}, caps={"deeplink": 7, "photo": 2, "reel": 4})
+    budget = ApiBudget(10, reserve={"deeplink": 3}, caps={"deeplink": 7, "photo": 2, "reel": 3})
+    # 기본 per_find_cap=3 에서도 5종 사유를 모두 검증할 수 있게 불일치 키워드 1건은 7일 캐시에 미리 둔다
+    reel_finder._set_cached_search(
+        bot.db,
+        "야채 다지기",
+        [
+            _cp_item(
+                product_id=3003, name="남성 반팔 티셔츠 코튼", price=15000,
+                url="https://link.coupang.com/a/bShirt03", category="패션의류>남성의류>티셔츠",
+            )
+        ],
+    )
     search_map: dict[str, Any] = {
-        # 1) 0건 (검색 예외 → warning 로그 + zero)
+        # 1) 0건 (검색 예외 → warning 로그 + zero, 실제 API 호출이므로 run_used=1)
         "미니 가습기": RuntimeError("upstream 500"),
-        # 2) 가격 0원 → price
+        # 2) 가격 0원 → price (run_used=2)
         "보풀 제거기": [
             _cp_item(
                 product_id=3001, name="충전식 보풀 제거기", price=0,
                 url="https://link.coupang.com/a/bPrice0", category="생활용품>세탁용품>보풀제거기",
             )
         ],
-        # 3) 레퍼럴 없음 (deeplink 응답 비어 있음) → referral
+        # 3) 레퍼럴 없음 (deeplink 응답 비어 있음) → referral (run_used=3)
         "무선 센서등": [
             _cp_item(
                 product_id=3002, name="무선 센서등 LED", price=12900,
                 url="https://www.coupang.com/vp/products/3002", category="조명>센서등",
             )
         ],
-        # 4) 종류 불일치 (kitchen 영상 vs fashion 상품) → mismatch
-        "야채 다지기": [
-            _cp_item(
-                product_id=3003, name="남성 반팔 티셔츠 코튼", price=15000,
-                url="https://link.coupang.com/a/bShirt03", category="패션의류>남성의류>티셔츠",
-            )
-        ],
-        # 5) 5번째 후보는 per_find_cap=4 초과 → budget (waiting)
+        # 5) 4번째 실검색 후보는 기본 per_find_cap=3 초과 → budget (waiting)
         "오일 스프레이어": [
             _cp_item(
                 product_id=3004, name="유리 오일 스프레이어", price=9900,
@@ -453,3 +457,269 @@ async def test_dashboard_find_reports_all_five_drop_reasons_and_logs_warning(
         assert "불일치 1" in state_d["last_find_summary"]["text"]
     finally:
         await http.aclose()
+
+
+def test_category_classification_and_compatibility_review_cases() -> None:
+    """검수 ①: 가장 길고 구체적인 단서 우선 + 약한 다의 낱말 분리 + 겹치는 짝 허용 (4개 사례 전부)."""
+    # 1) '싱크대 수세미 거치대' → tech 오판 금지, kitchen 으로 판별
+    assert reel_finder.classify_product_category("싱크대 수세미 거치대") == "kitchen"
+    assert reel_finder.categories_compatible("kitchen", "싱크대 수세미 거치대", "주방용품>수납정리") is True
+
+    # 2) '자석 양념통 선반 거치대' (kitchen) → 불일치 오판 금지 (kitchen·storage 모두 허용)
+    assert reel_finder.classify_product_category("자석 양념통 선반 거치대") == "kitchen"
+    assert reel_finder.categories_compatible("kitchen", "자석 양념통 선반 거치대", "가구/홈데코>수납") is True
+    assert reel_finder.categories_compatible("kitchen", "자석 냉장고 수납 선반 거치대", "가구/홈데코>수납") is True
+
+    # 3) '차량용 휴대폰 거치대' (car) → tech 오판·불일치 금지 (차량용 앵커 우선 + tech↔car 허용)
+    assert reel_finder.classify_product_category("차량용 휴대폰 거치대") == "car"
+    assert reel_finder.classify_product_category("차량용 맥세이프 무선충전기 거치대") == "car"
+    assert reel_finder.categories_compatible("car", "차량용 휴대폰 거치대", "가전디지털>휴대폰") is True
+    assert reel_finder.categories_compatible("car", "맥세이프 무선충전기 거치대", "가전디지털>휴대폰") is True
+
+    # 4) 드라이기: LLM beauty ↔ bath 호환 (양방향)
+    assert reel_finder.classify_product_category("고속 음이온 헤어 드라이기", "생활용품>욕실") == "bath"
+    assert reel_finder.categories_compatible("beauty", "고속 음이온 헤어 드라이기", "생활용품>욕실") is True
+    assert reel_finder.categories_compatible("bath", "이미용 음이온 스타일러", "뷰티>이미용가전") is True
+
+    # 추가 겹치는 짝(kitchen↔cleaning, storage↔cleaning) 허용 · 명백한 불일치는 여전히 제외
+    assert reel_finder.categories_compatible("kitchen", "주방 세척솔 브러시", "생활용품>청소용품") is True
+    assert reel_finder.categories_compatible("storage", "세탁망 정리 파우치", "생활용품>세탁용품") is True
+    assert reel_finder.categories_compatible("kitchen", "유기농 야채 샐러드 500g", "식품>신선식품") is False
+    assert reel_finder.categories_compatible("kitchen", "남성 반팔 티셔츠", "패션의류>남성의류") is False
+    assert reel_finder.categories_compatible("cleaning", "무선 블루투스 이어폰", "가전디지털>음향") is False
+
+
+async def test_deeplink_capped_at_2_even_with_50_recent_deals_and_stops_on_first_success(bot: DealBot) -> None:
+    """검수 ②: 최근 딜 50개여도 coupang.deeplink 호출 ≤ 2, 첫 성공 즉시 멈춤, 이미 레퍼럴 있으면 0회."""
+    # 최근 딜 DB 에 레퍼럴 없는 쿠팡 딜 50개 적재
+    for idx in range(50):
+        queued(
+            bot,
+            product_id=f"coupang:{880000 + idx}",
+            name=f"전동 청소솔 무선 브러시 모델 {idx}",
+            shop="coupang",
+            price=19900 + idx * 100,
+            url=f"https://www.coupang.com/vp/products/{880000 + idx}",
+            affiliate_url="",
+        )
+
+    # Case 1: deeplink 가 전부 비어 실패해도 찾기 1회 동안 호출은 최대 2회
+    calls_fail: list[tuple[str, str]] = []
+    budget1 = ApiBudget(10, reserve={"deeplink": 3}, caps={"deeplink": 7, "photo": 2, "reel": 3})
+    client1, http1 = _make_real_coupang_client({"전동 청소솔": [], "보풀 제거기": []}, deeplink_map={}, budget=budget1, call_log=calls_fail)
+    bot.coupang = client1
+    bot.budget = budget1
+    try:
+        res_fail = await reel_finder.refresh_candidates(
+            bot,
+            youtube_fetch_fn=lambda: _async_val([
+                _video("dl_fail_1", "Electric Spin Scrubber 1", score=90.0),
+                _video("dl_fail_2", "Electric Spin Scrubber 2", score=88.0),
+            ]),
+        )
+        dl_calls_fail = [c for c in calls_fail if c[0] == "deeplink"]
+        assert len(dl_calls_fail) <= 2
+        assert len(dl_calls_fail) == 2
+        assert res_fail["search_budget"]["deeplink_used"] == 2
+        assert res_fail["search_budget"]["deeplink_cap"] == 2
+    finally:
+        await http1.aclose()
+
+    # Case 2: 첫 번째 deeplink 가 성공하면 나머지 49개 딜을 돌지 않고 1회로 즉시 멈춤
+    calls_ok: list[tuple[str, str]] = []
+    budget2 = ApiBudget(10, reserve={"deeplink": 3}, caps={"deeplink": 7, "photo": 2, "reel": 3})
+    client2, http2 = _make_real_coupang_client(
+        {"전동 청소솔": []},
+        deeplink_map={"*": "https://link.coupang.com/a/bStopOnFirst"},
+        budget=budget2,
+        call_log=calls_ok,
+    )
+    bot.coupang = client2
+    bot.budget = budget2
+    try:
+        deal, reason = await reel_finder.match_product_and_referral(
+            bot, "전동 청소솔", video_category="cleaning", return_detail=True
+        )
+        dl_calls_ok = [c for c in calls_ok if c[0] == "deeplink"]
+        assert deal is not None and reason == ""
+        assert deal["link_url"] == "https://link.coupang.com/a/bStopOnFirst"
+        assert len(dl_calls_ok) == 1
+    finally:
+        await http2.aclose()
+
+    # Case 3: A갈래 검색 결과 5개 모두 일반 URL 이어도 deeplink 호출은 최대 2회
+    calls_a: list[tuple[str, str]] = []
+    budget3 = ApiBudget(10, reserve={"deeplink": 3}, caps={"deeplink": 7, "photo": 2, "reel": 3})
+    five_plain = [
+        _cp_item(
+            product_id=9100 + i,
+            name=f"유리 오일 스프레이어 {i}",
+            price=12000 + i * 500,
+            url=f"https://www.coupang.com/vp/products/{9100 + i}",
+            category="주방용품>조리도구",
+        )
+        for i in range(5)
+    ]
+    client3, http3 = _make_real_coupang_client({"오일 스프레이어": five_plain}, deeplink_map={}, budget=budget3, call_log=calls_a)
+    bot.coupang = client3
+    bot.budget = budget3
+    try:
+        deal_a, _ = await reel_finder.match_product_and_referral(
+            bot, "오일 스프레이어", video_category="kitchen", return_detail=True
+        )
+        assert deal_a is None
+        assert len([c for c in calls_a if c[0] == "deeplink"]) == 2
+    finally:
+        await http3.aclose()
+
+    # Case 4: 이미 레퍼럴이 붙은 최근 딜이 있으면 deeplink 호출 0회로 즉시 채택
+    queued(
+        bot,
+        product_id="coupang:999001",
+        name="전동 청소솔 무선 브러시 레퍼럴완료",
+        shop="coupang",
+        price=21000,
+        url="https://www.coupang.com/vp/products/999001",
+        affiliate_url="https://link.coupang.com/a/bAlreadyRef",
+    )
+    calls_zero: list[tuple[str, str]] = []
+    budget4 = ApiBudget(10, reserve={"deeplink": 3}, caps={"deeplink": 7, "photo": 2, "reel": 3})
+    client4, http4 = _make_real_coupang_client({"전동 청소솔": []}, deeplink_map={}, budget=budget4, call_log=calls_zero)
+    bot.coupang = client4
+    bot.budget = budget4
+    try:
+        deal_z, reason_z = await reel_finder.match_product_and_referral(
+            bot, "전동 청소솔", video_category="cleaning", return_detail=True
+        )
+        assert deal_z is not None and reason_z == ""
+        assert deal_z["link_url"] == "https://link.coupang.com/a/bAlreadyRef"
+        assert len([c for c in calls_zero if c[0] == "deeplink"]) == 0
+    finally:
+        await http4.aclose()
+
+
+async def test_keyword_llm_only_called_while_search_budget_left_and_max_6_per_find(bot: DealBot) -> None:
+    """검수 ③: 검색어 LLM 은 검색 예산이 남은 영상에만 호출되고, 찾기 1회 최대 6회로 제한."""
+    # Case 1: 영상 10개 · 기본 per_find_cap=3 → 검색 3건 끝난 뒤 7개는 LLM 호출 0회 + waiting(대기)
+    llm_calls_1: list[str] = []
+
+    class CountingLLM:
+        def __init__(self, sink: list[str]) -> None:
+            self.sink = sink
+
+        async def ask(self, system: str, user: str, schema: dict[str, Any]) -> dict[str, Any]:
+            idx = len(self.sink) + 1
+            self.sink.append(user)
+            return {"keyword": f"실리콘 주방매트 {idx}", "category": "kitchen"}
+
+    search_calls_1: list[tuple[str, str]] = []
+    budget1 = ApiBudget(10, reserve={"deeplink": 3}, caps={"deeplink": 7, "photo": 2, "reel": 3})
+    search_map_1 = {
+        f"실리콘 주방매트 {i}": [
+            _cp_item(
+                product_id=5000 + i,
+                name=f"실리콘 주방매트 {i}형",
+                price=11900,
+                url=f"https://link.coupang.com/a/bMat{i}",
+                category="주방용품>주방잡화",
+            )
+        ]
+        for i in range(1, 11)
+    }
+    client1, http1 = _make_real_coupang_client(search_map_1, budget=budget1, call_log=search_calls_1)
+    bot.coupang = client1
+    bot.budget = budget1
+    try:
+        vids10 = [_video(f"llm_b_{i}", f"Viral Kitchen Find #{i} Must Have", score=95.0 - i) for i in range(10)]
+        res1 = await reel_finder.refresh_candidates(
+            bot,
+            youtube_fetch_fn=lambda: _async_val(vids10),
+            llm_asker=CountingLLM(llm_calls_1),
+        )
+        assert res1["added"] == 3
+        assert res1["waiting"] == 7
+        assert len(llm_calls_1) == 3  # 검색 예산 남은 3편에만 LLM 호출 (나머지 7편은 0회)
+        assert res1["search_budget"]["llm_used"] == 3
+        assert len([c for c in search_calls_1 if c[0] == "search"]) == 3
+    finally:
+        await http1.aclose()
+
+    # Case 2: 검색 예산이 충분(또는 캐시 적중)해도 LLM 호출은 찾기 1회 최대 6회
+    reel_finder.save_candidates(bot.db, [])
+    llm_calls_2: list[str] = []
+    budget2 = ApiBudget(30, reserve={"deeplink": 3}, caps={"deeplink": 7, "photo": 2, "reel": 20})
+    client2, http2 = _make_real_coupang_client(search_map_1, budget=budget2)
+    bot.coupang = client2
+    bot.budget = budget2
+    try:
+        vids10_b = [_video(f"llm_cap_{i}", f"Amazon Home Gadget #{i} Viral", score=95.0 - i) for i in range(10)]
+        res2 = await reel_finder.refresh_candidates(
+            bot,
+            youtube_fetch_fn=lambda: _async_val(vids10_b),
+            llm_asker=CountingLLM(llm_calls_2),
+            per_find_cap=10,
+            daily_cap=20,
+        )
+        assert len(llm_calls_2) == reel_finder.REEL_KW_LLM_PER_FIND_CAP == 6
+        assert res2["search_budget"]["llm_used"] == 6
+        assert res2["search_budget"]["llm_cap"] == 6
+        assert res2["waiting"] == 4  # 7~10번째는 LLM 상한으로 건너뛰어 waiting 저장
+    finally:
+        await http2.aclose()
+
+
+async def test_daily_8_cap_counts_failed_coupang_search_api_calls(bot: DealBot) -> None:
+    """검수 ④: 쿠팡 search API 를 실제로 부른 호출이면 실패(HTTP 500 등)해도 하루 8회·1회 상한에 센다."""
+    t0 = datetime(2026, 12, 13, 11, 0, tzinfo=UTC)
+    calls: list[tuple[str, str]] = []
+    budget = ApiBudget(20, reserve={"deeplink": 3}, caps={"deeplink": 7, "photo": 2, "reel": 10})
+    search_map: dict[str, Any] = {
+        "전동 청소솔": RuntimeError("coupang 500 error 1"),
+        "야채 다지기": RuntimeError("coupang 500 error 2"),
+        "오일 스프레이어": RuntimeError("coupang 500 error 3"),
+    }
+    client, http = _make_real_coupang_client(search_map, budget=budget, call_log=calls)
+    bot.coupang = client
+    bot.budget = budget
+    try:
+        # 3건 모두 HTTP 500 실패해도 daily_used == 3 으로 기록되어야 함
+        run_b = {"used": 0, "deeplink_used": 0, "llm_used": 0, "cache_hits": 0}
+        for kw in ("전동 청소솔", "야채 다지기", "오일 스프레이어"):
+            deal, reason = await reel_finder.match_product_and_referral(
+                bot, kw, run_budget=run_b, per_find_cap=5, daily_cap=8, now=t0, return_detail=True
+            )
+            assert deal is None and reason == "zero"
+        assert run_b["used"] == 3
+        assert reel_finder._daily_search_used(bot.db, now=t0) == 3
+
+        # 하루 누적 7회 상태에서 1회 실패하면 8/8 도달 → 다음 검색은 실제 API 호출 없이 budget 차단
+        bot.db.kv_set(reel_finder.KV_REEL_SEARCH_DAILY, json.dumps({"day": "2026-12-13", "used": 7}))
+        before = len(calls)
+        deal1, reason1 = await reel_finder.match_product_and_referral(
+            bot, "전동 청소솔", run_budget={"used": 0, "deeplink_used": 0, "llm_used": 0, "cache_hits": 0},
+            per_find_cap=5, daily_cap=8, now=t0, return_detail=True,
+        )
+        assert deal1 is None and reason1 == "zero"
+        assert len(calls) == before + 1
+        assert reel_finder._daily_search_used(bot.db, now=t0) == 8
+
+        deal2, reason2 = await reel_finder.match_product_and_referral(
+            bot, "야채 다지기", run_budget={"used": 0, "deeplink_used": 0, "llm_used": 0, "cache_hits": 0},
+            per_find_cap=5, daily_cap=8, now=t0, return_detail=True,
+        )
+        assert deal2 is None and reason2 == "budget"
+        assert len(calls) == before + 1  # 하루 8회 상한 도달 → 추가 API 호출 0
+    finally:
+        await http.aclose()
+
+
+def test_per_find_cap_aligned_with_hourly_reel_cap() -> None:
+    """검수 ⑤: REEL_SEARCH_PER_FIND_CAP <= CoupangConfig.reel_search_per_hour (둘 다 3)."""
+    from dealbot.config import CoupangConfig
+
+    cfg = CoupangConfig()
+    assert cfg.reel_search_per_hour == 3
+    assert reel_finder.REEL_SEARCH_PER_FIND_CAP == 3
+    assert reel_finder.REEL_SEARCH_PER_FIND_CAP <= cfg.reel_search_per_hour
+    assert reel_finder.REEL_DEEPLINK_PER_FIND_CAP == 2
+    assert reel_finder.REEL_KW_LLM_PER_FIND_CAP == 6

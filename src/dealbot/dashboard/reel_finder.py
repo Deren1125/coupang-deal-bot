@@ -61,7 +61,9 @@ KV_LAST_FIND_SUMMARY = "dealreel:last_find_summary"
 
 REEL_SEARCH_KIND = "reel"
 REEL_SEARCH_DAILY_CAP = 8
-REEL_SEARCH_PER_FIND_CAP = 4
+REEL_SEARCH_PER_FIND_CAP = 3  # 시간당 reel 상한(CoupangConfig.reel_search_per_hour=3) 이하로 맞춤
+REEL_DEEPLINK_PER_FIND_CAP = 2  # 찾기 1회당 coupang.deeplink 최대 2회 (본 발행 예약 몫 보호)
+REEL_KW_LLM_PER_FIND_CAP = 6  # 찾기 1회당 검색어 LLM 호출 최대 6회
 REEL_SEARCH_CACHE_TTL_SEC = 7 * 86400
 REEL_SEARCH_CACHE_MAX = 200
 REEL_KW_TASK = "reel_kw"
@@ -162,39 +164,61 @@ _VAGUE_KW_WORDS = {
     "신박템", "신박한", "필수템", "자취", "쿠팡", "신상", "아이템", "제품", "물건", "인기",
 }
 
-# 상품명·카테고리 기반 종류 판별 규칙 (구체 품목 우선)
+# 상품명 기반 구체(강한) 단서 — 모든 칸을 비교해 가장 길고 구체적인 단서가 이김 (순서 의존 금지)
+# '거치대·홀더·컵·선반'처럼 여러 칸에 걸치는 낱말은 아래 _CATEGORY_WEAK_CUES 로 분리.
 _CATEGORY_NAME_CUES: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("cleaning", ("청소솔", "청소기", "스팀다리미", "보풀제거기", "보풀 제거기", "돌돌이", "테이프클리너", "물걸레", "밀대", "스퀴지", "세탁망", "청소브러시", "청소 브러시", "세척솔")),
-    ("lighting", ("센서등", "무드등", "나이트라이트", "스탠드조명", "취침등", "랜턴", "조명등", "led등", "led 등", "전구")),
-    ("climate", ("선풍기", "가습기", "제습기", "온풍기", "히터", "공기청정기", "냉풍기", "넥밴드")),
-    ("tech", ("프린터", "라벨프린터", "라벨기", "보조배터리", "충전기", "맥세이프", "스마트플러그", "스마트 플러그", "키보드", "마우스", "이어폰", "스피커", "삼각대", "카메라", "어댑터", "멀티탭", "거치대", "허브", "ssd", "usb")),
-    ("bath", ("손세정기", "디스펜서", "샤워기", "샤워헤드", "칫솔", "치약", "면도기", "드라이기", "고데기", "비누받침", "욕실매트", "수건")),
-    ("kitchen", ("다지기", "채칼", "양념통", "오일스프레이", "오일 스프레이", "진공포장기", "진공 포장기", "믹서기", "블렌더", "텀블러", "보온병", "얼음틀", "수세미", "싱크대", "프라이팬", "냄비", "도마", "식칼", "주방가위", "밀폐용기", "식기건조대", "에어프라이어", "커피머신", "주전자", "컵")),
-    ("storage", ("정리함", "정리대", "수납함", "수납장", "선반", "행거", "옷걸이", "신발정리", "서랍정리", "트롤리", "바구니", "파우치", "선정리", "케이블홀더", "홀더")),
-    ("beauty", ("화장품", "선크림", "세럼", "로션", "스킨케어", "립스틱", "립밤", "마스크팩", "클렌징", "향수", "메이크업", "화장솜", "퍼프")),
+    ("cleaning", ("전동 청소솔", "청소솔", "청소기", "스팀다리미", "보풀제거기", "보풀 제거기", "돌돌이", "테이프클리너", "물걸레", "밀대", "스퀴지", "세탁망", "청소브러시", "청소 브러시", "세척솔")),
+    ("lighting", ("무선 센서등", "센서등", "무드등", "나이트라이트", "스탠드조명", "취침등", "랜턴", "조명등", "led등", "led 등", "전구")),
+    ("climate", ("넥밴드 선풍기", "선풍기", "가습기", "제습기", "온풍기", "히터", "공기청정기", "냉풍기", "넥밴드")),
+    ("tech", ("감열 라벨 프린터", "미니 포토 프린터", "라벨프린터", "프린터", "라벨기", "보조배터리", "무선충전기", "충전기", "맥세이프", "스마트플러그", "스마트 플러그", "키보드", "마우스", "이어폰", "스피커", "삼각대", "카메라", "어댑터", "멀티탭", "허브", "ssd", "usb")),
+    ("bath", ("자동 손세정기", "손세정기", "디스펜서", "샤워헤드", "샤워기", "칫솔", "치약", "면도기", "헤어드라이기", "헤어드라이어", "드라이기", "드라이어", "고데기", "비누받침", "욕실매트", "수건")),
+    ("kitchen", ("야채 다지기", "다지기", "채칼", "양념통", "오일스프레이", "오일 스프레이", "진공포장기", "진공 포장기", "믹서기", "블렌더", "텀블러", "보온병", "얼음틀", "수세미", "싱크대", "프라이팬", "냄비", "도마", "식칼", "주방가위", "밀폐용기", "식기건조대", "에어프라이어", "커피머신", "주전자", "국자")),
+    ("storage", ("데스크 정리함", "서랍 정리함", "신발 정리대", "선정리 홀더", "케이블홀더", "정리함", "정리대", "수납함", "수납장", "행거", "옷걸이", "신발정리", "서랍정리", "트롤리", "바구니", "선정리")),
+    ("beauty", ("화장품", "선크림", "세럼", "로션", "스킨케어", "립스틱", "립밤", "마스크팩", "클렌징", "향수", "메이크업", "화장솜", "퍼프", "헤어에센스", "헤어오일")),
     ("fashion", ("티셔츠", "맨투맨", "후드티", "원피스", "청바지", "슬랙스", "자켓", "패딩", "코트", "운동화", "스니커즈", "슬리퍼", "양말", "모자", "백팩", "지갑", "벨트")),
     ("food", ("샐러드", "닭가슴살", "원두", "과자", "라면", "음료", "초콜릿", "견과류", "영양제", "비타민", "프로틴", "간식", "식품", "김치", "소스")),
-    ("pet", ("강아지", "고양이", "사료", "캣타워", "배변패드", "반려동물", "리드줄", "애견")),
-    ("car", ("차량용", "자동차", "와이퍼", "세차", "블랙박스", "차량")),
+    ("pet", ("반려동물", "강아지", "고양이", "캣타워", "배변패드", "리드줄", "애견", "사료")),
+    ("car", ("차량용", "자동차", "블랙박스", "와이퍼", "세차", "차량")),
+)
+
+# 용도·공간을 못 박는 핵심 단서(다른 구체 단서보다 우선: 예 '차량용 휴대폰 거치대' → car, '싱크대 수세미 거치대' → kitchen)
+_DOMAIN_ANCHOR_CUES: dict[str, tuple[str, ...]] = {
+    "car": ("차량용", "자동차"),
+    "pet": ("반려동물", "강아지", "고양이", "애견"),
+    "kitchen": ("싱크대", "양념통", "수세미"),
+}
+
+# 여러 칸에 걸치는 약한 단서 (강한 단서·쿠팡 카테고리가 전혀 없을 때만 보조 판별)
+_CATEGORY_WEAK_CUES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("storage", ("거치대", "홀더", "선반", "파우치")),
+    ("kitchen", ("컵",)),
+    ("tech", ("휴대폰", "스마트폰", "핸드폰")),
 )
 
 _COUPANG_CAT_CUES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("pet", ("반려동물", "애견", "애묘")),
-    ("car", ("자동차용품", "차량")),
-    ("fashion", ("패션의류", "패션잡화", "신발", "여성의류", "남성의류")),
-    ("beauty", ("뷰티", "화장품", "스킨케어", "메이크업")),
-    ("food", ("식품", "음료", "신선식품", "가공식품", "건강식품")),
+    ("car", ("자동차용품", "차량용품", "차량")),
+    ("fashion", ("패션의류", "패션잡화", "여성의류", "남성의류", "신발")),
+    ("beauty", ("화장품", "스킨케어", "메이크업", "이미용가전", "헤어기기", "뷰티")),
+    ("food", ("신선식품", "가공식품", "건강식품", "식품", "음료")),
     ("kitchen", ("주방용품", "주방가전", "조리도구", "식기")),
     ("cleaning", ("청소용품", "세탁용품", "청소기")),
     ("lighting", ("조명", "스탠드")),
     ("climate", ("계절가전", "선풍기", "가습기", "난방")),
     ("bath", ("욕실용품", "구강", "헤어", "바디")),
-    ("storage", ("수납", "정리용품")),
+    ("storage", ("수납용품", "정리용품", "수납")),
     ("tech", ("가전디지털", "컴퓨터", "휴대폰", "모바일", "디지털", "프린터")),
 )
 
-_KITCHEN_STORAGE_BRIDGE = ("양념", "싱크대", "수세미", "주방", "식기", "선반", "거치대", "정리", "보관")
-_CLEANING_BATH_BRIDGE = ("청소", "솔", "브러시", "스퀴지", "밀대", "걸레", "세척")
+# 실무상 경계가 겹치는 상품 종류 짝 (예: 주방 정리↔수납↔청소, 뷰티↔욕실/이미용, 차량↔전자 거치대)
+_COMPATIBLE_CATEGORY_PAIRS: frozenset[frozenset[str]] = frozenset({
+    frozenset({"kitchen", "storage"}),
+    frozenset({"kitchen", "cleaning"}),
+    frozenset({"storage", "cleaning"}),
+    frozenset({"beauty", "bath"}),
+    frozenset({"tech", "car"}),
+    frozenset({"cleaning", "bath"}),
+})
 
 _KW_LLM_SYSTEM = (
     "너는 쇼츠 제품 영상을 보고 한국 쿠팡에서 똑같은 상품을 찾을 검색어를 뽑는 분류기다.\n"
@@ -283,22 +307,53 @@ def _is_vague_keyword(kw: str) -> bool:
     return all(t in _VAGUE_KW_WORDS or len(t) <= 1 for t in toks)
 
 
-def classify_product_category(name: str, category_name: str = "") -> str:
-    """상품명과 쿠팡 categoryName 으로 표준 상품 종류(PRODUCT_CATEGORIES)를 판별한다."""
-    n_low = re.sub(r"\s+", " ", str(name or "")).strip().lower()
-    n_compact = n_low.replace(" ", "")
-    for cat, cues in _CATEGORY_NAME_CUES:
+def _best_cue_match(
+    text: str,
+    cue_table: tuple[tuple[str, tuple[str, ...]], ...],
+    *,
+    anchors: dict[str, tuple[str, ...]] | None = None,
+) -> str:
+    """모든 칸의 단서를 비교해 가장 길고 구체적인 단서(용도 앵커 > 최장 매치 길이 > 누적 길이)를 고른다."""
+    low = re.sub(r"\s+", " ", str(text or "")).strip().lower()
+    if not low:
+        return ""
+    compact = low.replace(" ", "")
+    best_cat = ""
+    best_score: tuple[int, int, int] = (0, 0, 0)
+    for cat, cues in cue_table:
+        max_len = 0
+        total_len = 0
+        has_anchor = 0
+        cat_anchors = {a.lower().replace(" ", "") for a in (anchors or {}).get(cat, ())}
         for cue in cues:
             c_low = cue.lower()
-            if c_low in n_low or c_low.replace(" ", "") in n_compact:
-                return cat
-    c_low = re.sub(r"\s+", " ", str(category_name or "")).strip().lower()
-    if c_low:
-        for cat, cues in _COUPANG_CAT_CUES:
-            for cue in cues:
-                if cue in c_low:
-                    return cat
-    return "other"
+            c_comp = c_low.replace(" ", "")
+            if c_low in low or c_comp in compact:
+                clen = len(c_comp)
+                if clen > max_len:
+                    max_len = clen
+                total_len += clen
+                if c_comp in cat_anchors:
+                    has_anchor = 1
+        if max_len > 0:
+            score = (has_anchor, max_len, total_len)
+            if score > best_score:
+                best_score = score
+                best_cat = cat
+    return best_cat
+
+
+def classify_product_category(name: str, category_name: str = "") -> str:
+    """상품명과 쿠팡 categoryName 으로 표준 상품 종류(PRODUCT_CATEGORIES)를 판별한다.
+    강한 구체 단서(전 칸 최장·앵커 우선) > 쿠팡 카테고리명(전 칸 최장) > 약한 다의 단서 순."""
+    strong = _best_cue_match(name, _CATEGORY_NAME_CUES, anchors=_DOMAIN_ANCHOR_CUES)
+    if strong:
+        return strong
+    from_cat = _best_cue_match(category_name, _COUPANG_CAT_CUES)
+    if from_cat:
+        return from_cat
+    weak = _best_cue_match(name, _CATEGORY_WEAK_CUES)
+    return weak or "other"
 
 
 def categories_compatible(
@@ -320,13 +375,11 @@ def categories_compatible(
         return True
     if p_cat == v_cat:
         return True
-    p_low = str(product_name or "").lower()
-    if {v_cat, p_cat} == {"kitchen", "storage"} and any(w in p_low for w in _KITCHEN_STORAGE_BRIDGE):
-        return True
-    if {v_cat, p_cat} == {"cleaning", "bath"} and any(w in p_low for w in _CLEANING_BATH_BRIDGE):
+    if frozenset({v_cat, p_cat}) in _COMPATIBLE_CATEGORY_PAIRS:
         return True
     if p_cat == "other":
         # 상품 종류를 못 잡았을 때는 검색어 핵심 한국어 토큰이 하나라도 상품명에 들어야 허용
+        p_low = str(product_name or "").lower()
         kw_toks = [t for t in re.findall(r"[가-힣a-zA-Z0-9]{2,}", str(video_kw or "").lower()) if t not in _VAGUE_KW_WORDS]
         return any(t in p_low for t in kw_toks) if kw_toks else True
     return False
@@ -348,7 +401,12 @@ def extract_product_info_rule(title: str, description: str = "") -> tuple[str, s
         kw = " ".join(ko_tokens[:4])
         if not _is_vague_keyword(kw):
             return kw, classify_product_category(kw)
-    en_stop = {"the", "and", "for", "with", "this", "that", "from", "best", "top", "kitchen", "gadget", "gadgets", "home", "finds", "useful", "cool", "tech"}
+    en_stop = {
+        "the", "and", "for", "with", "this", "that", "from", "best", "top",
+        "kitchen", "gadget", "gadgets", "home", "find", "finds", "useful", "cool", "tech",
+        "amazon", "tiktok", "viral", "must", "have", "made", "buy", "review",
+        "hack", "hacks", "short", "shorts", "product", "products", "item", "items",
+    }
     en_tokens = [w for w in re.findall(r"[A-Za-z0-9]{3,18}", cleaned) if w.lower() not in en_stop]
     kw = " ".join(en_tokens[:4])
     return (kw, "other") if kw else ("", "other")
@@ -395,10 +453,14 @@ async def extract_product_query_and_category(
     db: Any = None,
     video_id: str = "",
     llm_asker: Any = None,
+    allow_llm: bool = True,
+    run_budget: dict[str, int] | None = None,
+    llm_per_find_cap: int = REEL_KW_LLM_PER_FIND_CAP,
     now: datetime | None = None,
 ) -> tuple[str, str]:
     """기존 llm_router(api_credit/JsonAsker 가벼운 모델)로 '영상 제목·설명 → 한국 쿠팡 검색어 1개 + 상품 종류'.
-    실패하거나 AI 미설정 시 규칙 기반 매핑(extract_product_info_rule)으로 안전 폴백."""
+    - allow_llm=False 이거나 찾기 1회 LLM 상한(기본 6회)을 넘기면 LLM 을 부르지 않고 규칙 폴백.
+    - 실패하거나 AI 미설정 시 규칙 기반 매핑(extract_product_info_rule)으로 안전 폴백."""
     t = str(title or "").strip()
     d = str(description or "").strip()[:240]
     if not t and not d:
@@ -414,37 +476,47 @@ async def extract_product_query_and_category(
         if ckw and not _is_vague_keyword(ckw) and ccat in PRODUCT_CATEGORIES:
             return ckw, ccat
 
+    llm_used = int((run_budget or {}).get("llm_used", 0))
+    can_call_llm = allow_llm and (llm_per_find_cap <= 0 or llm_used < llm_per_find_cap)
+
     user_msg = f"영상 제목: {t}\n영상 설명: {d or '(없음)'}"
     res: dict[str, Any] | None = None
-    try:
-        if llm_asker is not None:
-            res = await llm_asker.ask(_KW_LLM_SYSTEM, user_msg, _KW_LLM_SCHEMA)
-        else:
-            prov = api_credit.provider(REEL_KW_TASK)
-            if prov == "gemini" and api_credit.gemini_allow(REEL_KW_TASK)[0]:
-                res = await api_credit.ask_gemini(REEL_KW_TASK, _KW_LLM_SYSTEM, user_msg, _KW_LLM_SCHEMA, timeout=15)
+    if can_call_llm:
+        try:
+            if llm_asker is not None:
+                if run_budget is not None:
+                    run_budget["llm_used"] = llm_used + 1
+                res = await llm_asker.ask(_KW_LLM_SYSTEM, user_msg, _KW_LLM_SCHEMA)
             else:
-                asker = JsonAsker(
-                    None,
-                    cli_model="haiku",
-                    timeout=15,
-                    effort="low",
-                    max_tokens=256,
-                    task=REEL_KW_TASK,
-                    posted=False,
-                )
-                if asker.configured or (prov in ("api", "gemini") and api_credit.allow(REEL_KW_TASK)[0]):
-                    if asker.configured:
-                        res = await asker.ask(_KW_LLM_SYSTEM, user_msg, _KW_LLM_SCHEMA)
-                    else:
-                        model = api_credit.api_model("haiku", posted=False)
-                        res = await api_credit.ask(
-                            REEL_KW_TASK, model, _KW_LLM_SYSTEM, user_msg,
-                            schema=_KW_LLM_SCHEMA, effort="low", max_tokens=256, timeout=15,
-                        )
-    except (LLMError, api_credit.ApiError, Exception) as exc:  # noqa: BLE001
-        log.warning("reel_finder: keyword LLM fallback to rule (%s): %s", type(exc).__name__, str(exc)[:120])
-        res = None
+                prov = api_credit.provider(REEL_KW_TASK)
+                if prov == "gemini" and api_credit.gemini_allow(REEL_KW_TASK)[0]:
+                    if run_budget is not None:
+                        run_budget["llm_used"] = llm_used + 1
+                    res = await api_credit.ask_gemini(REEL_KW_TASK, _KW_LLM_SYSTEM, user_msg, _KW_LLM_SCHEMA, timeout=15)
+                else:
+                    asker = JsonAsker(
+                        None,
+                        cli_model="haiku",
+                        timeout=15,
+                        effort="low",
+                        max_tokens=256,
+                        task=REEL_KW_TASK,
+                        posted=False,
+                    )
+                    if asker.configured or (prov in ("api", "gemini") and api_credit.allow(REEL_KW_TASK)[0]):
+                        if run_budget is not None:
+                            run_budget["llm_used"] = llm_used + 1
+                        if asker.configured:
+                            res = await asker.ask(_KW_LLM_SYSTEM, user_msg, _KW_LLM_SCHEMA)
+                        else:
+                            model = api_credit.api_model("haiku", posted=False)
+                            res = await api_credit.ask(
+                                REEL_KW_TASK, model, _KW_LLM_SYSTEM, user_msg,
+                                schema=_KW_LLM_SCHEMA, effort="low", max_tokens=256, timeout=15,
+                            )
+        except (LLMError, api_credit.ApiError, Exception) as exc:  # noqa: BLE001
+            log.warning("reel_finder: keyword LLM fallback to rule (%s): %s", type(exc).__name__, str(exc)[:120])
+            res = None
 
     if isinstance(res, dict):
         kw = re.sub(r"\s+", " ", str(res.get("keyword") or "")).strip()[:32]
@@ -766,13 +838,15 @@ async def match_product_and_referral(
     run_budget: dict[str, int] | None = None,
     per_find_cap: int = REEL_SEARCH_PER_FIND_CAP,
     daily_cap: int = REEL_SEARCH_DAILY_CAP,
+    deeplink_per_find_cap: int = REEL_DEEPLINK_PER_FIND_CAP,
     now: datetime | None = None,
     return_detail: bool = False,
 ) -> Any:
     """키워드로 쿠팡(파트너스 API)·토스·링크프라이스 상품을 찾고 주인 레퍼럴 링크를 붙인다.
 
     - 쿠팡 search 응답 dict 목록은 parse_api_product(raw, "reel") 로 Product 변환.
-    - 릴스 검색은 kind="reel" 별도 예산 · 하루 8회 상한 · 1회 찾기 상한 · 결과 kv 7일 캐시.
+    - 릴스 검색은 kind="reel" 별도 예산 · 하루 8회 상한(실제 API 호출은 실패해도 셈) · 1회 찾기 상한 · 결과 kv 7일 캐시.
+    - coupang.deeplink 는 A·B갈래 합쳐 찾기 1회 최대 2회(성공 시 즉시 중단)로 본 발행 예약 몫을 보호.
     - 영상 상품 종류와 연결 상품 종류가 다르면 제외(mismatch).
     - B갈래(최근 딜 DB) 쿠팡 딜도 coupang.deeplink 로 레퍼럴 변환.
     - return_detail=True 면 (deal_or_none, drop_reason) 반환 (budget|zero|price|referral|mismatch|"").
@@ -787,21 +861,53 @@ async def match_product_and_referral(
 
     db = getattr(bot, "db", None)
     tz_name = str(getattr(getattr(getattr(bot, "settings", None), "app", None), "timezone", None) or "Asia/Seoul")
+    budget_state = run_budget if run_budget is not None else {
+        "used": 0,
+        "deeplink_used": 0,
+        "llm_used": 0,
+        "cache_hits": 0,
+    }
 
     saw_budget = False
     saw_price = False
     saw_mismatch = False
     saw_referral = False
+    coupang = getattr(bot, "coupang", None)
+
+    async def _try_coupang_deeplink(src_url: str, branch_label: str) -> tuple[str, bool, bool]:
+        """찾기 1회 상한(기본 2회) 안에서만 coupang.deeplink 를 호출한다. (url, ok_ref, hit_budget)"""
+        if coupang is None or not hasattr(coupang, "deeplink") or not src_url:
+            return "", False, False
+        dl_used = int(budget_state.get("deeplink_used", 0))
+        if deeplink_per_find_cap > 0 and dl_used >= deeplink_per_find_cap:
+            return "", False, True
+        local_limited = False
+        try:
+            dl = await coupang.deeplink([src_url])
+            if dl and getattr(dl[0], "shorten_url", ""):
+                cand_url = str(dl[0].shorten_url).strip()
+                ok_r, _ = ig_dm.check_owner_referral(cand_url, shop="coupang", mall="쿠팡")
+                if ok_r:
+                    return cand_url, True, False
+            return "", False, False
+        except CoupangRateLimited as exc:
+            local_limited = True
+            log.warning("reel_finder: %s coupang deeplink rate-limited (%s): %s", branch_label, src_url, exc)
+            return "", False, True
+        except Exception as exc:  # noqa: BLE001
+            log.warning("reel_finder: %s coupang deeplink failed (%s): %s", branch_label, src_url, exc)
+            return "", False, False
+        finally:
+            if not local_limited:
+                budget_state["deeplink_used"] = int(budget_state.get("deeplink_used", 0)) + 1
 
     # A) 쿠팡 파트너스 공식 검색(kind="reel", 7일 kv 캐시, 하루 8회/1회 상한) + parse_api_product + 딥링크
-    coupang = getattr(bot, "coupang", None)
     if coupang is not None and hasattr(coupang, "search"):
         raw_items = _get_cached_search(db, kw, now=now)
         if raw_items is not None:
-            if run_budget is not None:
-                run_budget["cache_hits"] = int(run_budget.get("cache_hits", 0)) + 1
+            budget_state["cache_hits"] = int(budget_state.get("cache_hits", 0)) + 1
         else:
-            run_used = int((run_budget or {}).get("used", 0))
+            run_used = int(budget_state.get("used", 0))
             day_used = _daily_search_used(db, tz_name=tz_name, now=now)
             cp_budget = getattr(coupang, "budget", None) or getattr(bot, "budget", None)
             if per_find_cap > 0 and run_used >= per_find_cap:
@@ -819,22 +925,26 @@ async def match_product_and_referral(
                     search_kw["kind"] = REEL_SEARCH_KIND
                 if _search_accepts_kw(coupang.search, "attempts"):
                     search_kw["attempts"] = 1
+                local_rate_limited = False
                 try:
                     raw_res = await coupang.search(kw, **search_kw)
                     raw_items = list(raw_res or [])
-                    _inc_daily_search(db, tz_name=tz_name, now=now)
-                    if run_budget is not None:
-                        run_budget["used"] = run_used + 1
                     dict_items = [x for x in raw_items if isinstance(x, dict)]
                     if dict_items or not raw_items:
                         _set_cached_search(db, kw, dict_items, now=now)
                 except CoupangRateLimited as exc:
+                    local_rate_limited = True
                     log.warning("reel_finder: coupang search rate-limited (%s): %s", kw, exc)
                     saw_budget = True
                     raw_items = []
                 except Exception as exc:  # noqa: BLE001
                     log.warning("reel_finder: coupang search failed (%s): %s", kw, exc)
                     raw_items = []
+                finally:
+                    # 실제 쿠팡 API 를 부른 호출이면 실패(500·429·네트워크 오류)해도 하루 8회·1회 상한에 센다
+                    if not local_rate_limited:
+                        _inc_daily_search(db, tz_name=tz_name, now=now)
+                        budget_state["used"] = int(budget_state.get("used", 0)) + 1
 
         for raw in raw_items or []:
             if isinstance(raw, Product):
@@ -862,23 +972,15 @@ async def match_product_and_referral(
 
             ref_url = str(getattr(p, "affiliate_url", "") or "").strip()
             ok_ref, _ = ig_dm.check_owner_referral(ref_url, shop="coupang", mall="쿠팡")
-            dl_rate_limited = False
-            if not ok_ref and hasattr(coupang, "deeplink") and getattr(p, "url", ""):
-                try:
-                    dl = await coupang.deeplink([p.url])
-                    if dl and getattr(dl[0], "shorten_url", ""):
-                        ref_url = str(dl[0].shorten_url).strip()
-                        ok_ref, _ = ig_dm.check_owner_referral(ref_url, shop="coupang", mall="쿠팡")
-                except CoupangRateLimited as exc:
-                    log.warning("reel_finder: coupang deeplink rate-limited (%s): %s", p.url, exc)
+            dl_hit_budget = False
+            if not ok_ref and getattr(p, "url", ""):
+                cand_url, ok_ref, dl_hit_budget = await _try_coupang_deeplink(str(p.url), "A-branch")
+                if ok_ref:
+                    ref_url = cand_url
+                elif dl_hit_budget:
                     saw_budget = True
-                    dl_rate_limited = True
-                    ok_ref = False
-                except Exception as exc:  # noqa: BLE001
-                    log.warning("reel_finder: coupang deeplink failed (%s): %s", p.url, exc)
-                    ok_ref = False
             if not ok_ref:
-                if not dl_rate_limited:
+                if not dl_hit_budget:
                     saw_referral = True
                 continue
 
@@ -907,12 +1009,13 @@ async def match_product_and_referral(
             return (deal_obj, "") if return_detail else deal_obj
 
     # B) 봇 DB 최근 딜 중 쿠팡·토스·링크프라이스(네이버 제외) 키워드 매칭 + 레퍼럴 확인/변환
+    # 이미 레퍼럴이 있는 딜을 우선 채택(deeplink 0회)하고, 변환 필요 시 상한(최대 2회) 안에서 첫 성공 즉시 멈춤.
     from dealbot.dashboard.dealreel import list_selectable_deals
 
     tokens = [t.lower() for t in re.findall(r"[가-힣a-zA-Z0-9]{2,}", kw)]
     lp_provider = (getattr(getattr(bot, "link_router", None), "providers", None) or {}).get("linkprice")
     reg_shops = getattr(bot, "registry", None)
-    best: tuple[int, dict[str, Any]] | None = None
+    b_candidates: list[tuple[int, int, dict[str, Any], str, str, str, bool, str]] = []
 
     for d in list_selectable_deals(bot, limit=50):
         shop = str(d.get("shop") or "").lower()
@@ -930,30 +1033,28 @@ async def match_product_and_referral(
         if not categories_compatible(eff_cat, title, str(d.get("category") or ""), video_kw=kw):
             saw_mismatch = True
             continue
-
         link_url = str(d.get("link_url") or "").strip()
         ok_ref, prov = ig_dm.check_owner_referral(link_url, shop=shop, mall=mall)
-        dl_rate_limited = False
+        b_candidates.append((1 if ok_ref else 0, hits, d, shop, mall, link_url, ok_ref, prov))
 
-        # B갈래 쿠팡 딜도 레퍼럴이 없으면 coupang.deeplink 로 변환 시도
-        if not ok_ref and shop == "coupang" and coupang is not None and hasattr(coupang, "deeplink"):
+    b_candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
+
+    for _has_ref, _hits, d, shop, mall, link_url, ok_ref, prov in b_candidates:
+        if ok_ref:
+            matched = {**d, "link_url": link_url, "referral_provider": prov, "topic_kind": topic_kind}
+            return (matched, "") if return_detail else matched
+
+        dl_hit_budget = False
+        # B갈래 쿠팡 딜도 레퍼럴이 없으면 coupang.deeplink 로 변환 시도 (1회 상한 2회 · 첫 성공 즉시 반환)
+        if shop == "coupang" and coupang is not None and hasattr(coupang, "deeplink"):
             cp_src = _coupang_product_url(link_url, str(d.get("product_id") or ""))
             if cp_src:
-                try:
-                    dl = await coupang.deeplink([cp_src])
-                    if dl and getattr(dl[0], "shorten_url", ""):
-                        cand_url = str(dl[0].shorten_url).strip()
-                        ok_ref, prov = ig_dm.check_owner_referral(cand_url, shop="coupang", mall="쿠팡")
-                        if ok_ref:
-                            link_url = cand_url
-                except CoupangRateLimited as exc:
-                    log.warning("reel_finder: B-branch coupang deeplink rate-limited (%s): %s", cp_src, exc)
+                cand_url, ok_ref, dl_hit_budget = await _try_coupang_deeplink(cp_src, "B-branch")
+                if ok_ref:
+                    link_url = cand_url
+                    prov = "coupang"
+                elif dl_hit_budget:
                     saw_budget = True
-                    dl_rate_limited = True
-                    ok_ref = False
-                except Exception as exc:  # noqa: BLE001
-                    log.warning("reel_finder: B-branch coupang deeplink failed (%s): %s", cp_src, exc)
-                    ok_ref = False
 
         if not ok_ref and lp_provider is not None and reg_shops is not None:
             s_obj = reg_shops.get(shop)
@@ -967,15 +1068,11 @@ async def match_product_and_referral(
                     log.warning("reel_finder: linkprice convert failed (%s): %s", shop, exc)
                     ok_ref = False
         if not ok_ref:
-            if not dl_rate_limited:
+            if not dl_hit_budget:
                 saw_referral = True
             continue
         matched = {**d, "link_url": link_url, "referral_provider": prov, "topic_kind": topic_kind}
-        if best is None or hits > best[0]:
-            best = (hits, matched)
-
-    if best is not None:
-        return (best[1], "") if return_detail else best[1]
+        return (matched, "") if return_detail else matched
 
     if saw_referral:
         reason = "referral"
@@ -1300,6 +1397,66 @@ def load_last_find_summary(db: Any) -> dict[str, Any] | None:
     return doc if isinstance(doc, dict) else None
 
 
+def _has_search_budget_left(
+    bot: Any,
+    run_budget: dict[str, int],
+    *,
+    per_find_cap: int,
+    daily_cap: int,
+    tz_name: str,
+    now: datetime | None,
+) -> bool:
+    """이번 찾기에서 실제로 쿠팡 검색 API 를 더 부를 예산이 남았는지 확인한다."""
+    coupang = getattr(bot, "coupang", None)
+    if coupang is None or not hasattr(coupang, "search"):
+        return True
+    if per_find_cap > 0 and int(run_budget.get("used", 0)) >= per_find_cap:
+        return False
+    if daily_cap > 0 and _daily_search_used(getattr(bot, "db", None), tz_name=tz_name, now=now) >= daily_cap:
+        return False
+    cp_budget = getattr(coupang, "budget", None) or getattr(bot, "budget", None)
+    if cp_budget is not None and hasattr(cp_budget, "available") and not cp_budget.available(REEL_SEARCH_KIND):
+        return False
+    return True
+
+
+def _waiting_candidate_entry(
+    v: dict[str, Any],
+    *,
+    vid: str,
+    title_s: str,
+    desc_s: str,
+    kw: str,
+    video_cat: str,
+    now_iso: str,
+) -> dict[str, Any]:
+    return {
+        "id": str(v.get("id") or f"rc_{secrets.token_hex(5)}"),
+        "video_id": vid,
+        "platform": str(v.get("platform") or "youtube"),
+        "title": title_s[:100],
+        "description": desc_s[:240],
+        "channel_title": str(v.get("channel_title") or "")[:60],
+        "source_credit": str(v.get("source_credit") or v.get("channel_title") or "")[:40],
+        "thumbnail_url": str(v.get("thumbnail_url") or ""),
+        "source_url": str(v.get("source_url") or ""),
+        "views": int(v.get("views") or 0),
+        "likes": int(v.get("likes") or 0),
+        "comments": int(v.get("comments") or 0),
+        "days_old": float(v.get("days_old") or 0),
+        "region": str(v.get("region") or "global"),
+        "score": float(v.get("score") or 0),
+        "duration_sec": float(v.get("duration_sec") or 15.0),
+        "keyword": kw,
+        "video_category": video_cat,
+        "deal": None,
+        "has_referral": False,
+        "status": "waiting",
+        "created_at": str(v.get("created_at") or now_iso),
+        "note": "검색 예산 대기 — 다음 찾기 때 자동 연결",
+    }
+
+
 async def _call_matcher(
     matcher: Callable[..., Any],
     bot: Any,
@@ -1309,19 +1466,21 @@ async def _call_matcher(
     run_budget: dict[str, int],
     per_find_cap: int,
     daily_cap: int,
+    deeplink_per_find_cap: int,
     now: datetime | None,
 ) -> tuple[dict[str, Any] | None, str]:
     if matcher is match_product_and_referral or _search_accepts_kw(matcher, "return_detail"):
-        res = await matcher(
-            bot,
-            kw,
-            video_category=video_category,
-            run_budget=run_budget,
-            per_find_cap=per_find_cap,
-            daily_cap=daily_cap,
-            now=now,
-            return_detail=True,
-        )
+        call_kw: dict[str, Any] = {
+            "video_category": video_category,
+            "run_budget": run_budget,
+            "per_find_cap": per_find_cap,
+            "daily_cap": daily_cap,
+            "now": now,
+            "return_detail": True,
+        }
+        if matcher is match_product_and_referral or _search_accepts_kw(matcher, "deeplink_per_find_cap"):
+            call_kw["deeplink_per_find_cap"] = deeplink_per_find_cap
+        res = await matcher(bot, kw, **call_kw)
     else:
         res = await matcher(bot, kw)
     if isinstance(res, tuple) and len(res) == 2:
@@ -1341,9 +1500,12 @@ async def refresh_candidates(
     reported_sources: dict[str, Any] | None = None,
     per_find_cap: int = REEL_SEARCH_PER_FIND_CAP,
     daily_cap: int = REEL_SEARCH_DAILY_CAP,
+    deeplink_per_find_cap: int = REEL_DEEPLINK_PER_FIND_CAP,
+    llm_per_find_cap: int = REEL_KW_LLM_PER_FIND_CAP,
     now: datetime | None = None,
 ) -> dict[str, Any]:
-    """유튜브 공식 API 후보 탐색 → 경량 LLM 검색어+종류 → 쿠팡(kind='reel', 하루8회·7일캐시)/DB 매칭 →
+    """유튜브 공식 API 후보 탐색 → 경량 LLM 검색어+종류(검색 예산 남은 영상만 · 최대 6회) →
+    쿠팡(kind='reel', 하루8회·1회3회·7일캐시)/DB 매칭(딥링크 최대 2회) →
     예산 초과 후보는 'waiting'(대기), 나머지는 탈락 이유 5종(예산·0건·가격·레퍼럴·불일치)으로 집계."""
     from dealbot.dashboard.dealreel import credit_key
 
@@ -1363,7 +1525,7 @@ async def refresh_candidates(
     drop_reasons: dict[str, int] = {k: 0 for k in DROP_REASON_ORDER}
     dropped_no_ref = 0
     dropped_reported = 0
-    run_budget: dict[str, int] = {"used": 0, "cache_hits": 0}
+    run_budget: dict[str, int] = {"used": 0, "deeplink_used": 0, "llm_used": 0, "cache_hits": 0}
     now_dt = now or datetime.now(UTC)
     now_iso = now_dt.isoformat(timespec="seconds")
     tz_name = str(getattr(getattr(getattr(bot, "settings", None), "app", None), "timezone", None) or "Asia/Seoul")
@@ -1394,6 +1556,19 @@ async def refresh_candidates(
         preset_kw = str(v.get("keyword") or "").strip()
         preset_cat = str(v.get("video_category") or "").strip().lower()
 
+        # 검색어 LLM 은 이번 찾기에서 실제로 검색할 예산이 남아 있고, 1회 최대 6회 상한 안일 때만 호출
+        has_search_budget = _has_search_budget_left(
+            bot,
+            run_budget,
+            per_find_cap=per_find_cap,
+            daily_cap=daily_cap,
+            tz_name=tz_name,
+            now=now_dt,
+        )
+        allow_llm_now = has_search_budget and (
+            llm_per_find_cap <= 0 or int(run_budget.get("llm_used", 0)) < llm_per_find_cap
+        )
+
         if preset_kw and is_resumed and not _is_vague_keyword(preset_kw):
             kw = preset_kw
             video_cat = preset_cat if preset_cat in PRODUCT_CATEGORIES else classify_product_category(kw)
@@ -1404,6 +1579,9 @@ async def refresh_candidates(
                 db=bot.db,
                 video_id=vid,
                 llm_asker=llm_asker,
+                allow_llm=allow_llm_now,
+                run_budget=run_budget,
+                llm_per_find_cap=llm_per_find_cap,
                 now=now_dt,
             )
             if llm_kw and not _is_vague_keyword(llm_kw):
@@ -1415,8 +1593,24 @@ async def refresh_candidates(
                 kw, video_cat = "", "other"
 
         if not kw:
-            drop_reasons["zero"] += 1
-            dropped_no_ref += 1
+            if not allow_llm_now:
+                # 검색/LLM 예산이 다 차서 LLM 추출을 건너뛴 영상은 버리지 않고 '대기(waiting)'로 저장
+                drop_reasons["budget"] += 1
+                still_waiting.append(
+                    _waiting_candidate_entry(
+                        v,
+                        vid=vid,
+                        title_s=title_s,
+                        desc_s=desc_s,
+                        kw="",
+                        video_cat="other",
+                        now_iso=now_iso,
+                    )
+                )
+                seen_vids.add(vid)
+            else:
+                drop_reasons["zero"] += 1
+                dropped_no_ref += 1
             continue
 
         deal, reason = await _call_matcher(
@@ -1427,6 +1621,7 @@ async def refresh_candidates(
             run_budget=run_budget,
             per_find_cap=per_find_cap,
             daily_cap=daily_cap,
+            deeplink_per_find_cap=deeplink_per_find_cap,
             now=now_dt,
         )
 
@@ -1435,31 +1630,17 @@ async def refresh_candidates(
             drop_reasons[rkey] += 1
             if rkey == "budget":
                 # 예산 초과 후보는 버리지 않고 '대기(waiting)'로 저장해 다음 찾기 때 이어서 연결
-                still_waiting.append({
-                    "id": str(v.get("id") or f"rc_{secrets.token_hex(5)}"),
-                    "video_id": vid,
-                    "platform": str(v.get("platform") or "youtube"),
-                    "title": title_s[:100],
-                    "description": desc_s[:240],
-                    "channel_title": str(v.get("channel_title") or "")[:60],
-                    "source_credit": str(v.get("source_credit") or v.get("channel_title") or "")[:40],
-                    "thumbnail_url": str(v.get("thumbnail_url") or ""),
-                    "source_url": str(v.get("source_url") or ""),
-                    "views": int(v.get("views") or 0),
-                    "likes": int(v.get("likes") or 0),
-                    "comments": int(v.get("comments") or 0),
-                    "days_old": float(v.get("days_old") or 0),
-                    "region": str(v.get("region") or "global"),
-                    "score": float(v.get("score") or 0),
-                    "duration_sec": float(v.get("duration_sec") or 15.0),
-                    "keyword": kw,
-                    "video_category": video_cat,
-                    "deal": None,
-                    "has_referral": False,
-                    "status": "waiting",
-                    "created_at": str(v.get("created_at") or now_iso),
-                    "note": "검색 예산 대기 — 다음 찾기 때 자동 연결",
-                })
+                still_waiting.append(
+                    _waiting_candidate_entry(
+                        v,
+                        vid=vid,
+                        title_s=title_s,
+                        desc_s=desc_s,
+                        kw=kw,
+                        video_cat=video_cat,
+                        now_iso=now_iso,
+                    )
+                )
                 seen_vids.add(vid)
             else:
                 dropped_no_ref += 1
@@ -1534,6 +1715,10 @@ async def refresh_candidates(
             "daily_cap": daily_cap,
             "run_used": run_budget["used"],
             "run_cap": per_find_cap,
+            "deeplink_used": run_budget["deeplink_used"],
+            "deeplink_cap": deeplink_per_find_cap,
+            "llm_used": run_budget["llm_used"],
+            "llm_cap": llm_per_find_cap,
             "cache_hits": run_budget["cache_hits"],
         },
     }
