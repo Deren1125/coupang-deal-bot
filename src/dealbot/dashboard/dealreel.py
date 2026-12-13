@@ -379,6 +379,7 @@ def list_selectable_deals(bot: Any, *, limit: int = 30, only_referral: bool = Fa
             "discount_pct": max(0, min(99, pct)),
             "mall": mall,
             "shop": str(p.shop or ""),
+            "category": str(p.category or ""),
             "disclosure": _disclosure_for_mall(str(p.shop or ""), mall),
             "image_url": str(p.image_url or ""),
             "link_id": f"q{int(r['id'])}",
@@ -875,10 +876,12 @@ class DealReelDesk:
             "published": sum(1 for r in reels if r.get("status") == "published"),
             "reported": sum(1 for r in reels if r.get("status") in ("reported", "deleted")),
             "candidates": sum(1 for c in candidates if c.get("status") == "pending"),
+            "waiting": sum(1 for c in candidates if c.get("status") == "waiting"),
         }
         ig = getattr(self.bot, "instagram", None)
         ig_ready = bool(ig is not None and getattr(ig, "enabled", False))
         summary_line = reel_finder.evening_reel_summary_line(self.bot.db, tz_name=self.bot.settings.app.timezone)
+        last_find = reel_finder.load_last_find_summary(self.bot.db)
         share_notice = ""
         raw_notice = self.bot.db.kv_get(KV_SHARE_NOTICE)
         if raw_notice:
@@ -895,6 +898,7 @@ class DealReelDesk:
             "reported_sources": list(reported.values()),
             "counts": counts,
             "today_summary": summary_line,
+            "last_find_summary": last_find,
             "last_share_notice": share_notice,
             "shorts_ready": bool(_shorts_base_url() and _shorts_api_token()),
             "ig_ready": ig_ready,

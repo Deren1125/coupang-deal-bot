@@ -24,12 +24,14 @@
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 import logging
 import math
 import os
 import re
 import secrets
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable
@@ -38,6 +40,10 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
+from dealbot import api_credit
+from dealbot.coupang.client import CoupangRateLimited, parse_api_product
+from dealbot.llm_json import JsonAsker, LLMError
+from dealbot.models import Product
 from dealbot.publisher import ig_dm
 
 log = logging.getLogger(__name__)
@@ -48,6 +54,42 @@ KV_FINGERPRINTS = "dealreel:published_fingerprints"
 KV_OFFICIAL_VIDEOS = "dealreel:official_videos"
 KV_LAST_FIND_DAY = "dealreel:last_find_day"
 KV_LAST_AUTO_AT = "dealreel:last_auto_at"
+KV_REEL_SEARCH_DAILY = "dealreel:search_daily"
+KV_REEL_SEARCH_CACHE = "dealreel:search_cache"
+KV_REEL_KW_CACHE = "dealreel:kw_cache"
+KV_LAST_FIND_SUMMARY = "dealreel:last_find_summary"
+
+REEL_SEARCH_KIND = "reel"
+REEL_SEARCH_DAILY_CAP = 8
+REEL_SEARCH_PER_FIND_CAP = 4
+REEL_SEARCH_CACHE_TTL_SEC = 7 * 86400
+REEL_SEARCH_CACHE_MAX = 200
+REEL_KW_TASK = "reel_kw"
+
+DROP_REASON_ORDER: tuple[str, ...] = ("budget", "zero", "price", "referral", "mismatch")
+DROP_REASON_LABELS: dict[str, str] = {
+    "budget": "예산",
+    "zero": "0건",
+    "price": "가격",
+    "referral": "레퍼럴",
+    "mismatch": "불일치",
+}
+
+PRODUCT_CATEGORIES: tuple[str, ...] = (
+    "kitchen",
+    "cleaning",
+    "storage",
+    "tech",
+    "lighting",
+    "climate",
+    "bath",
+    "beauty",
+    "fashion",
+    "food",
+    "pet",
+    "car",
+    "other",
+)
 
 MAX_CANDIDATES = 60
 MIN_CANDIDATE_SCORE = 52.0
@@ -71,44 +113,105 @@ KR_VIRAL_QUERIES: tuple[str, ...] = (
     "주방 꿀템 신상",
 )
 
-# 해외 바이럴 영문 제목 → 한국 쇼핑몰 검색어 핵심 키워드 매핑
-EN_TO_KO_HINTS: dict[str, str] = {
-    "mini printer": "미니 포토 프린터",
-    "thermal printer": "감열 라벨 프린터",
-    "label maker": "라벨프린터",
-    "spin scrubber": "전동 청소솔",
-    "electric scrubber": "전동 청소솔",
-    "spice rack": "자석 양념통 선반",
-    "magnetic": "자석 거치대",
-    "vegetable chopper": "야채 다지기",
-    "chopper": "만능 야채 다지기",
-    "oil sprayer": "오일 스프레이어",
-    "vacuum sealer": "진공 포장기",
-    "lint remover": "보풀 제거기",
-    "fabric shaver": "보풀 제거기",
-    "portable blender": "무선 텀블러 믹서기",
-    "mini vacuum": "무선 핸디 청소기",
-    "cordless vacuum": "무선 핸디 청소기",
-    "desk organizer": "데스크 정리함",
-    "cable organizer": "선정리 홀더",
-    "power bank": "초고속 보조배터리",
-    "magsafe": "맥세이프 보조배터리",
-    "night light": "무선 센서등",
-    "motion sensor light": "무선 센서등",
-    "sink caddy": "싱크대 수세미 거치대",
-    "ice cube": "실리콘 얼음틀",
-    "tumbler": "보냉 텀블러",
-    "humidifier": "미니 가습기",
-    "garment steamer": "핸디 스팀다리미",
-    "steamer": "핸디 스팀다리미",
-    "neck fan": "무선 넥밴드 선풍기",
-    "mini fan": "휴대용 무선 선풍기",
-    "drawer organizer": "서랍 정리함",
-    "shoe rack": "신발 정리대",
-    "soap dispenser": "자동 손세정기 디스펜서",
-    "smart plug": "스마트 플러그",
-    "kitchen": "주방 꿀템 정리",
-    "gadget": "생활 아이디어 용품",
+# 해외 바이럴 영문 구체 상품명 → (한국 쿠팡 검색어, 상품 종류)
+# 막연한 일반 매핑(kitchen→'주방 꿀템 정리', gadget→'생활 아이디어 용품' 등)은 제외.
+EN_TO_KO_PRODUCT_HINTS: dict[str, tuple[str, str]] = {
+    "mini printer": ("미니 포토 프린터", "tech"),
+    "thermal printer": ("감열 라벨 프린터", "tech"),
+    "label maker": ("라벨프린터", "tech"),
+    "spin scrubber": ("전동 청소솔", "cleaning"),
+    "electric scrubber": ("전동 청소솔", "cleaning"),
+    "magnetic spice rack": ("자석 양념통 선반", "kitchen"),
+    "spice rack": ("양념통 선반", "kitchen"),
+    "vegetable chopper": ("야채 다지기", "kitchen"),
+    "food chopper": ("야채 다지기", "kitchen"),
+    "chopper": ("야채 다지기", "kitchen"),
+    "oil sprayer": ("오일 스프레이어", "kitchen"),
+    "vacuum sealer": ("진공 포장기", "kitchen"),
+    "lint remover": ("보풀 제거기", "cleaning"),
+    "fabric shaver": ("보풀 제거기", "cleaning"),
+    "portable blender": ("무선 텀블러 믹서기", "kitchen"),
+    "mini vacuum": ("무선 핸디 청소기", "cleaning"),
+    "cordless vacuum": ("무선 핸디 청소기", "cleaning"),
+    "desk organizer": ("데스크 정리함", "storage"),
+    "cable organizer": ("선정리 홀더", "storage"),
+    "power bank": ("초고속 보조배터리", "tech"),
+    "magsafe charger": ("맥세이프 무선충전기", "tech"),
+    "magsafe": ("맥세이프 보조배터리", "tech"),
+    "motion sensor light": ("무선 센서등", "lighting"),
+    "night light": ("무선 센서등", "lighting"),
+    "sink caddy": ("싱크대 수세미 거치대", "kitchen"),
+    "ice cube tray": ("실리콘 얼음틀", "kitchen"),
+    "ice cube": ("실리콘 얼음틀", "kitchen"),
+    "tumbler": ("보냉 텀블러", "kitchen"),
+    "humidifier": ("미니 가습기", "climate"),
+    "garment steamer": ("핸디 스팀다리미", "cleaning"),
+    "steamer": ("핸디 스팀다리미", "cleaning"),
+    "neck fan": ("무선 넥밴드 선풍기", "climate"),
+    "mini fan": ("휴대용 무선 선풍기", "climate"),
+    "drawer organizer": ("서랍 정리함", "storage"),
+    "shoe rack": ("신발 정리대", "storage"),
+    "soap dispenser": ("자동 손세정기 디스펜서", "bath"),
+    "smart plug": ("스마트 플러그", "tech"),
+}
+EN_TO_KO_HINTS: dict[str, str] = {k: v[0] for k, v in EN_TO_KO_PRODUCT_HINTS.items()}
+
+# 막연한 일반 문구(구체 상품명 없이 꿀템·용품·추천 등만 있는 경우)는 검색어로 쓰지 않음
+_VAGUE_KW_WORDS = {
+    "주방", "꿀템", "정리", "생활", "아이디어", "용품", "살림템", "추천", "추천템",
+    "신박템", "신박한", "필수템", "자취", "쿠팡", "신상", "아이템", "제품", "물건", "인기",
+}
+
+# 상품명·카테고리 기반 종류 판별 규칙 (구체 품목 우선)
+_CATEGORY_NAME_CUES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("cleaning", ("청소솔", "청소기", "스팀다리미", "보풀제거기", "보풀 제거기", "돌돌이", "테이프클리너", "물걸레", "밀대", "스퀴지", "세탁망", "청소브러시", "청소 브러시", "세척솔")),
+    ("lighting", ("센서등", "무드등", "나이트라이트", "스탠드조명", "취침등", "랜턴", "조명등", "led등", "led 등", "전구")),
+    ("climate", ("선풍기", "가습기", "제습기", "온풍기", "히터", "공기청정기", "냉풍기", "넥밴드")),
+    ("tech", ("프린터", "라벨프린터", "라벨기", "보조배터리", "충전기", "맥세이프", "스마트플러그", "스마트 플러그", "키보드", "마우스", "이어폰", "스피커", "삼각대", "카메라", "어댑터", "멀티탭", "거치대", "허브", "ssd", "usb")),
+    ("bath", ("손세정기", "디스펜서", "샤워기", "샤워헤드", "칫솔", "치약", "면도기", "드라이기", "고데기", "비누받침", "욕실매트", "수건")),
+    ("kitchen", ("다지기", "채칼", "양념통", "오일스프레이", "오일 스프레이", "진공포장기", "진공 포장기", "믹서기", "블렌더", "텀블러", "보온병", "얼음틀", "수세미", "싱크대", "프라이팬", "냄비", "도마", "식칼", "주방가위", "밀폐용기", "식기건조대", "에어프라이어", "커피머신", "주전자", "컵")),
+    ("storage", ("정리함", "정리대", "수납함", "수납장", "선반", "행거", "옷걸이", "신발정리", "서랍정리", "트롤리", "바구니", "파우치", "선정리", "케이블홀더", "홀더")),
+    ("beauty", ("화장품", "선크림", "세럼", "로션", "스킨케어", "립스틱", "립밤", "마스크팩", "클렌징", "향수", "메이크업", "화장솜", "퍼프")),
+    ("fashion", ("티셔츠", "맨투맨", "후드티", "원피스", "청바지", "슬랙스", "자켓", "패딩", "코트", "운동화", "스니커즈", "슬리퍼", "양말", "모자", "백팩", "지갑", "벨트")),
+    ("food", ("샐러드", "닭가슴살", "원두", "과자", "라면", "음료", "초콜릿", "견과류", "영양제", "비타민", "프로틴", "간식", "식품", "김치", "소스")),
+    ("pet", ("강아지", "고양이", "사료", "캣타워", "배변패드", "반려동물", "리드줄", "애견")),
+    ("car", ("차량용", "자동차", "와이퍼", "세차", "블랙박스", "차량")),
+)
+
+_COUPANG_CAT_CUES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("pet", ("반려동물", "애견", "애묘")),
+    ("car", ("자동차용품", "차량")),
+    ("fashion", ("패션의류", "패션잡화", "신발", "여성의류", "남성의류")),
+    ("beauty", ("뷰티", "화장품", "스킨케어", "메이크업")),
+    ("food", ("식품", "음료", "신선식품", "가공식품", "건강식품")),
+    ("kitchen", ("주방용품", "주방가전", "조리도구", "식기")),
+    ("cleaning", ("청소용품", "세탁용품", "청소기")),
+    ("lighting", ("조명", "스탠드")),
+    ("climate", ("계절가전", "선풍기", "가습기", "난방")),
+    ("bath", ("욕실용품", "구강", "헤어", "바디")),
+    ("storage", ("수납", "정리용품")),
+    ("tech", ("가전디지털", "컴퓨터", "휴대폰", "모바일", "디지털", "프린터")),
+)
+
+_KITCHEN_STORAGE_BRIDGE = ("양념", "싱크대", "수세미", "주방", "식기", "선반", "거치대", "정리", "보관")
+_CLEANING_BATH_BRIDGE = ("청소", "솔", "브러시", "스퀴지", "밀대", "걸레", "세척")
+
+_KW_LLM_SYSTEM = (
+    "너는 쇼츠 제품 영상을 보고 한국 쿠팡에서 똑같은 상품을 찾을 검색어를 뽑는 분류기다.\n"
+    "영상 제목과 설명에서 핵심 상품 1개를 골라 한국어 쿠팡 검색어 1개(구체 품목명 2~24자)와 상품 종류(category)를 JSON 으로만 답하라.\n"
+    "규칙:\n"
+    "- '주방 꿀템 정리', '생활 아이디어 용품', '살림템 추천' 같은 막연한 문구 금지.\n"
+    "- 반드시 실제 살 수 있는 구체 상품명만(예: '전동 청소솔', '야채 다지기', '감열 미니 프린터', '무선 센서등').\n"
+    "- 상품이 뚜렷하지 않으면 keyword 는 빈 문자열, category 는 'other'."
+)
+_KW_LLM_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "keyword": {"type": "string"},
+        "category": {"type": "string", "enum": list(PRODUCT_CATEGORIES)},
+    },
+    "required": ["keyword", "category"],
+    "additionalProperties": False,
 }
 
 _ISO_DUR_RE = re.compile(r"^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$")
@@ -170,23 +273,192 @@ def score_candidate(
     return round(min(100.0, view_pts + eng_pts + fresh_pts + viral_pts + region_pts), 1)
 
 
-def extract_product_keyword(title: str, description: str = "") -> str:
-    """영상 제목/설명에서 쿠팡·토스·링크프라이스 상품 검색용 핵심 키워드를 뽑는다."""
-    raw = f"{title or ''} {description[:120] if description else ''}".strip()
+def _is_vague_keyword(kw: str) -> bool:
+    s = re.sub(r"\s+", " ", str(kw or "")).strip()
+    if not s:
+        return True
+    toks = re.findall(r"[가-힣a-zA-Z0-9]+", s.lower())
+    if not toks:
+        return True
+    return all(t in _VAGUE_KW_WORDS or len(t) <= 1 for t in toks)
+
+
+def classify_product_category(name: str, category_name: str = "") -> str:
+    """상품명과 쿠팡 categoryName 으로 표준 상품 종류(PRODUCT_CATEGORIES)를 판별한다."""
+    n_low = re.sub(r"\s+", " ", str(name or "")).strip().lower()
+    n_compact = n_low.replace(" ", "")
+    for cat, cues in _CATEGORY_NAME_CUES:
+        for cue in cues:
+            c_low = cue.lower()
+            if c_low in n_low or c_low.replace(" ", "") in n_compact:
+                return cat
+    c_low = re.sub(r"\s+", " ", str(category_name or "")).strip().lower()
+    if c_low:
+        for cat, cues in _COUPANG_CAT_CUES:
+            for cue in cues:
+                if cue in c_low:
+                    return cat
+    return "other"
+
+
+def categories_compatible(
+    video_category: str,
+    product_name: str,
+    product_category: str = "",
+    *,
+    video_kw: str = "",
+) -> bool:
+    """영상 상품의 종류와 연결 상품의 종류가 맞는지 검사 (다르면 False → 불일치 제외)."""
+    v_cat = str(video_category or "").strip().lower()
+    if v_cat not in PRODUCT_CATEGORIES:
+        v_cat = "other"
+    if v_cat == "other" and video_kw:
+        v_cat = classify_product_category(video_kw)
+
+    p_cat = classify_product_category(product_name, product_category)
+    if v_cat == "other":
+        return True
+    if p_cat == v_cat:
+        return True
+    p_low = str(product_name or "").lower()
+    if {v_cat, p_cat} == {"kitchen", "storage"} and any(w in p_low for w in _KITCHEN_STORAGE_BRIDGE):
+        return True
+    if {v_cat, p_cat} == {"cleaning", "bath"} and any(w in p_low for w in _CLEANING_BATH_BRIDGE):
+        return True
+    if p_cat == "other":
+        # 상품 종류를 못 잡았을 때는 검색어 핵심 한국어 토큰이 하나라도 상품명에 들어야 허용
+        kw_toks = [t for t in re.findall(r"[가-힣a-zA-Z0-9]{2,}", str(video_kw or "").lower()) if t not in _VAGUE_KW_WORDS]
+        return any(t in p_low for t in kw_toks) if kw_toks else True
+    return False
+
+
+def extract_product_info_rule(title: str, description: str = "") -> tuple[str, str]:
+    """규칙 기반 영상 제목·설명 → (한국어 쿠팡 검색어, 상품 종류). 막연한 매핑은 제외."""
+    raw = f"{title or ''} {description[:160] if description else ''}".strip()
     low = raw.lower()
-    for en_key, ko_val in EN_TO_KO_HINTS.items():
+    for en_key in sorted(EN_TO_KO_PRODUCT_HINTS, key=len, reverse=True):
         if en_key in low:
-            return ko_val
+            return EN_TO_KO_PRODUCT_HINTS[en_key]
 
     cleaned = _NOISE_WORDS_RE.sub(" ", str(title or ""))
     cleaned = re.sub(r"[|\[\]()🔥😱💥✨👉💬?!@#]+", " ", cleaned)
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
-    # 한국어가 있으면 한국어 핵심 어절 2~4개 우선
-    ko_tokens = re.findall(r"[가-힣0-9]{2,15}", cleaned)
+    ko_tokens = [w for w in re.findall(r"[가-힣0-9]{2,15}", cleaned) if w not in _VAGUE_KW_WORDS]
     if ko_tokens:
-        return " ".join(ko_tokens[:4])
-    en_tokens = [w for w in re.findall(r"[A-Za-z0-9]{3,18}", cleaned) if w.lower() not in ("the", "and", "for", "with", "this", "that", "from", "best", "top")]
-    return " ".join(en_tokens[:4])
+        kw = " ".join(ko_tokens[:4])
+        if not _is_vague_keyword(kw):
+            return kw, classify_product_category(kw)
+    en_stop = {"the", "and", "for", "with", "this", "that", "from", "best", "top", "kitchen", "gadget", "gadgets", "home", "finds", "useful", "cool", "tech"}
+    en_tokens = [w for w in re.findall(r"[A-Za-z0-9]{3,18}", cleaned) if w.lower() not in en_stop]
+    kw = " ".join(en_tokens[:4])
+    return (kw, "other") if kw else ("", "other")
+
+
+def extract_product_keyword(title: str, description: str = "") -> str:
+    """영상 제목/설명에서 쿠팡·토스·링크프라이스 상품 검색용 핵심 키워드를 뽑는다."""
+    return extract_product_info_rule(title, description)[0]
+
+
+def _load_kw_cache(db: Any) -> dict[str, dict[str, Any]]:
+    if db is None:
+        return {}
+    raw = db.kv_get(KV_REEL_KW_CACHE)
+    if not raw:
+        return {}
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _save_kw_cache(db: Any, cache: dict[str, dict[str, Any]], now_ts: float) -> None:
+    if db is None:
+        return
+    fresh = {
+        k: v for k, v in cache.items()
+        if isinstance(v, dict) and now_ts - float(v.get("at") or 0) <= REEL_SEARCH_CACHE_TTL_SEC
+    }
+    if len(fresh) > REEL_SEARCH_CACHE_MAX:
+        keep = sorted(fresh.items(), key=lambda kv: float(kv[1].get("at") or 0), reverse=True)[:REEL_SEARCH_CACHE_MAX]
+        fresh = dict(keep)
+    try:
+        db.kv_set(KV_REEL_KW_CACHE, json.dumps(fresh, ensure_ascii=False))
+    except Exception as exc:  # noqa: BLE001
+        log.warning("reel_finder: kw cache save failed: %s", exc)
+
+
+async def extract_product_query_and_category(
+    title: str,
+    description: str = "",
+    *,
+    db: Any = None,
+    video_id: str = "",
+    llm_asker: Any = None,
+    now: datetime | None = None,
+) -> tuple[str, str]:
+    """기존 llm_router(api_credit/JsonAsker 가벼운 모델)로 '영상 제목·설명 → 한국 쿠팡 검색어 1개 + 상품 종류'.
+    실패하거나 AI 미설정 시 규칙 기반 매핑(extract_product_info_rule)으로 안전 폴백."""
+    t = str(title or "").strip()
+    d = str(description or "").strip()[:240]
+    if not t and not d:
+        return "", "other"
+
+    now_ts = (now or datetime.now(UTC)).timestamp()
+    cache_key = str(video_id or "").strip() or hashlib.sha1(f"{t}|{d}".encode("utf-8")).hexdigest()[:16]
+    cache = _load_kw_cache(db)
+    hit = cache.get(cache_key)
+    if isinstance(hit, dict) and now_ts - float(hit.get("at") or 0) <= REEL_SEARCH_CACHE_TTL_SEC:
+        ckw = str(hit.get("keyword") or "").strip()
+        ccat = str(hit.get("category") or "other").strip().lower()
+        if ckw and not _is_vague_keyword(ckw) and ccat in PRODUCT_CATEGORIES:
+            return ckw, ccat
+
+    user_msg = f"영상 제목: {t}\n영상 설명: {d or '(없음)'}"
+    res: dict[str, Any] | None = None
+    try:
+        if llm_asker is not None:
+            res = await llm_asker.ask(_KW_LLM_SYSTEM, user_msg, _KW_LLM_SCHEMA)
+        else:
+            prov = api_credit.provider(REEL_KW_TASK)
+            if prov == "gemini" and api_credit.gemini_allow(REEL_KW_TASK)[0]:
+                res = await api_credit.ask_gemini(REEL_KW_TASK, _KW_LLM_SYSTEM, user_msg, _KW_LLM_SCHEMA, timeout=15)
+            else:
+                asker = JsonAsker(
+                    None,
+                    cli_model="haiku",
+                    timeout=15,
+                    effort="low",
+                    max_tokens=256,
+                    task=REEL_KW_TASK,
+                    posted=False,
+                )
+                if asker.configured or (prov in ("api", "gemini") and api_credit.allow(REEL_KW_TASK)[0]):
+                    if asker.configured:
+                        res = await asker.ask(_KW_LLM_SYSTEM, user_msg, _KW_LLM_SCHEMA)
+                    else:
+                        model = api_credit.api_model("haiku", posted=False)
+                        res = await api_credit.ask(
+                            REEL_KW_TASK, model, _KW_LLM_SYSTEM, user_msg,
+                            schema=_KW_LLM_SCHEMA, effort="low", max_tokens=256, timeout=15,
+                        )
+    except (LLMError, api_credit.ApiError, Exception) as exc:  # noqa: BLE001
+        log.warning("reel_finder: keyword LLM fallback to rule (%s): %s", type(exc).__name__, str(exc)[:120])
+        res = None
+
+    if isinstance(res, dict):
+        kw = re.sub(r"\s+", " ", str(res.get("keyword") or "")).strip()[:32]
+        cat = str(res.get("category") or "other").strip().lower()
+        if cat not in PRODUCT_CATEGORIES:
+            cat = classify_product_category(kw)
+        if kw and not _is_vague_keyword(kw):
+            if cat == "other":
+                cat = classify_product_category(kw)
+            cache[cache_key] = {"keyword": kw, "category": cat, "at": now_ts}
+            _save_kw_cache(db, cache, now_ts)
+            return kw, cat
+
+    return extract_product_info_rule(t, d)
 
 
 # ------------------------------------------------------------------ 1) 유튜브 공식 Data API 후보 찾기
@@ -361,63 +633,278 @@ def _disclosure_for_shop(shop: str, mall: str) -> str:
     return f"광고 · {mall or '제휴'} 링크프라이스 제휴마케팅 활동의 일환으로 수수료를 제공받습니다."
 
 
+def _norm_kw(keyword: str) -> str:
+    return re.sub(r"\s+", " ", str(keyword or "")).strip().lower()
+
+
+def _tz_day(tz_name: str = "Asia/Seoul", now: datetime | None = None) -> str:
+    tz = ZoneInfo(tz_name)
+    return (now or datetime.now(UTC)).astimezone(tz).strftime("%Y-%m-%d")
+
+
+def _daily_search_used(db: Any, *, tz_name: str = "Asia/Seoul", now: datetime | None = None) -> int:
+    if db is None:
+        return 0
+    today = _tz_day(tz_name, now)
+    raw = db.kv_get(KV_REEL_SEARCH_DAILY)
+    if not raw:
+        return 0
+    try:
+        doc = json.loads(raw)
+    except ValueError:
+        return 0
+    if isinstance(doc, dict) and doc.get("day") == today:
+        return max(0, int(doc.get("used") or 0))
+    return 0
+
+
+def _inc_daily_search(db: Any, *, tz_name: str = "Asia/Seoul", now: datetime | None = None) -> int:
+    today = _tz_day(tz_name, now)
+    used = _daily_search_used(db, tz_name=tz_name, now=now) + 1
+    if db is not None:
+        try:
+            db.kv_set(KV_REEL_SEARCH_DAILY, json.dumps({"day": today, "used": used}, ensure_ascii=False))
+        except Exception as exc:  # noqa: BLE001
+            log.warning("reel_finder: daily search counter save failed: %s", exc)
+    return used
+
+
+def _slim_coupang_raw(raw: dict[str, Any]) -> dict[str, Any]:
+    keep = (
+        "productId", "productName", "productPrice", "productImage", "productUrl",
+        "categoryName", "originalPrice", "productOriginalPrice", "basePrice",
+        "discountRate", "productDiscountRate", "isRocket", "isFreeShipping",
+        "vendorItemId", "rank", "keyword",
+    )
+    return {k: raw[k] for k in keep if k in raw and raw[k] is not None}
+
+
+def _get_cached_search(db: Any, keyword: str, *, now: datetime | None = None) -> list[dict[str, Any]] | None:
+    if db is None:
+        return None
+    nk = _norm_kw(keyword)
+    if not nk:
+        return None
+    raw = db.kv_get(KV_REEL_SEARCH_CACHE)
+    if not raw:
+        return None
+    try:
+        cache = json.loads(raw)
+    except ValueError:
+        return None
+    if not isinstance(cache, dict):
+        return None
+    entry = cache.get(nk)
+    if not isinstance(entry, dict):
+        return None
+    now_ts = (now or datetime.now(UTC)).timestamp() if now is not None else time.time()
+    if now_ts - float(entry.get("at") or 0) > REEL_SEARCH_CACHE_TTL_SEC:
+        return None
+    items = entry.get("items")
+    return [x for x in items if isinstance(x, dict)] if isinstance(items, list) else []
+
+
+def _set_cached_search(db: Any, keyword: str, raw_items: list[dict[str, Any]], *, now: datetime | None = None) -> None:
+    if db is None:
+        return
+    nk = _norm_kw(keyword)
+    if not nk:
+        return
+    now_ts = (now or datetime.now(UTC)).timestamp() if now is not None else time.time()
+    cache: dict[str, Any] = {}
+    prev = db.kv_get(KV_REEL_SEARCH_CACHE)
+    if prev:
+        try:
+            loaded = json.loads(prev)
+            if isinstance(loaded, dict):
+                cache = loaded
+        except ValueError:
+            cache = {}
+    fresh: dict[str, Any] = {
+        k: v for k, v in cache.items()
+        if isinstance(v, dict) and now_ts - float(v.get("at") or 0) <= REEL_SEARCH_CACHE_TTL_SEC
+    }
+    fresh[nk] = {
+        "at": now_ts,
+        "items": [_slim_coupang_raw(x) for x in raw_items[:5] if isinstance(x, dict)],
+    }
+    if len(fresh) > REEL_SEARCH_CACHE_MAX:
+        keep = sorted(fresh.items(), key=lambda kv: float(kv[1].get("at") or 0), reverse=True)[:REEL_SEARCH_CACHE_MAX]
+        fresh = dict(keep)
+    try:
+        db.kv_set(KV_REEL_SEARCH_CACHE, json.dumps(fresh, ensure_ascii=False))
+    except Exception as exc:  # noqa: BLE001
+        log.warning("reel_finder: search cache save failed: %s", exc)
+
+
+def _search_accepts_kw(fn: Any, name: str) -> bool:
+    try:
+        sig = inspect.signature(fn)
+    except (TypeError, ValueError):
+        return False
+    if name in sig.parameters:
+        return True
+    return any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+
+
+def _coupang_product_url(link_url: str, product_id: str = "") -> str:
+    u = str(link_url or "").strip()
+    if u.startswith("https://") and "coupang.com" in u.lower():
+        return u
+    m = re.search(r"coupang:(\d+)", str(product_id or ""))
+    if m:
+        return f"https://www.coupang.com/vp/products/{m.group(1)}"
+    return ""
+
+
 async def match_product_and_referral(
     bot: Any,
     keyword: str,
     *,
     topic_kind: str = "useful",
-) -> dict[str, Any] | None:
+    video_category: str = "",
+    run_budget: dict[str, int] | None = None,
+    per_find_cap: int = REEL_SEARCH_PER_FIND_CAP,
+    daily_cap: int = REEL_SEARCH_DAILY_CAP,
+    now: datetime | None = None,
+    return_detail: bool = False,
+) -> Any:
     """키워드로 쿠팡(파트너스 API)·토스·링크프라이스 상품을 찾고 주인 레퍼럴 링크를 붙인다.
 
-    네이버는 제외하며, 주인 레퍼럴 링크를 만들지 못하면 None 을 반환해 후보에서 뺀다.
+    - 쿠팡 search 응답 dict 목록은 parse_api_product(raw, "reel") 로 Product 변환.
+    - 릴스 검색은 kind="reel" 별도 예산 · 하루 8회 상한 · 1회 찾기 상한 · 결과 kv 7일 캐시.
+    - 영상 상품 종류와 연결 상품 종류가 다르면 제외(mismatch).
+    - B갈래(최근 딜 DB) 쿠팡 딜도 coupang.deeplink 로 레퍼럴 변환.
+    - return_detail=True 면 (deal_or_none, drop_reason) 반환 (budget|zero|price|referral|mismatch|"").
     """
     kw = re.sub(r"\s+", " ", str(keyword or "")).strip()
     if not kw:
-        return None
+        return (None, "zero") if return_detail else None
 
-    # A) 쿠팡 파트너스 공식 검색 + 딥링크 (가장 우선)
+    eff_cat = str(video_category or "").strip().lower()
+    if eff_cat not in PRODUCT_CATEGORIES or eff_cat == "other":
+        eff_cat = classify_product_category(kw)
+
+    db = getattr(bot, "db", None)
+    tz_name = str(getattr(getattr(getattr(bot, "settings", None), "app", None), "timezone", None) or "Asia/Seoul")
+
+    saw_budget = False
+    saw_price = False
+    saw_mismatch = False
+    saw_referral = False
+
+    # A) 쿠팡 파트너스 공식 검색(kind="reel", 7일 kv 캐시, 하루 8회/1회 상한) + parse_api_product + 딥링크
     coupang = getattr(bot, "coupang", None)
     if coupang is not None and hasattr(coupang, "search"):
-        try:
-            products = await coupang.search(kw, limit=5)
-        except Exception as exc:  # noqa: BLE001
-            log.debug("reel_finder: coupang search skipped (%s): %s", kw, exc)
-            products = []
-        for p in products or []:
-            if not getattr(p, "price", 0) or int(p.price) <= 0:
+        raw_items = _get_cached_search(db, kw, now=now)
+        if raw_items is not None:
+            if run_budget is not None:
+                run_budget["cache_hits"] = int(run_budget.get("cache_hits", 0)) + 1
+        else:
+            run_used = int((run_budget or {}).get("used", 0))
+            day_used = _daily_search_used(db, tz_name=tz_name, now=now)
+            cp_budget = getattr(coupang, "budget", None) or getattr(bot, "budget", None)
+            if per_find_cap > 0 and run_used >= per_find_cap:
+                saw_budget = True
+                raw_items = []
+            elif daily_cap > 0 and day_used >= daily_cap:
+                saw_budget = True
+                raw_items = []
+            elif cp_budget is not None and hasattr(cp_budget, "available") and not cp_budget.available(REEL_SEARCH_KIND):
+                saw_budget = True
+                raw_items = []
+            else:
+                search_kw: dict[str, Any] = {"limit": 5}
+                if _search_accepts_kw(coupang.search, "kind"):
+                    search_kw["kind"] = REEL_SEARCH_KIND
+                if _search_accepts_kw(coupang.search, "attempts"):
+                    search_kw["attempts"] = 1
+                try:
+                    raw_res = await coupang.search(kw, **search_kw)
+                    raw_items = list(raw_res or [])
+                    _inc_daily_search(db, tz_name=tz_name, now=now)
+                    if run_budget is not None:
+                        run_budget["used"] = run_used + 1
+                    dict_items = [x for x in raw_items if isinstance(x, dict)]
+                    if dict_items or not raw_items:
+                        _set_cached_search(db, kw, dict_items, now=now)
+                except CoupangRateLimited as exc:
+                    log.warning("reel_finder: coupang search rate-limited (%s): %s", kw, exc)
+                    saw_budget = True
+                    raw_items = []
+                except Exception as exc:  # noqa: BLE001
+                    log.warning("reel_finder: coupang search failed (%s): %s", kw, exc)
+                    raw_items = []
+
+        for raw in raw_items or []:
+            if isinstance(raw, Product):
+                p: Product | None = raw
+            elif isinstance(raw, dict):
+                p = parse_api_product(raw, REEL_SEARCH_KIND)
+                if p is None:
+                    raw_price = raw.get("productPrice")
+                    try:
+                        p_val = int(float(str(raw_price).replace(",", ""))) if raw_price not in (None, "") else 0
+                    except ValueError:
+                        p_val = 0
+                    if p_val <= 0:
+                        saw_price = True
+                    continue
+            else:
                 continue
+
+            if not getattr(p, "price", 0) or int(p.price) <= 0:
+                saw_price = True
+                continue
+            if not categories_compatible(eff_cat, p.name, str(p.category or ""), video_kw=kw):
+                saw_mismatch = True
+                continue
+
             ref_url = str(getattr(p, "affiliate_url", "") or "").strip()
             ok_ref, _ = ig_dm.check_owner_referral(ref_url, shop="coupang", mall="쿠팡")
+            dl_rate_limited = False
             if not ok_ref and hasattr(coupang, "deeplink") and getattr(p, "url", ""):
                 try:
                     dl = await coupang.deeplink([p.url])
                     if dl and getattr(dl[0], "shorten_url", ""):
                         ref_url = str(dl[0].shorten_url).strip()
                         ok_ref, _ = ig_dm.check_owner_referral(ref_url, shop="coupang", mall="쿠팡")
-                except Exception:  # noqa: BLE001
+                except CoupangRateLimited as exc:
+                    log.warning("reel_finder: coupang deeplink rate-limited (%s): %s", p.url, exc)
+                    saw_budget = True
+                    dl_rate_limited = True
                     ok_ref = False
-            if ok_ref:
-                price = int(p.price)
-                reg = int(getattr(p, "original_price", 0) or price)
-                if reg < price:
-                    reg = price
-                pct = int(round((1.0 - price / float(reg)) * 100.0)) if reg > price else 0
-                return {
-                    "deal_id": f"cp_{re.sub(r'[^0-9A-Za-z_-]+', '', str(getattr(p, 'product_id', '') or ''))[:28] or secrets.token_hex(4)}",
-                    "title": " ".join(str(p.name or kw).split())[:90],
-                    "price": price,
-                    "regular_price": reg,
-                    "lowest_price": price,
-                    "discount_pct": max(0, min(95, pct)),
-                    "mall": "쿠팡",
-                    "shop": "coupang",
-                    "topic_kind": topic_kind,
-                    "disclosure": _disclosure_for_shop("coupang", "쿠팡"),
-                    "image_url": str(getattr(p, "image_url", "") or ""),
-                    "link_id": str(getattr(p, "product_id", "") or "")[:40],
-                    "link_url": ref_url,
-                    "referral_provider": "coupang",
-                }
+                except Exception as exc:  # noqa: BLE001
+                    log.warning("reel_finder: coupang deeplink failed (%s): %s", p.url, exc)
+                    ok_ref = False
+            if not ok_ref:
+                if not dl_rate_limited:
+                    saw_referral = True
+                continue
+
+            price = int(p.price)
+            reg = int(getattr(p, "original_price", 0) or price)
+            if reg < price:
+                reg = price
+            pct = int(round((1.0 - price / float(reg)) * 100.0)) if reg > price else 0
+            deal_obj = {
+                "deal_id": f"cp_{re.sub(r'[^0-9A-Za-z_-]+', '', str(getattr(p, 'product_id', '') or ''))[:28] or secrets.token_hex(4)}",
+                "title": " ".join(str(p.name or kw).split())[:90],
+                "price": price,
+                "regular_price": reg,
+                "lowest_price": price,
+                "discount_pct": max(0, min(95, pct)),
+                "mall": "쿠팡",
+                "shop": "coupang",
+                "category": str(p.category or ""),
+                "topic_kind": topic_kind,
+                "disclosure": _disclosure_for_shop("coupang", "쿠팡"),
+                "image_url": str(getattr(p, "image_url", "") or ""),
+                "link_id": str(getattr(p, "product_id", "") or "")[:40],
+                "link_url": ref_url,
+                "referral_provider": "coupang",
+            }
+            return (deal_obj, "") if return_detail else deal_obj
 
     # B) 봇 DB 최근 딜 중 쿠팡·토스·링크프라이스(네이버 제외) 키워드 매칭 + 레퍼럴 확인/변환
     from dealbot.dashboard.dealreel import list_selectable_deals
@@ -432,12 +919,42 @@ async def match_product_and_referral(
         mall = str(d.get("mall") or "")
         if shop == "naver" or "네이버" in mall:
             continue
-        title_low = str(d.get("title") or "").lower()
+        title = str(d.get("title") or "")
+        title_low = title.lower()
         hits = sum(1 for t in tokens if t in title_low)
         if tokens and hits == 0:
             continue
+        if int(d.get("price") or 0) <= 0:
+            saw_price = True
+            continue
+        if not categories_compatible(eff_cat, title, str(d.get("category") or ""), video_kw=kw):
+            saw_mismatch = True
+            continue
+
         link_url = str(d.get("link_url") or "").strip()
         ok_ref, prov = ig_dm.check_owner_referral(link_url, shop=shop, mall=mall)
+        dl_rate_limited = False
+
+        # B갈래 쿠팡 딜도 레퍼럴이 없으면 coupang.deeplink 로 변환 시도
+        if not ok_ref and shop == "coupang" and coupang is not None and hasattr(coupang, "deeplink"):
+            cp_src = _coupang_product_url(link_url, str(d.get("product_id") or ""))
+            if cp_src:
+                try:
+                    dl = await coupang.deeplink([cp_src])
+                    if dl and getattr(dl[0], "shorten_url", ""):
+                        cand_url = str(dl[0].shorten_url).strip()
+                        ok_ref, prov = ig_dm.check_owner_referral(cand_url, shop="coupang", mall="쿠팡")
+                        if ok_ref:
+                            link_url = cand_url
+                except CoupangRateLimited as exc:
+                    log.warning("reel_finder: B-branch coupang deeplink rate-limited (%s): %s", cp_src, exc)
+                    saw_budget = True
+                    dl_rate_limited = True
+                    ok_ref = False
+                except Exception as exc:  # noqa: BLE001
+                    log.warning("reel_finder: B-branch coupang deeplink failed (%s): %s", cp_src, exc)
+                    ok_ref = False
+
         if not ok_ref and lp_provider is not None and reg_shops is not None:
             s_obj = reg_shops.get(shop)
             if s_obj is not None and s_obj.provider == "linkprice" and link_url.startswith("https://"):
@@ -446,15 +963,31 @@ async def match_product_and_referral(
                     ok_ref, prov = ig_dm.check_owner_referral(converted, shop=shop, mall=mall)
                     if ok_ref:
                         link_url = converted
-                except Exception:  # noqa: BLE001
+                except Exception as exc:  # noqa: BLE001
+                    log.warning("reel_finder: linkprice convert failed (%s): %s", shop, exc)
                     ok_ref = False
         if not ok_ref:
+            if not dl_rate_limited:
+                saw_referral = True
             continue
         matched = {**d, "link_url": link_url, "referral_provider": prov, "topic_kind": topic_kind}
         if best is None or hits > best[0]:
             best = (hits, matched)
 
-    return best[1] if best is not None else None
+    if best is not None:
+        return (best[1], "") if return_detail else best[1]
+
+    if saw_referral:
+        reason = "referral"
+    elif saw_mismatch:
+        reason = "mismatch"
+    elif saw_price:
+        reason = "price"
+    elif saw_budget:
+        reason = "budget"
+    else:
+        reason = "zero"
+    return (None, reason) if return_detail else None
 
 
 # ------------------------------------------------------------------ 3) 사전 자동 검사 (7항목 — 하나라도 틀리면 안 올림)
@@ -744,57 +1277,209 @@ def match_shared_to_candidate(
     return cands[0]
 
 
+def format_drop_reasons(drop_reasons: dict[str, int]) -> str:
+    """탈락 이유 5종(예산·0건·가격·레퍼럴·불일치) 요약 문자열."""
+    parts = [
+        f"{DROP_REASON_LABELS[k]} {int(drop_reasons.get(k) or 0)}"
+        for k in DROP_REASON_ORDER
+        if int(drop_reasons.get(k) or 0) > 0
+    ]
+    return " · ".join(parts) if parts else "없음"
+
+
+def load_last_find_summary(db: Any) -> dict[str, Any] | None:
+    if db is None:
+        return None
+    raw = db.kv_get(KV_LAST_FIND_SUMMARY)
+    if not raw:
+        return None
+    try:
+        doc = json.loads(raw)
+    except ValueError:
+        return None
+    return doc if isinstance(doc, dict) else None
+
+
+async def _call_matcher(
+    matcher: Callable[..., Any],
+    bot: Any,
+    kw: str,
+    *,
+    video_category: str,
+    run_budget: dict[str, int],
+    per_find_cap: int,
+    daily_cap: int,
+    now: datetime | None,
+) -> tuple[dict[str, Any] | None, str]:
+    if matcher is match_product_and_referral or _search_accepts_kw(matcher, "return_detail"):
+        res = await matcher(
+            bot,
+            kw,
+            video_category=video_category,
+            run_budget=run_budget,
+            per_find_cap=per_find_cap,
+            daily_cap=daily_cap,
+            now=now,
+            return_detail=True,
+        )
+    else:
+        res = await matcher(bot, kw)
+    if isinstance(res, tuple) and len(res) == 2:
+        deal, reason = res
+        return (deal if isinstance(deal, dict) else None), str(reason or ("zero" if deal is None else ""))
+    if isinstance(res, dict):
+        return res, ""
+    return None, "zero"
+
+
 async def refresh_candidates(
     bot: Any,
     *,
     youtube_fetch_fn: Callable[..., Any] | None = None,
     match_fn: Callable[..., Any] | None = None,
+    llm_asker: Any = None,
     reported_sources: dict[str, Any] | None = None,
+    per_find_cap: int = REEL_SEARCH_PER_FIND_CAP,
+    daily_cap: int = REEL_SEARCH_DAILY_CAP,
+    now: datetime | None = None,
 ) -> dict[str, Any]:
-    """유튜브 공식 API 후보 탐색 → 쿠팡/토스/링크프라이스 상품·레퍼럴 연결 → 레퍼럴 없는 후보는 제외."""
+    """유튜브 공식 API 후보 탐색 → 경량 LLM 검색어+종류 → 쿠팡(kind='reel', 하루8회·7일캐시)/DB 매칭 →
+    예산 초과 후보는 'waiting'(대기), 나머지는 탈락 이유 5종(예산·0건·가격·레퍼럴·불일치)으로 집계."""
     from dealbot.dashboard.dealreel import credit_key
 
     fetcher = youtube_fetch_fn or fetch_youtube_viral_shorts
     matcher = match_fn or match_product_and_referral
     raw_videos = await fetcher()
 
-    existing = load_candidates(bot.db)
-    seen_vids = {str(c.get("video_id") or "") for c in existing}
+    existing_all = load_candidates(bot.db)
+    waiting_prev = [c for c in existing_all if c.get("status") == "waiting"]
+    kept_existing = [c for c in existing_all if c.get("status") != "waiting"]
+    seen_vids = {str(c.get("video_id") or "") for c in kept_existing}
     published_fps = _load_fingerprints(bot.db)
     rep = reported_sources or {}
 
     added: list[dict[str, Any]] = []
+    still_waiting: list[dict[str, Any]] = []
+    drop_reasons: dict[str, int] = {k: 0 for k in DROP_REASON_ORDER}
     dropped_no_ref = 0
     dropped_reported = 0
-    now_iso = datetime.now(UTC).isoformat(timespec="seconds")
+    run_budget: dict[str, int] = {"used": 0, "cache_hits": 0}
+    now_dt = now or datetime.now(UTC)
+    now_iso = now_dt.isoformat(timespec="seconds")
+    tz_name = str(getattr(getattr(getattr(bot, "settings", None), "app", None), "timezone", None) or "Asia/Seoul")
 
+    # 이전에 예산으로 대기(waiting)해 둔 후보를 먼저 다시 연결하고, 새 유튜브 후보를 이어서 처리
+    work_items: list[tuple[dict[str, Any], bool]] = []
+    waiting_vids: set[str] = set()
+    for wc in sorted(waiting_prev, key=lambda c: -float(c.get("score") or 0)):
+        wvid = str(wc.get("video_id") or "").strip()
+        if wvid and wvid not in seen_vids and f"vid:{wvid}" not in published_fps:
+            work_items.append((wc, True))
+            waiting_vids.add(wvid)
     for v in raw_videos or []:
         vid = str(v.get("video_id") or "").strip()
-        if not vid or vid in seen_vids or f"vid:{vid}" in published_fps:
+        if not vid or vid in seen_vids or vid in waiting_vids or f"vid:{vid}" in published_fps:
             continue
+        work_items.append((v, False))
+
+    for v, is_resumed in work_items:
+        vid = str(v.get("video_id") or "").strip()
         ck = credit_key(str(v.get("source_credit") or ""))
         if ck and ck in rep:
             dropped_reported += 1
             continue
-        kw = str(v.get("keyword") or extract_product_keyword(str(v.get("title") or ""))).strip()
-        deal = await matcher(bot, kw)
-        if not deal:
+
+        title_s = str(v.get("title") or "")
+        desc_s = str(v.get("description") or "")
+        preset_kw = str(v.get("keyword") or "").strip()
+        preset_cat = str(v.get("video_category") or "").strip().lower()
+
+        if preset_kw and is_resumed and not _is_vague_keyword(preset_kw):
+            kw = preset_kw
+            video_cat = preset_cat if preset_cat in PRODUCT_CATEGORIES else classify_product_category(kw)
+        else:
+            llm_kw, llm_cat = await extract_product_query_and_category(
+                title_s,
+                desc_s,
+                db=bot.db,
+                video_id=vid,
+                llm_asker=llm_asker,
+                now=now_dt,
+            )
+            if llm_kw and not _is_vague_keyword(llm_kw):
+                kw, video_cat = llm_kw, llm_cat
+            elif preset_kw and not _is_vague_keyword(preset_kw):
+                kw = preset_kw
+                video_cat = preset_cat if preset_cat in PRODUCT_CATEGORIES else classify_product_category(preset_kw)
+            else:
+                kw, video_cat = "", "other"
+
+        if not kw:
+            drop_reasons["zero"] += 1
             dropped_no_ref += 1
             continue
+
+        deal, reason = await _call_matcher(
+            matcher,
+            bot,
+            kw,
+            video_category=video_cat,
+            run_budget=run_budget,
+            per_find_cap=per_find_cap,
+            daily_cap=daily_cap,
+            now=now_dt,
+        )
+
+        if not deal:
+            rkey = reason if reason in drop_reasons else "zero"
+            drop_reasons[rkey] += 1
+            if rkey == "budget":
+                # 예산 초과 후보는 버리지 않고 '대기(waiting)'로 저장해 다음 찾기 때 이어서 연결
+                still_waiting.append({
+                    "id": str(v.get("id") or f"rc_{secrets.token_hex(5)}"),
+                    "video_id": vid,
+                    "platform": str(v.get("platform") or "youtube"),
+                    "title": title_s[:100],
+                    "description": desc_s[:240],
+                    "channel_title": str(v.get("channel_title") or "")[:60],
+                    "source_credit": str(v.get("source_credit") or v.get("channel_title") or "")[:40],
+                    "thumbnail_url": str(v.get("thumbnail_url") or ""),
+                    "source_url": str(v.get("source_url") or ""),
+                    "views": int(v.get("views") or 0),
+                    "likes": int(v.get("likes") or 0),
+                    "comments": int(v.get("comments") or 0),
+                    "days_old": float(v.get("days_old") or 0),
+                    "region": str(v.get("region") or "global"),
+                    "score": float(v.get("score") or 0),
+                    "duration_sec": float(v.get("duration_sec") or 15.0),
+                    "keyword": kw,
+                    "video_category": video_cat,
+                    "deal": None,
+                    "has_referral": False,
+                    "status": "waiting",
+                    "created_at": str(v.get("created_at") or now_iso),
+                    "note": "검색 예산 대기 — 다음 찾기 때 자동 연결",
+                })
+                seen_vids.add(vid)
+            else:
+                dropped_no_ref += 1
+            continue
+
         ok_ref, ref_prov = ig_dm.check_owner_referral(
             deal.get("link_url"),
             shop=str(deal.get("shop") or ""),
             mall=str(deal.get("mall") or ""),
         )
         if not ok_ref:
+            drop_reasons["referral"] += 1
             dropped_no_ref += 1
             continue
 
         cand = {
-            "id": f"rc_{secrets.token_hex(5)}",
+            "id": str(v.get("id") or f"rc_{secrets.token_hex(5)}"),
             "video_id": vid,
             "platform": str(v.get("platform") or "youtube"),
-            "title": str(v.get("title") or "")[:100],
+            "title": title_s[:100],
             "channel_title": str(v.get("channel_title") or "")[:60],
             "source_credit": str(v.get("source_credit") or v.get("channel_title") or "")[:40],
             "thumbnail_url": str(v.get("thumbnail_url") or ""),
@@ -807,24 +1492,67 @@ async def refresh_candidates(
             "score": float(v.get("score") or 0),
             "duration_sec": float(v.get("duration_sec") or 15.0),
             "keyword": kw,
+            "video_category": video_cat,
             "deal": {**deal, "referral_provider": ref_prov},
             "has_referral": True,
             "status": "pending",
-            "created_at": now_iso,
+            "created_at": str(v.get("created_at") or now_iso),
             "note": "",
         }
         added.append(cand)
         seen_vids.add(vid)
 
-    merged = added + existing
-    merged.sort(key=lambda c: (0 if c.get("status") == "pending" else 1, -float(c.get("score") or 0)))
+    merged = added + kept_existing + still_waiting
+    _status_ord = {"pending": 0, "waiting": 1, "failed": 2}
+    merged.sort(key=lambda c: (_status_ord.get(str(c.get("status") or ""), 3), -float(c.get("score") or 0)))
     save_candidates(bot.db, merged)
+
+    reason_summary = format_drop_reasons(drop_reasons)
+    daily_used_now = _daily_search_used(bot.db, tz_name=tz_name, now=now_dt)
+    dropped_total = sum(v for k, v in drop_reasons.items() if k != "budget")
+    summary_parts = [f"추가 {len(added)}개"]
+    if still_waiting:
+        summary_parts.append(f"대기 {len(still_waiting)}개")
+    if dropped_total or drop_reasons["budget"]:
+        summary_parts.append(f"사유({reason_summary})")
+    if run_budget["cache_hits"]:
+        summary_parts.append(f"캐시 {run_budget['cache_hits']}")
+    summary_line = " · ".join(summary_parts)
+
+    summary_doc = {
+        "at": now_iso,
+        "found": len(raw_videos or []),
+        "added": len(added),
+        "waiting": len(still_waiting),
+        "dropped_no_referral": dropped_no_ref,
+        "dropped_reported": dropped_reported,
+        "drop_reasons": drop_reasons,
+        "reason_summary": reason_summary,
+        "text": summary_line,
+        "search_budget": {
+            "daily_used": daily_used_now,
+            "daily_cap": daily_cap,
+            "run_used": run_budget["used"],
+            "run_cap": per_find_cap,
+            "cache_hits": run_budget["cache_hits"],
+        },
+    }
+    try:
+        bot.db.kv_set(KV_LAST_FIND_SUMMARY, json.dumps(summary_doc, ensure_ascii=False))
+    except Exception as exc:  # noqa: BLE001
+        log.warning("reel_finder: last find summary save failed: %s", exc)
+
     return {
         "ok": True,
         "found": len(raw_videos or []),
         "added": len(added),
+        "waiting": len(still_waiting),
         "dropped_no_referral": dropped_no_ref,
         "dropped_reported": dropped_reported,
+        "drop_reasons": drop_reasons,
+        "reason_summary": reason_summary,
+        "summary_text": summary_line,
+        "search_budget": summary_doc["search_budget"],
         "candidates": merged[:30],
     }
 

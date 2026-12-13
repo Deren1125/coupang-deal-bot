@@ -270,7 +270,11 @@ class DealBot:
         self.budget = ApiBudget(
             settings.coupang.max_calls_per_hour,
             reserve={"deeplink": settings.coupang.deeplink_reserve},
-            caps={"deeplink": settings.coupang.deeplink_max_per_hour, PHOTO_KIND: settings.coupang.photo_search_per_hour},
+            caps={
+                "deeplink": settings.coupang.deeplink_max_per_hour,
+                PHOTO_KIND: settings.coupang.photo_search_per_hour,
+                "reel": settings.coupang.reel_search_per_hour,
+            },
         )
         self.market: CoupangMarketReference | None = None
         if settings.secrets.has_coupang:

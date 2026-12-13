@@ -167,6 +167,20 @@ async function load() {
   draw();
 }
 
+function formatFindResult(d) {
+  if (!d) return '';
+  if (d.summary_text) return d.summary_text;
+  if (d.text) return d.text;
+  const r = d.drop_reasons || {};
+  const map = [['budget', '예산'], ['zero', '0건'], ['price', '가격'], ['referral', '레퍼럴'], ['mismatch', '불일치']];
+  const parts = map.filter(([k]) => Number(r[k] || 0) > 0).map(([k, lbl]) => `${lbl} ${r[k]}`);
+  const head = [`추가 ${d.added || 0}개`];
+  if (d.waiting) head.push(`대기 ${d.waiting}개`);
+  if (parts.length) head.push(`사유(${parts.join(' · ')})`);
+  else if (d.dropped_no_referral) head.push(`제외 ${d.dropped_no_referral}개`);
+  return head.join(' · ');
+}
+
 async function findCandidates() {
   if (finding) return;
   finding = true;
@@ -174,7 +188,7 @@ async function findCandidates() {
   try {
     const {s, d} = await postJson('find', {});
     if (s === 200 && d.ok) {
-      toast(`후보 ${d.added || 0}개 추가 (레퍼럴 없음 ${d.dropped_no_referral || 0}개 제외)`);
+      toast('후보 찾기: ' + formatFindResult(d));
       await load();
     } else {
       toast(d.text || '후보를 찾지 못했어요');
@@ -523,6 +537,11 @@ function draw() {
     el('button', {type: 'button', class: tabFilter === 'made' ? 'on' : '', onclick: () => { tabFilter = 'made'; draw(); }}, `만든 것 (${counts.made})`),
     el('button', {type: 'button', class: tabFilter === 'reported' ? 'on' : '', onclick: () => { tabFilter = 'reported'; draw(); }}, `신고·삭제 (${counts.reported})`));
 
+  const lastFind = data && data.last_find_summary;
+  const lastFindTxt = lastFind ? ('최근 찾기: ' + formatFindResult(lastFind) + (lastFind.search_budget ? ` (검색 ${lastFind.search_budget.daily_used || 0}/${lastFind.search_budget.daily_cap || 8})` : '')) : '';
+  const waitCnt = Number(counts.waiting || 0);
+  const candHdr = waitCnt > 0 ? `② 릴스 후보 (${candidates.length} · 예산 대기 ${waitCnt})` : `② 릴스 후보 (${candidates.length})`;
+
   box.replaceChildren(
     el('div', {class: 'dr-card'},
       hd,
@@ -530,8 +549,9 @@ function draw() {
       data && data.last_share_notice ? el('div', {class: 'dr-ok', text: data.last_share_notice}) : null,
       el('p', {class: 'dr-sub', text: '영상만 올림 · 레퍼럴 없는 물건 자동 차단 · 원본 저장 뒤 "공유 → Deren" 하면 해당 후보에 자동 연결돼 바로 발행됩니다'}),
       candBar,
+      lastFindTxt ? el('div', {class: 'dr-meta dr-find-res', text: lastFindTxt}) : null,
       directPane,
-      el('div', {class: 'dr-lbl'}, `② 릴스 후보 (${candidates.length})`),
+      el('div', {class: 'dr-lbl'}, candHdr),
       candidates.length ? candidates.slice(0, 12).map(renderCandidateCard) : el('p', {class: 'dr-sub', text: '대기 중인 바이럴 후보가 없어요 — "후보 새로 찾기"를 눌러 주세요'}),
       el('div', {class: 'dr-lbl'}, '릴스 목록', tabs),
       filtered.length ? filtered.map(renderReelCard) : el('p', {class: 'dr-sub', text: '이 칸에 릴스가 없어요'})

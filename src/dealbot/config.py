@@ -85,6 +85,8 @@ class CoupangConfig(BaseModel):
     deeplink_max_per_hour: int = 7  # 딥링크가 시간당 예산을 다 쓰지 못하게 (골드박스·시중가 조회 몫을 남김). 넘치는 쿠팡 딜은 기다림
     # 게시판에서 온 쿠팡 딜의 상품 사진 찾기 (주인 11/14 — 검색 API 로 상품번호가 같은 결과의 사진). 시간당 이만큼까지, 0 = 안 찾음
     photo_search_per_hour: int = 2
+    # 인스타 딜 릴스 후보 상품 찾기(kind='reel') 별도 시간당 상한 (딥링크·시중가 몫 보호)
+    reel_search_per_hour: int = 3
 
 
 class MarketCheckConfig(BaseModel):
