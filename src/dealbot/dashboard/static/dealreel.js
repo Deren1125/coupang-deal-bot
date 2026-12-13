@@ -172,7 +172,7 @@ function formatFindResult(d) {
   if (d.summary_text) return d.summary_text;
   if (d.text) return d.text;
   const r = d.drop_reasons || {};
-  const map = [['budget', '예산'], ['zero', '0건'], ['price', '가격'], ['referral', '레퍼럴'], ['mismatch', '불일치']];
+  const map = [['compilation', '모음 영상'], ['budget', '예산'], ['zero', '0건'], ['price', '가격'], ['referral', '레퍼럴'], ['mismatch', '불일치']];
   const parts = map.filter(([k]) => Number(r[k] || 0) > 0).map(([k, lbl]) => `${lbl} ${r[k]}`);
   const head = [`추가 ${d.added || 0}개`];
   if (d.waiting) head.push(`대기 ${d.waiting}개`);
@@ -356,10 +356,20 @@ async function markReported(reel, newStatus) {
   }
 }
 
+function candThumbSrc(c) {
+  if (!c) return '';
+  if (c.thumb_proxy_url && String(c.thumb_proxy_url).startsWith('/')) return String(c.thumb_proxy_url);
+  const vid = String(c.video_id || '').trim();
+  if (/^[A-Za-z0-9_-]{6,20}$/.test(vid)) return `${API}/thumb?vid=${encodeURIComponent(vid)}`;
+  const u = String(c.thumbnail_url || '').trim();
+  return (u.startsWith('/') || u.startsWith('data:')) ? u : '';
+}
+
 function renderCandidateCard(c) {
   const deal = c.deal || {};
   const isBusy = candBusyId === c.id;
   const fid = 'dr-cf-' + c.id;
+  const thumbSrc = candThumbSrc(c);
   const fi = el('input', {
     id: fid,
     type: 'file',
@@ -369,7 +379,7 @@ function renderCandidateCard(c) {
   });
   return el('div', {class: 'dr-cand', 'data-cid': c.id},
     el('div', {class: 'dr-chd'},
-      c.thumbnail_url ? el('img', {class: 'dr-th', src: c.thumbnail_url, alt: '후보 썸네일', loading: 'lazy'}) : null,
+      thumbSrc ? el('img', {class: 'dr-th', src: thumbSrc, alt: '후보 썸네일', loading: 'lazy'}) : null,
       el('div', {style: 'flex:1;min-width:0;display:grid;gap:4px'},
         el('div', {class: 'dr-row'},
           el('span', {class: 'dr-bdg' + (c.region === 'global' ? ' gl' : ''), text: c.region === 'global' ? '해외 바이럴' : '국내 인기'}),

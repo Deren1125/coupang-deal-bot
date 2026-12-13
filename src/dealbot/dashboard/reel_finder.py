@@ -67,9 +67,23 @@ REEL_KW_LLM_PER_FIND_CAP = 6  # 찾기 1회당 검색어 LLM 호출 최대 6회
 REEL_SEARCH_CACHE_TTL_SEC = 7 * 86400
 REEL_SEARCH_CACHE_MAX = 200
 REEL_KW_TASK = "reel_kw"
+REEL_VERIFY_TASK = "reel_verify"
+HOUSEHOLD_MAX_PRICE_WON = 100_000
+HOUSEHOLD_CATEGORIES: frozenset[str] = frozenset({
+    "kitchen",
+    "cleaning",
+    "storage",
+    "lighting",
+    "climate",
+    "bath",
+    "beauty",
+    "pet",
+    "car",
+})
 
-DROP_REASON_ORDER: tuple[str, ...] = ("budget", "zero", "price", "referral", "mismatch")
+DROP_REASON_ORDER: tuple[str, ...] = ("compilation", "budget", "zero", "price", "referral", "mismatch")
 DROP_REASON_LABELS: dict[str, str] = {
+    "compilation": "모음 영상",
     "budget": "예산",
     "zero": "0건",
     "price": "가격",
@@ -161,7 +175,7 @@ EN_TO_KO_HINTS: dict[str, str] = {k: v[0] for k, v in EN_TO_KO_PRODUCT_HINTS.ite
 # 막연한 일반 문구(구체 상품명 없이 꿀템·용품·추천 등만 있는 경우)는 검색어로 쓰지 않음
 _VAGUE_KW_WORDS = {
     "주방", "꿀템", "정리", "생활", "아이디어", "용품", "살림템", "추천", "추천템",
-    "신박템", "신박한", "필수템", "자취", "쿠팡", "신상", "아이템", "제품", "물건", "인기",
+    "신박템", "신박한", "필수템", "자취", "쿠팡", "신상", "아이템", "제품", "물건", "인기", "바이럴",
 }
 
 # 상품명 기반 구체(강한) 단서 — 모든 칸을 비교해 가장 길고 구체적인 단서가 이김 (순서 의존 금지)
@@ -172,7 +186,7 @@ _CATEGORY_NAME_CUES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("climate", ("넥밴드 선풍기", "선풍기", "가습기", "제습기", "온풍기", "히터", "공기청정기", "냉풍기", "넥밴드")),
     ("tech", ("감열 라벨 프린터", "미니 포토 프린터", "라벨프린터", "프린터", "라벨기", "보조배터리", "무선충전기", "충전기", "맥세이프", "스마트플러그", "스마트 플러그", "키보드", "마우스", "이어폰", "스피커", "삼각대", "카메라", "어댑터", "멀티탭", "허브", "ssd", "usb")),
     ("bath", ("자동 손세정기", "손세정기", "디스펜서", "샤워헤드", "샤워기", "칫솔", "치약", "면도기", "헤어드라이기", "헤어드라이어", "드라이기", "드라이어", "고데기", "비누받침", "욕실매트", "수건")),
-    ("kitchen", ("야채 다지기", "다지기", "채칼", "양념통", "오일스프레이", "오일 스프레이", "진공포장기", "진공 포장기", "믹서기", "블렌더", "텀블러", "보온병", "얼음틀", "수세미", "싱크대", "프라이팬", "냄비", "도마", "식칼", "주방가위", "밀폐용기", "식기건조대", "에어프라이어", "커피머신", "주전자", "국자")),
+    ("kitchen", ("곡물 디스펜서", "쌀통", "곡물통", "야채 다지기", "다지기", "채칼", "양념통", "오일스프레이", "오일 스프레이", "진공포장기", "진공 포장기", "믹서기", "블렌더", "텀블러", "보온병", "얼음틀", "수세미", "싱크대", "프라이팬", "냄비", "도마", "식칼", "주방가위", "밀폐용기", "식기건조대", "에어프라이어", "커피머신", "주전자", "국자")),
     ("storage", ("데스크 정리함", "서랍 정리함", "신발 정리대", "선정리 홀더", "케이블홀더", "정리함", "정리대", "수납함", "수납장", "행거", "옷걸이", "신발정리", "서랍정리", "트롤리", "바구니", "선정리")),
     ("beauty", ("화장품", "선크림", "세럼", "로션", "스킨케어", "립스틱", "립밤", "마스크팩", "클렌징", "향수", "메이크업", "화장솜", "퍼프", "헤어에센스", "헤어오일")),
     ("fashion", ("티셔츠", "맨투맨", "후드티", "원피스", "청바지", "슬랙스", "자켓", "패딩", "코트", "운동화", "스니커즈", "슬리퍼", "양말", "모자", "백팩", "지갑", "벨트")),
@@ -185,7 +199,7 @@ _CATEGORY_NAME_CUES: tuple[tuple[str, tuple[str, ...]], ...] = (
 _DOMAIN_ANCHOR_CUES: dict[str, tuple[str, ...]] = {
     "car": ("차량용", "자동차"),
     "pet": ("반려동물", "강아지", "고양이", "애견"),
-    "kitchen": ("싱크대", "양념통", "수세미"),
+    "kitchen": ("싱크대", "양념통", "수세미", "곡물 디스펜서", "곡물통", "쌀통"),
 }
 
 # 여러 칸에 걸치는 약한 단서 (강한 단서·쿠팡 카테고리가 전혀 없을 때만 보조 판별)
@@ -220,13 +234,61 @@ _COMPATIBLE_CATEGORY_PAIRS: frozenset[frozenset[str]] = frozenset({
     frozenset({"cleaning", "bath"}),
 })
 
+# 핵심 물건 이름 추출 시 떼어 낼 수식어·재질·일반 용어
+_ITEM_MODIFIER_WORDS: frozenset[str] = frozenset({
+    "무선", "유선", "미니", "소형", "대형", "대용량", "휴대용", "휴대", "자동", "전동", "수동",
+    "충전식", "충전", "스마트", "감열", "실리콘", "유리", "스텐", "스테인리스", "플라스틱", "원목",
+    "자석", "마그네틱", "회전", "회전식", "만능", "초고속", "고속", "강력", "다용도", "벽걸이",
+    "접이식", "보냉", "보온", "음이온", "프리미엄", "바이럴", "무지", "세트", "신형", "최신",
+    "원터치", "핸디", "데스크", "차량용", "가정용", "주방용", "욕실용", "거치", "정리", "수납",
+})
+_GENERIC_CONTAINER_WORDS: frozenset[str] = frozenset({
+    "거치대", "홀더", "선반", "정리함", "정리대", "수납함", "수납장", "보관함",
+    "케이스", "커버", "받침대", "걸이", "트레이", "용기", "파우치",
+})
+
+# 여러 물건 모음 영상 판별 패턴 (수집 단계 제외 → 대시보드 '모음 영상')
+_COMPILATION_ALWAYS_RE = re.compile(
+    r"(?:"
+    r"모음(?:집)?|총정리"
+    r"|(?:꿀템|살림템|추천템|필수템|아이템|제품|물건)\s*\d+\s*(?:가지|선|종|개)"
+    r"|\d+\s*가지\s*(?:꿀템|살림템|추천템|필수템|아이템|제품|물건|추천)?"
+    r"|(?:베스트|best|top)\s*(?:[2-9]|[1-9]\d+)"
+    r"|\b(?:buys|hauls?|products|gadgets|items)\b"
+    r"|(?<!#)\b(?:[2-9]|[1-9]\d+)\s+(?:amazon|tiktok|home|kitchen|viral|cool|useful|best|must[\s-]have)\b"
+    r"|(?<!#)\b(?:[2-9]|[1-9]\d+)\s+(?:finds|things|hacks)\b"
+    r")",
+    re.IGNORECASE,
+)
+_COMPILATION_FINDS_QUAL_RE = re.compile(
+    r"(?:"
+    r"\b(?:home|kitchen|useful|best|top|viral|must[\s-]have|my|favorite|fav|random|weird|cool|tiktok)\s+finds\b"
+    r"|\bfinds\s+(?:haul|part|vol|list|you\s+need|that|under|compilation|202\d)\b"
+    r")",
+    re.IGNORECASE,
+)
+_FINDS_WORD_RE = re.compile(r"\bfinds\b", re.IGNORECASE)
+
+# 도서·책 판별 패턴 (책상·책장·책꽂이 등 가구/수납은 제외)
+_BOOK_CAT_KEYWORDS: tuple[str, ...] = ("도서", "서적", "문고", "잡지", "만화", "교재", "참고서", "전자책", "e북", "ebook", "book")
+_BOOK_NAME_RE = re.compile(
+    r"(?:"
+    r"\d+\s*권(?:\s|$|세트|묶음)"
+    r"|양장본|단행본|전집|문고판|개정판|초판|화보집|도감|문제집|수험서|도서"
+    r"|(?:^|\s)(?:[가-힣]{1,6}\s*)?책(?![상장꽂받가갈])(?:\s|$|\d|세트)"
+    r")",
+    re.IGNORECASE,
+)
+_HOUSEHOLD_CAT_TEXT_CUES: tuple[str, ...] = ("생활용품", "주방용품", "욕실용품", "수납용품", "청소용품", "세탁용품")
+_YT_VID_RE = re.compile(r"^[A-Za-z0-9_-]{6,20}$")
+
 _KW_LLM_SYSTEM = (
     "너는 쇼츠 제품 영상을 보고 한국 쿠팡에서 똑같은 상품을 찾을 검색어를 뽑는 분류기다.\n"
     "영상 제목과 설명에서 핵심 상품 1개를 골라 한국어 쿠팡 검색어 1개(구체 품목명 2~24자)와 상품 종류(category)를 JSON 으로만 답하라.\n"
     "규칙:\n"
-    "- '주방 꿀템 정리', '생활 아이디어 용품', '살림템 추천' 같은 막연한 문구 금지.\n"
+    "- '주방 꿀템 정리', '생활 아이디어 용품', '살림템 추천', '바이럴 후드' 같은 막연한 문구 금지.\n"
     "- 반드시 실제 살 수 있는 구체 상품명만(예: '전동 청소솔', '야채 다지기', '감열 미니 프린터', '무선 센서등').\n"
-    "- 상품이 뚜렷하지 않으면 keyword 는 빈 문자열, category 는 'other'."
+    "- 여러 물건 모음 영상이거나 상품이 뚜렷하지 않으면 keyword 는 빈 문자열, category 는 'other'."
 )
 _KW_LLM_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -238,11 +300,83 @@ _KW_LLM_SCHEMA: dict[str, Any] = {
     "additionalProperties": False,
 }
 
+_SAME_PROD_SYSTEM = (
+    "너는 쇼츠 영상 속 물건과 쿠팡 검색 상품이 실제로 같은 물건인지 판정하는 검수기다.\n"
+    "영상 제목·추출 검색어와 쿠팡 상품명·카테고리를 비교해 같은 물건이면 same=true, answer='yes', "
+    "다른 물건이거나 애매하면 same=false, answer='no' 로 JSON 만 답하라.\n"
+    "예: 회전 곡물 디스펜서 vs 양념통 세트 -> no / 바이럴 후드 vs 무지 후드티 -> no / "
+    "회전 곡물 디스펜서 vs 6칸 잡곡 보관함 디스펜서 -> yes."
+)
+_SAME_PROD_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "same": {"type": "boolean"},
+        "answer": {"type": "string", "enum": ["yes", "no"]},
+    },
+    "required": ["same", "answer"],
+    "additionalProperties": False,
+}
+
 _ISO_DUR_RE = re.compile(r"^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$")
 _NOISE_WORDS_RE = re.compile(
     r"\b(?:shorts?|viral|amazon\s+finds?|tiktok\s+made\s+me\s+buy\s+it|must\s+have|part\s*\d+|#\S+|202[4-9]|fyp)\b",
     re.IGNORECASE,
 )
+
+
+def youtube_thumbnail_url(video_id: str, existing: str = "") -> str:
+    """유튜브 후보 썸네일 표준 주소(https://i.ytimg.com/vi/<id>/hqdefault.jpg)를 보장한다."""
+    cur = str(existing or "").strip()
+    if cur.startswith("https://i.ytimg.com/vi/"):
+        return cur
+    vid = str(video_id or "").strip()
+    if _YT_VID_RE.fullmatch(vid):
+        return f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg"
+    return cur
+
+
+def is_compilation_video(title: str, description: str = "") -> bool:
+    """여러 물건 모음 영상(finds/buys/haul/모음/꿀템 N가지/products 등) 여부를 판별한다."""
+    blob = f"{title or ''} {description[:240] if description else ''}".strip()
+    if not blob:
+        return False
+    if _COMPILATION_ALWAYS_RE.search(blob):
+        return True
+    if _FINDS_WORD_RE.search(blob):
+        if _COMPILATION_FINDS_QUAL_RE.search(blob):
+            return True
+        # 단일 구체 상품명(EN_TO_KO_PRODUCT_HINTS) 없이 'finds' 만 있으면 모음 영상으로 제외
+        low = blob.lower()
+        has_single_product = any(en_key in low for en_key in EN_TO_KO_PRODUCT_HINTS)
+        if not has_single_product:
+            return True
+    return False
+
+
+def is_book_product(product_name: str, product_category: str = "") -> bool:
+    """책·도서 칸이거나 도서 상품(예: '건축 책 3권')인지 판별한다."""
+    cat_low = str(product_category or "").strip().lower()
+    if cat_low and any(k in cat_low for k in _BOOK_CAT_KEYWORDS):
+        return True
+    if cat_low and ("책" in cat_low) and not any(x in cat_low for x in ("책상", "책장", "책꽂이")):
+        return True
+    name = str(product_name or "").strip()
+    if name and _BOOK_NAME_RE.search(name):
+        return True
+    return False
+
+
+def is_price_unreasonable(video_category: str, price: int, product_category: str = "") -> bool:
+    """영상 속 물건이 생활용품인데 상품 가격이 10만원을 넘으면 True(제외)."""
+    if int(price or 0) <= HOUSEHOLD_MAX_PRICE_WON:
+        return False
+    v_cat = str(video_category or "").strip().lower()
+    if v_cat in HOUSEHOLD_CATEGORIES:
+        return True
+    p_cat = str(product_category or "").strip()
+    if p_cat and any(cue in p_cat for cue in _HOUSEHOLD_CAT_TEXT_CUES):
+        return True
+    return False
 
 
 def parse_iso_duration(iso_dur: str | None) -> float:
@@ -363,26 +497,124 @@ def categories_compatible(
     *,
     video_kw: str = "",
 ) -> bool:
-    """영상 상품의 종류와 연결 상품의 종류가 맞는지 검사 (다르면 False → 불일치 제외)."""
+    """영상 상품의 종류와 연결 상품의 종류가 맞는지 검사 (영상 종류가 other 이거나 다르면 False → 불일치 제외)."""
+    if is_book_product(product_name, product_category):
+        return False
     v_cat = str(video_category or "").strip().lower()
     if v_cat not in PRODUCT_CATEGORIES:
         v_cat = "other"
     if v_cat == "other" and video_kw:
         v_cat = classify_product_category(video_kw)
+    if v_cat == "other":
+        return False
 
     p_cat = classify_product_category(product_name, product_category)
-    if v_cat == "other":
-        return True
     if p_cat == v_cat:
         return True
     if frozenset({v_cat, p_cat}) in _COMPATIBLE_CATEGORY_PAIRS:
         return True
     if p_cat == "other":
-        # 상품 종류를 못 잡았을 때는 검색어 핵심 한국어 토큰이 하나라도 상품명에 들어야 허용
-        p_low = str(product_name or "").lower()
-        kw_toks = [t for t in re.findall(r"[가-힣a-zA-Z0-9]{2,}", str(video_kw or "").lower()) if t not in _VAGUE_KW_WORDS]
-        return any(t in p_low for t in kw_toks) if kw_toks else True
+        # 상품 종류를 못 잡았을 때는 검색어 핵심 물건 낱말이 하나라도 상품명에 들어야 허용
+        return has_core_item_token(video_kw, product_name) if video_kw else False
     return False
+
+
+def extract_core_item_tokens(keyword: str) -> list[str]:
+    """검색어에서 수식어·일반 용어를 뺀 핵심 물건 이름 낱말 목록을 뽑는다(예: '회전 곡물 디스펜서' → ['곡물', '디스펜서'])."""
+    raw = re.sub(r"\s+", " ", str(keyword or "")).strip().lower()
+    if not raw:
+        return []
+    toks = [
+        t for t in re.findall(r"[가-힣a-zA-Z0-9]{2,}", raw)
+        if not t.isdigit() and t not in _VAGUE_KW_WORDS
+    ]
+    if not toks:
+        return []
+    non_mod = [t for t in toks if t not in _ITEM_MODIFIER_WORDS]
+    cand = non_mod or toks
+    specific = [t for t in cand if t not in _GENERIC_CONTAINER_WORDS]
+    return specific or cand
+
+
+def has_core_item_token(keyword: str, product_name: str) -> bool:
+    """핵심 물건 이름 낱말 중 하나 이상이 상품명에 들어 있는지 확인한다."""
+    core = extract_core_item_tokens(keyword)
+    if not core:
+        return False
+    p_low = re.sub(r"\s+", " ", str(product_name or "")).strip().lower()
+    p_comp = p_low.replace(" ", "")
+    return any((t in p_low or t in p_comp) for t in core)
+
+
+async def verify_same_product_llm(
+    *,
+    video_title: str,
+    video_kw: str,
+    product_name: str,
+    product_category: str = "",
+    run_budget: dict[str, int] | None = None,
+    llm_per_find_cap: int = REEL_KW_LLM_PER_FIND_CAP,
+    llm_asker: Any = None,
+) -> bool:
+    """핵심 물건 낱말이 상품명에 없을 때 haiku LLM 한 번으로 '같은 물건인가(yes/no)' 판정.
+    찾기 1회당 6번 상한(run_budget['llm_used'] < llm_per_find_cap) 안에서만 호출하며, 예산이 모자라거나 실패하면 False(제외)."""
+    llm_used = int((run_budget or {}).get("llm_used", 0))
+    if llm_per_find_cap > 0 and llm_used >= llm_per_find_cap:
+        return False
+
+    user_msg = (
+        f"영상 제목: {str(video_title or '').strip()[:120]}\n"
+        f"추출 검색어: {str(video_kw or '').strip()[:40]}\n"
+        f"쿠팡 상품명: {str(product_name or '').strip()[:120]}\n"
+        f"쿠팡 카테고리: {str(product_category or '').strip()[:80] or '(없음)'}"
+    )
+    res: dict[str, Any] | None = None
+    try:
+        if llm_asker is not None:
+            if run_budget is not None:
+                run_budget["llm_used"] = llm_used + 1
+            res = await llm_asker.ask(_SAME_PROD_SYSTEM, user_msg, _SAME_PROD_SCHEMA)
+        else:
+            prov = api_credit.provider(REEL_VERIFY_TASK)
+            asker = JsonAsker(
+                None,
+                cli_model="haiku",
+                timeout=15,
+                effort="low",
+                max_tokens=128,
+                task=REEL_VERIFY_TASK,
+                posted=False,
+            )
+            if prov == "api" and api_credit.allow(REEL_VERIFY_TASK)[0]:
+                if run_budget is not None:
+                    run_budget["llm_used"] = llm_used + 1
+                model = api_credit.api_model("haiku", posted=False)
+                res = await api_credit.ask(
+                    REEL_VERIFY_TASK,
+                    model,
+                    _SAME_PROD_SYSTEM,
+                    user_msg,
+                    schema=_SAME_PROD_SCHEMA,
+                    effort="low",
+                    max_tokens=128,
+                    timeout=15,
+                )
+            elif asker.configured:
+                if run_budget is not None:
+                    run_budget["llm_used"] = llm_used + 1
+                res = await asker.ask(_SAME_PROD_SYSTEM, user_msg, _SAME_PROD_SCHEMA)
+            else:
+                return False
+    except (LLMError, api_credit.ApiError, Exception) as exc:  # noqa: BLE001
+        log.warning("reel_finder: same-product LLM verify failed (%s): %s", type(exc).__name__, str(exc)[:120])
+        return False
+
+    if not isinstance(res, dict):
+        return False
+    ans = str(res.get("answer") or "").strip().lower()
+    if ans in ("yes", "no"):
+        return ans == "yes"
+    return bool(res.get("same") is True)
 
 
 def extract_product_info_rule(title: str, description: str = "") -> tuple[str, str]:
@@ -674,7 +906,7 @@ async def fetch_youtube_viral_shorts(
                     "description": meta["description"],
                     "channel_title": meta["channel_title"],
                     "source_credit": handle or meta["channel_title"],
-                    "thumbnail_url": meta["thumbnail_url"],
+                    "thumbnail_url": youtube_thumbnail_url(vid, str(meta["thumbnail_url"] or "")),
                     "source_url": f"https://www.youtube.com/shorts/{vid}",
                     "views": views,
                     "likes": likes,
@@ -835,10 +1067,13 @@ async def match_product_and_referral(
     *,
     topic_kind: str = "useful",
     video_category: str = "",
+    video_title: str = "",
     run_budget: dict[str, int] | None = None,
     per_find_cap: int = REEL_SEARCH_PER_FIND_CAP,
     daily_cap: int = REEL_SEARCH_DAILY_CAP,
     deeplink_per_find_cap: int = REEL_DEEPLINK_PER_FIND_CAP,
+    llm_per_find_cap: int = REEL_KW_LLM_PER_FIND_CAP,
+    verify_llm_asker: Any = None,
     now: datetime | None = None,
     return_detail: bool = False,
 ) -> Any:
@@ -847,9 +1082,11 @@ async def match_product_and_referral(
     - 쿠팡 search 응답 dict 목록은 parse_api_product(raw, "reel") 로 Product 변환.
     - 릴스 검색은 kind="reel" 별도 예산 · 하루 8회 상한(실제 API 호출은 실패해도 셈) · 1회 찾기 상한 · 결과 kv 7일 캐시.
     - coupang.deeplink 는 A·B갈래 합쳐 찾기 1회 최대 2회(성공 시 즉시 중단)로 본 발행 예약 몫을 보호.
-    - 영상 상품 종류와 연결 상품 종류가 다르면 제외(mismatch).
+    - 영상 상품 종류가 'other' 이거나 연결 상품 종류가 다르면 제외(mismatch).
+    - 도서·책 상품 제외(mismatch), 생활용품 10만원 초과 제외(price).
+    - 종류가 같아도 핵심 물건 낱말이 상품명에 없으면 haiku LLM 1회 판정(상한 6회 안, 모자라면 제외).
     - B갈래(최근 딜 DB) 쿠팡 딜도 coupang.deeplink 로 레퍼럴 변환.
-    - return_detail=True 면 (deal_or_none, drop_reason) 반환 (budget|zero|price|referral|mismatch|"").
+    - return_detail=True 면 (deal_or_none, drop_reason) 반환 (compilation|budget|zero|price|referral|mismatch|"").
     """
     kw = re.sub(r"\s+", " ", str(keyword or "")).strip()
     if not kw:
@@ -858,6 +1095,8 @@ async def match_product_and_referral(
     eff_cat = str(video_category or "").strip().lower()
     if eff_cat not in PRODUCT_CATEGORIES or eff_cat == "other":
         eff_cat = classify_product_category(kw)
+    if eff_cat == "other":
+        return (None, "mismatch") if return_detail else None
 
     db = getattr(bot, "db", None)
     tz_name = str(getattr(getattr(getattr(bot, "settings", None), "app", None), "timezone", None) or "Asia/Seoul")
@@ -900,6 +1139,20 @@ async def match_product_and_referral(
         finally:
             if not local_limited:
                 budget_state["deeplink_used"] = int(budget_state.get("deeplink_used", 0)) + 1
+
+    async def _passes_item_name(prod_name: str, prod_cat: str) -> bool:
+        """핵심 물건 낱말이 상품명에 있으면 즉시 통과, 없으면 haiku LLM 1회 판정(상한 6회 안, 모자라면 False)."""
+        if has_core_item_token(kw, prod_name):
+            return True
+        return await verify_same_product_llm(
+            video_title=video_title,
+            video_kw=kw,
+            product_name=prod_name,
+            product_category=prod_cat,
+            run_budget=budget_state,
+            llm_per_find_cap=llm_per_find_cap,
+            llm_asker=verify_llm_asker,
+        )
 
     # A) 쿠팡 파트너스 공식 검색(kind="reel", 7일 kv 캐시, 하루 8회/1회 상한) + parse_api_product + 딥링크
     if coupang is not None and hasattr(coupang, "search"):
@@ -963,10 +1216,17 @@ async def match_product_and_referral(
             else:
                 continue
 
-            if not getattr(p, "price", 0) or int(p.price) <= 0:
+            p_cat_str = str(p.category or "")
+            if is_book_product(p.name, p_cat_str):
+                saw_mismatch = True
+                continue
+            if not getattr(p, "price", 0) or int(p.price) <= 0 or is_price_unreasonable(eff_cat, int(p.price), p_cat_str):
                 saw_price = True
                 continue
-            if not categories_compatible(eff_cat, p.name, str(p.category or ""), video_kw=kw):
+            if not categories_compatible(eff_cat, p.name, p_cat_str, video_kw=kw):
+                saw_mismatch = True
+                continue
+            if not await _passes_item_name(p.name, p_cat_str):
                 saw_mismatch = True
                 continue
 
@@ -998,7 +1258,7 @@ async def match_product_and_referral(
                 "discount_pct": max(0, min(95, pct)),
                 "mall": "쿠팡",
                 "shop": "coupang",
-                "category": str(p.category or ""),
+                "category": p_cat_str,
                 "topic_kind": topic_kind,
                 "disclosure": _disclosure_for_shop("coupang", "쿠팡"),
                 "image_url": str(getattr(p, "image_url", "") or ""),
@@ -1023,14 +1283,19 @@ async def match_product_and_referral(
         if shop == "naver" or "네이버" in mall:
             continue
         title = str(d.get("title") or "")
+        d_cat = str(d.get("category") or "")
         title_low = title.lower()
         hits = sum(1 for t in tokens if t in title_low)
         if tokens and hits == 0:
             continue
-        if int(d.get("price") or 0) <= 0:
+        if is_book_product(title, d_cat):
+            saw_mismatch = True
+            continue
+        d_price = int(d.get("price") or 0)
+        if d_price <= 0 or is_price_unreasonable(eff_cat, d_price, d_cat):
             saw_price = True
             continue
-        if not categories_compatible(eff_cat, title, str(d.get("category") or ""), video_kw=kw):
+        if not categories_compatible(eff_cat, title, d_cat, video_kw=kw):
             saw_mismatch = True
             continue
         link_url = str(d.get("link_url") or "").strip()
@@ -1040,6 +1305,11 @@ async def match_product_and_referral(
     b_candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
 
     for _has_ref, _hits, d, shop, mall, link_url, ok_ref, prov in b_candidates:
+        d_title = str(d.get("title") or "")
+        d_cat = str(d.get("category") or "")
+        if not await _passes_item_name(d_title, d_cat):
+            saw_mismatch = True
+            continue
         if ok_ref:
             matched = {**d, "link_url": link_url, "referral_provider": prov, "topic_kind": topic_kind}
             return (matched, "") if return_detail else matched
@@ -1438,7 +1708,7 @@ def _waiting_candidate_entry(
         "description": desc_s[:240],
         "channel_title": str(v.get("channel_title") or "")[:60],
         "source_credit": str(v.get("source_credit") or v.get("channel_title") or "")[:40],
-        "thumbnail_url": str(v.get("thumbnail_url") or ""),
+        "thumbnail_url": youtube_thumbnail_url(vid, str(v.get("thumbnail_url") or "")),
         "source_url": str(v.get("source_url") or ""),
         "views": int(v.get("views") or 0),
         "likes": int(v.get("likes") or 0),
@@ -1463,10 +1733,13 @@ async def _call_matcher(
     kw: str,
     *,
     video_category: str,
+    video_title: str,
     run_budget: dict[str, int],
     per_find_cap: int,
     daily_cap: int,
     deeplink_per_find_cap: int,
+    llm_per_find_cap: int,
+    verify_llm_asker: Any,
     now: datetime | None,
 ) -> tuple[dict[str, Any] | None, str]:
     if matcher is match_product_and_referral or _search_accepts_kw(matcher, "return_detail"):
@@ -1480,6 +1753,12 @@ async def _call_matcher(
         }
         if matcher is match_product_and_referral or _search_accepts_kw(matcher, "deeplink_per_find_cap"):
             call_kw["deeplink_per_find_cap"] = deeplink_per_find_cap
+        if matcher is match_product_and_referral or _search_accepts_kw(matcher, "video_title"):
+            call_kw["video_title"] = video_title
+        if matcher is match_product_and_referral or _search_accepts_kw(matcher, "llm_per_find_cap"):
+            call_kw["llm_per_find_cap"] = llm_per_find_cap
+        if matcher is match_product_and_referral or _search_accepts_kw(matcher, "verify_llm_asker"):
+            call_kw["verify_llm_asker"] = verify_llm_asker
         res = await matcher(bot, kw, **call_kw)
     else:
         res = await matcher(bot, kw)
@@ -1497,6 +1776,7 @@ async def refresh_candidates(
     youtube_fetch_fn: Callable[..., Any] | None = None,
     match_fn: Callable[..., Any] | None = None,
     llm_asker: Any = None,
+    verify_llm_asker: Any = None,
     reported_sources: dict[str, Any] | None = None,
     per_find_cap: int = REEL_SEARCH_PER_FIND_CAP,
     daily_cap: int = REEL_SEARCH_DAILY_CAP,
@@ -1504,9 +1784,9 @@ async def refresh_candidates(
     llm_per_find_cap: int = REEL_KW_LLM_PER_FIND_CAP,
     now: datetime | None = None,
 ) -> dict[str, Any]:
-    """유튜브 공식 API 후보 탐색 → 경량 LLM 검색어+종류(검색 예산 남은 영상만 · 최대 6회) →
-    쿠팡(kind='reel', 하루8회·1회3회·7일캐시)/DB 매칭(딥링크 최대 2회) →
-    예산 초과 후보는 'waiting'(대기), 나머지는 탈락 이유 5종(예산·0건·가격·레퍼럴·불일치)으로 집계."""
+    """유튜브 공식 API 후보 탐색 → 모음 영상 제외 → 경량 LLM 검색어+종류(검색 예산 남은 영상만 · 최대 6회) →
+    쿠팡(kind='reel', 하루8회·1회3회·7일캐시)/DB 매칭(종류·물건이름+haiku검증·도서/가격·딥링크 최대 2회) →
+    예산 초과 후보는 'waiting'(대기), 나머지는 탈락 이유 6종(모음 영상·예산·0건·가격·레퍼럴·불일치)으로 집계."""
     from dealbot.dashboard.dealreel import credit_key
 
     fetcher = youtube_fetch_fn or fetch_youtube_viral_shorts
@@ -1556,6 +1836,12 @@ async def refresh_candidates(
         preset_kw = str(v.get("keyword") or "").strip()
         preset_cat = str(v.get("video_category") or "").strip().lower()
 
+        # 여러 물건 모음 영상(finds/buys/haul/모음/꿀템 N가지/products 등)은 수집 단계에서 즉시 제외
+        if is_compilation_video(title_s, desc_s):
+            drop_reasons["compilation"] += 1
+            dropped_no_ref += 1
+            continue
+
         # 검색어 LLM 은 이번 찾기에서 실제로 검색할 예산이 남아 있고, 1회 최대 6회 상한 안일 때만 호출
         has_search_budget = _has_search_budget_left(
             bot,
@@ -1592,7 +1878,10 @@ async def refresh_candidates(
             else:
                 kw, video_cat = "", "other"
 
-        if not kw:
+        if kw and (video_cat not in PRODUCT_CATEGORIES or video_cat == "other"):
+            video_cat = classify_product_category(kw)
+
+        if not kw or video_cat == "other":
             if not allow_llm_now:
                 # 검색/LLM 예산이 다 차서 LLM 추출을 건너뛴 영상은 버리지 않고 '대기(waiting)'로 저장
                 drop_reasons["budget"] += 1
@@ -1602,14 +1891,18 @@ async def refresh_candidates(
                         vid=vid,
                         title_s=title_s,
                         desc_s=desc_s,
-                        kw="",
+                        kw="" if not kw else kw,
                         video_cat="other",
                         now_iso=now_iso,
                     )
                 )
                 seen_vids.add(vid)
-            else:
+            elif not kw:
                 drop_reasons["zero"] += 1
+                dropped_no_ref += 1
+            else:
+                # 영상 상품 종류를 정하지 못한(other) 경우 후보 제외 (이유: 불일치)
+                drop_reasons["mismatch"] += 1
                 dropped_no_ref += 1
             continue
 
@@ -1618,10 +1911,13 @@ async def refresh_candidates(
             bot,
             kw,
             video_category=video_cat,
+            video_title=title_s,
             run_budget=run_budget,
             per_find_cap=per_find_cap,
             daily_cap=daily_cap,
             deeplink_per_find_cap=deeplink_per_find_cap,
+            llm_per_find_cap=llm_per_find_cap,
+            verify_llm_asker=verify_llm_asker,
             now=now_dt,
         )
 
@@ -1663,7 +1959,7 @@ async def refresh_candidates(
             "title": title_s[:100],
             "channel_title": str(v.get("channel_title") or "")[:60],
             "source_credit": str(v.get("source_credit") or v.get("channel_title") or "")[:40],
-            "thumbnail_url": str(v.get("thumbnail_url") or ""),
+            "thumbnail_url": youtube_thumbnail_url(vid, str(v.get("thumbnail_url") or "")),
             "source_url": str(v.get("source_url") or ""),
             "views": int(v.get("views") or 0),
             "likes": int(v.get("likes") or 0),

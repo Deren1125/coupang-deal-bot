@@ -421,8 +421,9 @@ async def test_dashboard_find_reports_all_five_drop_reasons_and_logs_warning(
     desk = bot.dashboard.api.dealreel  # type: ignore[union-attr]
     h = session_headers(bot)
 
-    async def fake_yt_5() -> list[dict[str, Any]]:
+    async def fake_yt_6() -> list[dict[str, Any]]:
         return [
+            _video("d_comp", "Amazon home buys you need", score=98.0),
             _video("d_zero", "Mini Humidifier Desk", score=95.0),
             _video("d_price", "Fabric Shaver Lint Remover", score=90.0),
             _video("d_ref", "Motion Sensor Light Hallway", score=85.0),
@@ -430,7 +431,7 @@ async def test_dashboard_find_reports_all_five_drop_reasons_and_logs_warning(
             _video("d_bud", "Glass Oil Sprayer", score=75.0),
         ]
 
-    desk.youtube_fetch_fn = fake_yt_5
+    desk.youtube_fetch_fn = fake_yt_6
     try:
         with caplog.at_level(logging.WARNING, logger="dealbot.dashboard.reel_finder"):
             st_f, res_f, _ = await post_json(bot, "/dashboard/api/dealreel/find", {}, h)
@@ -438,13 +439,14 @@ async def test_dashboard_find_reports_all_five_drop_reasons_and_logs_warning(
         assert res_f["added"] == 0
         assert res_f["waiting"] == 1
         assert res_f["drop_reasons"] == {
+            "compilation": 1,
             "budget": 1,
             "zero": 1,
             "price": 1,
             "referral": 1,
             "mismatch": 1,
         }
-        for label in ("예산 1", "0건 1", "가격 1", "레퍼럴 1", "불일치 1"):
+        for label in ("모음 영상 1", "예산 1", "0건 1", "가격 1", "레퍼럴 1", "불일치 1"):
             assert label in res_f["reason_summary"]
             assert label in res_f["summary_text"]
         assert any("coupang search failed" in rec.message and rec.levelno == logging.WARNING for rec in caplog.records)
@@ -454,6 +456,7 @@ async def test_dashboard_find_reports_all_five_drop_reasons_and_logs_warning(
         assert st_s == 200 and state_d["ok"] is True
         assert state_d["counts"]["waiting"] == 1
         assert state_d["last_find_summary"]["drop_reasons"] == res_f["drop_reasons"]
+        assert "모음 영상 1" in state_d["last_find_summary"]["text"]
         assert "불일치 1" in state_d["last_find_summary"]["text"]
     finally:
         await http.aclose()
@@ -723,3 +726,300 @@ def test_per_find_cap_aligned_with_hourly_reel_cap() -> None:
     assert reel_finder.REEL_SEARCH_PER_FIND_CAP <= cfg.reel_search_per_hour
     assert reel_finder.REEL_DEEPLINK_PER_FIND_CAP == 2
     assert reel_finder.REEL_KW_LLM_PER_FIND_CAP == 6
+
+
+async def test_review3_real_1214_mismatches_rejected_and_good_pair_passes(bot: DealBot) -> None:
+    """검수 3차 고정 시험: 12/14 실제 오매칭 3건 전부 제외 + 맞는 짝(싱크대 수세미 거치대→수세미 거치대) 통과."""
+    # 1) categories_compatible: 영상 종류가 other 면 False (바이럴 후드 → 무지 후드티 차단)
+    assert reel_finder.categories_compatible("other", "남녀공용 무지 후드티", "패션의류>남성의류>후드티") is False
+    assert reel_finder.categories_compatible("other", "남녀공용 무지 후드티", "패션의류>남성의류>후드티", video_kw="바이럴 후드") is False
+    # 책·도서 칸도 즉시 False
+    assert reel_finder.categories_compatible("storage", "건축 책 3권 세트", "도서>예술/건축", video_kw="정리함") is False
+
+    # 2) 실제 3건 + 맞는 짝 1건을 한 번에 refresh_candidates 로 End-to-End 검증
+    kw_map = {
+        "v_grain": {"keyword": "회전 곡물 디스펜서", "category": "kitchen"},
+        "v_hood": {"keyword": "바이럴 후드", "category": "other"},
+        "v_sponge": {"keyword": "싱크대 수세미 거치대", "category": "kitchen"},
+    }
+    kw_calls: list[str] = []
+    verify_calls: list[str] = []
+
+    class FakeKwLLM:
+        async def ask(self, system: str, user: str, schema: dict[str, Any]) -> dict[str, Any]:
+            kw_calls.append(user)
+            if "Grain Dispenser" in user:
+                return kw_map["v_grain"]
+            if "Viral Hood" in user:
+                return kw_map["v_hood"]
+            if "Sink Sponge" in user:
+                return kw_map["v_sponge"]
+            return {"keyword": "", "category": "other"}
+
+    class FakeVerifyHaiku:
+        async def ask(self, system: str, user: str, schema: dict[str, Any]) -> dict[str, Any]:
+            verify_calls.append(user)
+            # 회전 곡물 디스펜서 vs 양념통 세트 → 다른 물건(no)
+            if "회전 곡물 디스펜서" in user and "양념통 세트" in user:
+                return {"same": False, "answer": "no"}
+            return {"same": False, "answer": "no"}
+
+    search_map: dict[str, Any] = {
+        "회전 곡물 디스펜서": [
+            _cp_item(
+                product_id=7001,
+                name="자석 양념통 세트 6종 주방 스파이스랙",
+                price=18900,
+                url="https://link.coupang.com/a/bSpiceWrong",
+                category="주방용품>조리도구>양념통",
+            )
+        ],
+        "바이럴 후드": [
+            _cp_item(
+                product_id=7002,
+                name="남녀공용 오트밀 무지 후드티 기모",
+                price=22900,
+                url="https://link.coupang.com/a/bHoodWrong",
+                category="패션의류>남성의류>후드티",
+            )
+        ],
+        "싱크대 수세미 거치대": [
+            _cp_item(
+                product_id=7003,
+                name="스테인리스 주방 수세미 거치대 물빠짐 트레이",
+                price=12900,
+                url="https://link.coupang.com/a/bSpongeOk",
+                category="주방용품>수납정리",
+            )
+        ],
+    }
+    budget = ApiBudget(10, reserve={"deeplink": 3}, caps={"deeplink": 7, "photo": 2, "reel": 3})
+    client, http = _make_real_coupang_client(search_map, budget=budget)
+    bot.coupang = client
+    bot.budget = budget
+    try:
+        vids = [
+            # 실제 사례 1: 회전 곡물 디스펜서 → 양념통 세트 (같은 kitchen 이지만 핵심 물건 이름 불일치 + haiku no → 제외)
+            _video("v_grain_1214", "Rotating Grain Dispenser Kitchen Organizer", score=94.0),
+            # 실제 사례 2: 바이럴 후드 → 무지 후드티 (종류 other → mismatch 제외, 쿠팡 검색 0회)
+            _video("v_hood_1214", "Viral Hood Must See", score=92.0),
+            # 실제 사례 3: 'Amazon home buys' 모음 → 건축 책 3권 (수집 단계 모음 영상 제외, LLM/검색 0회)
+            _video("v_comp_1214", "Amazon home buys for small spaces", desc="architecture books and decor", score=90.0),
+            # 맞는 짝: 싱크대 수세미 거치대 → 수세미 거치대 (통과!)
+            _video("v_sponge_1214", "Sink Sponge Holder Caddy Kitchen", score=88.0),
+        ]
+        res = await reel_finder.refresh_candidates(
+            bot,
+            youtube_fetch_fn=lambda: _async_val(vids),
+            llm_asker=FakeKwLLM(),
+            verify_llm_asker=FakeVerifyHaiku(),
+        )
+        assert res["ok"] is True
+        assert res["added"] == 1
+        assert [c["video_id"] for c in res["candidates"]] == ["v_sponge_1214"]
+        assert "수세미 거치대" in res["candidates"][0]["deal"]["title"]
+        # 3건 전부 제외 사유 집계 확인: 모음 영상 1 + 불일치 2(곡물디스펜서→양념통 + 바이럴후드 other)
+        assert res["drop_reasons"]["compilation"] == 1
+        assert res["drop_reasons"]["mismatch"] == 2
+        assert "모음 영상 1" in res["summary_text"]
+        # 양념통 세트만 haiku 검증 1회 호출, 수세미 거치대는 핵심 낱말('수세미') 일치로 LLM 검증 0회!
+        assert len(verify_calls) == 1
+        assert "양념통 세트" in verify_calls[0]
+    finally:
+        await http.aclose()
+
+
+async def test_review3_core_item_name_llm_verify_yes_no_and_6_cap(bot: DealBot) -> None:
+    """검수 3차 ②: 핵심 물건 낱말 없을 때 haiku 1회 yes/no 판정 · 6회 상한 초과 시 제외."""
+    # 핵심 물건 낱말 추출 검증
+    assert reel_finder.extract_core_item_tokens("회전 곡물 디스펜서") == ["곡물", "디스펜서"]
+    assert reel_finder.has_core_item_token("회전 곡물 디스펜서", "자석 양념통 세트") is False
+    assert reel_finder.has_core_item_token("싱크대 수세미 거치대", "수세미 거치대") is True
+
+    # 1) 핵심 낱말이 없어도 haiku 가 yes 라면 통과 (동의어: 곡물 디스펜서 ↔ 잡곡 보관함)
+    calls_yes: list[str] = []
+
+    class YesLLM:
+        async def ask(self, system: str, user: str, schema: dict[str, Any]) -> dict[str, Any]:
+            calls_yes.append(user)
+            return {"same": True, "answer": "yes"}
+
+    budget1 = ApiBudget(10, reserve={"deeplink": 3}, caps={"deeplink": 7, "photo": 2, "reel": 3})
+    client1, http1 = _make_real_coupang_client(
+        {
+            "회전 곡물 디스펜서": [
+                _cp_item(
+                    product_id=7101,
+                    name="6칸 회전 잡곡 보관함 밀폐 주방용기",
+                    price=29900,
+                    url="https://link.coupang.com/a/bGrainOk",
+                    category="주방용품>밀폐용기",
+                )
+            ]
+        },
+        budget=budget1,
+    )
+    bot.coupang = client1
+    bot.budget = budget1
+    try:
+        rb = {"used": 0, "deeplink_used": 0, "llm_used": 0, "cache_hits": 0}
+        deal_ok, why_ok = await reel_finder.match_product_and_referral(
+            bot,
+            "회전 곡물 디스펜서",
+            video_category="kitchen",
+            video_title="Rotating Grain Dispenser",
+            run_budget=rb,
+            verify_llm_asker=YesLLM(),
+            return_detail=True,
+        )
+        assert deal_ok is not None and why_ok == ""
+        assert len(calls_yes) == 1
+        assert rb["llm_used"] == 1
+
+        # 2) 찾기 1회 LLM 상한(6회)이 이미 다 찬 상태면 LLM 을 부르지 않고 즉시 제외(mismatch)!
+        rb_full = {"used": 0, "deeplink_used": 0, "llm_used": 6, "cache_hits": 0}
+        deal_cap, why_cap = await reel_finder.match_product_and_referral(
+            bot,
+            "회전 곡물 디스펜서",
+            video_category="kitchen",
+            video_title="Rotating Grain Dispenser",
+            run_budget=rb_full,
+            verify_llm_asker=YesLLM(),
+            return_detail=True,
+        )
+        assert deal_cap is None and why_cap == "mismatch"
+        assert len(calls_yes) == 1  # 상한 도달 → 추가 LLM 호출 0회
+    finally:
+        await http1.aclose()
+
+
+async def test_review3_compilation_filter_and_household_price_and_book_guard(bot: DealBot) -> None:
+    """검수 3차 ③④: 모음 영상 판별 · 생활용품 10만원 초과 제외 · 책/도서 칸 제외."""
+    # ③ 모음 영상 판별
+    for comp_title in (
+        "Amazon home buys",
+        "Amazon Home Finds 2026",
+        "Viral TikTok Haul",
+        "Best Kitchen Products",
+        "자취 꿀템 모음집",
+        "쿠팡 꿀템 5가지 추천",
+        "살림템 3가지",
+        "Top 10 Kitchen Gadgets",
+    ):
+        assert reel_finder.is_compilation_video(comp_title) is True, comp_title
+    for single_title in (
+        "싱크대 수세미 거치대 추천",
+        "Electric Spin Scrubber Review",
+        "Rotating Grain Dispenser",
+        "Electric Spin Scrubber Amazon Finds Must Have!",
+    ):
+        assert reel_finder.is_compilation_video(single_title) is False, single_title
+
+    # ④ 도서·책 판별 (책상·책꽂이는 책이 아님)
+    assert reel_finder.is_book_product("건축 책 3권", "도서>예술/건축") is True
+    assert reel_finder.is_book_product("모던 건축 디자인 3권 세트", "생활용품") is True
+    assert reel_finder.is_book_product("원목 책상 정리함", "가구/홈데코>수납") is False
+    assert reel_finder.is_book_product("철제 책꽂이 선반", "가구/홈데코>수납") is False
+
+    # ④ 생활용품 10만원 초과 제외(price) vs 10만원 이하 통과
+    budget = ApiBudget(10, reserve={"deeplink": 3}, caps={"deeplink": 7, "photo": 2, "reel": 3})
+    search_map: dict[str, Any] = {
+        "전동 청소솔": [
+            _cp_item(
+                product_id=7201,
+                name="프리미엄 업소용 전동 청소솔 세트",
+                price=149000,  # 생활용품 10만원 초과 → 제외!
+                url="https://link.coupang.com/a/bTooExp",
+                category="생활용품>청소용품>청소솔",
+            )
+        ],
+        "데스크 정리함": [
+            _cp_item(
+                product_id=7202,
+                name="건축 디자인 책 3권 정리함",
+                price=38000,
+                url="https://link.coupang.com/a/bBookSkip",
+                category="도서>예술/건축",
+            )
+        ],
+    }
+    client, http = _make_real_coupang_client(search_map, budget=budget)
+    bot.coupang = client
+    bot.budget = budget
+    try:
+        d_exp, why_exp = await reel_finder.match_product_and_referral(
+            bot, "전동 청소솔", video_category="cleaning", return_detail=True
+        )
+        assert d_exp is None and why_exp == "price"
+
+        d_book, why_book = await reel_finder.match_product_and_referral(
+            bot, "데스크 정리함", video_category="storage", return_detail=True
+        )
+        assert d_book is None and why_book == "mismatch"
+    finally:
+        await http.aclose()
+
+
+async def test_review3_youtube_thumbnail_same_origin_proxy_under_strict_csp(bot: DealBot) -> None:
+    """검수 3차 ⑤: 유튜브 썸네일이 엄격 CSP(img-src 'self') 아래 검은 박스 없이 동일 출처 중계로 표시된다."""
+    from dealbot.dashboard.service import SECURITY_HEADERS
+
+    # 엄격 CSP(img-src 'self' data: blob:) 는 그대로 유지
+    assert "img-src 'self' data: blob:;" in SECURITY_HEADERS["Content-Security-Policy"]
+
+    # thumbnail_url 이 비어 있는 후보도 표준 i.ytimg.com/vi/<id>/hqdefault.jpg 주소와 thumb_proxy_url 을 자동 부여
+    vid = "dQw4w9WgXcQ"
+    assert reel_finder.youtube_thumbnail_url(vid, "") == f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg"
+    reel_finder.save_candidates(
+        bot.db,
+        [
+            {
+                "id": "rc_thumb1",
+                "video_id": vid,
+                "platform": "youtube",
+                "title": "Sink Sponge Holder",
+                "thumbnail_url": "",
+                "source_url": f"https://www.youtube.com/shorts/{vid}",
+                "status": "pending",
+                "has_referral": True,
+                "score": 88.0,
+                "deal": {"mall": "쿠팡", "title": "수세미 거치대", "price": 12900},
+            }
+        ],
+    )
+
+    desk = bot.dashboard.api.dealreel  # type: ignore[union-attr]
+    h = session_headers(bot)
+    st_s, state_d, _ = await get_json(bot, "/dashboard/api/dealreel/state", h)
+    assert st_s == 200 and state_d["ok"] is True
+    c0 = state_d["candidates"][0]
+    assert c0["thumbnail_url"] == f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg"
+    assert c0["thumb_proxy_url"] == f"/dashboard/api/dealreel/thumb?vid={vid}"
+
+    # GET /dashboard/api/dealreel/thumb?vid=<id> 동일 출처 200 image/jpeg + 2회차 디스크 캐시 적중
+    fetched: list[str] = []
+    fake_jpg = b"\xff\xd8\xff\xe0" + b"JFIF_THUMB_OK" * 20 + b"\xff\xd9"
+
+    async def fake_thumb_fetch(video_id: str) -> tuple[bytes, str]:
+        fetched.append(video_id)
+        return fake_jpg, "image/jpeg"
+
+    desk.thumb_fetch_fn = fake_thumb_fetch
+    r1 = await bot.web.dispatch("GET", f"/dashboard/api/dealreel/thumb?vid={vid}", h)
+    assert r1[0] == 200 and r1[1] == fake_jpg and r1[2] == "image/jpeg"
+    assert fetched == [vid]
+
+    r2 = await bot.web.dispatch("GET", f"/dashboard/api/dealreel/thumb?vid={vid}", h)
+    assert r2[0] == 200 and r2[1] == fake_jpg
+    assert fetched == [vid]  # 캐시 히트 → 추가 네트워크 요청 0
+
+    # 잘못된 vid / 경로 탐색 시도는 400 차단
+    r_bad = await bot.web.dispatch("GET", "/dashboard/api/dealreel/thumb?vid=../etc/passwd", h)
+    assert r_bad[0] == 400
+
+    # dealreel.js 가 외부 호스트 대신 동일 출처 /thumb?vid= 를 쓰는지 확인
+    js_path = Path(__file__).resolve().parents[1] / "src" / "dealbot" / "dashboard" / "static" / "dealreel.js"
+    js_src = js_path.read_text(encoding="utf-8")
+    assert "/thumb?vid=" in js_src
+    assert "ytimg.com" not in js_src
+

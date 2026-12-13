@@ -42,6 +42,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable
 
+import httpx
+
 from dealbot.dashboard import reel_finder
 from dealbot.dashboard.login import SESSION_COOKIE, cookie_values
 from dealbot.publisher import ig_dm
@@ -52,9 +54,12 @@ JT = "application/json; charset=utf-8"
 API_PREFIX = "/dashboard/api/dealreel"
 SHARE_PATH = "/dashboard/share"
 MAX_VIDEO_BYTES = 100 * 1024 * 1024  # 100 MB
+MAX_THUMB_BYTES = 512 * 1024  # 512 KB (YouTube hqdefault.jpg ~ 10-40KB)
+MAX_THUMB_CACHE = 80
 ALLOWED_EXTS = (".mp4", ".mov", ".m4v")
 UPLOAD_ID_RE = re.compile(r"^dr_[a-z0-9]{12,32}$")
 REEL_ID_RE = re.compile(r"^rl_[a-z0-9]{8,32}$")
+YT_VID_RE = re.compile(r"^[A-Za-z0-9_-]{6,20}$")
 IG_DM_KV_KEY = ig_dm.KV_POSTS
 KV_SHARE_NOTICE = "dealreel:last_share_notice"
 CTA_LINE = "💬 '링크' 댓글 → DM 으로 보내드려요"
@@ -458,17 +463,20 @@ class DealReelDesk:
         youtube_fetch_fn: Callable[..., Any] | None = None,
         stock_fetch_fn: Callable[..., Any] | None = None,
         match_fn: Callable[..., Any] | None = None,
+        thumb_fetch_fn: Callable[[str], Any] | None = None,
     ) -> None:
         self.api = api
         self.bot = api.bot
         self.base_dir = Path(self.bot.settings.data_dir) / "deal_reels"
         self.uploads_dir = self.base_dir / "uploads"
+        self.thumbs_dir = self.base_dir / "thumbs"
         self.store_path = self.base_dir / "store.json"
         self.shorts_call_fn = shorts_call_fn or _default_call_shorts_api
         self.publish_fn = publish_fn
         self.youtube_fetch_fn = youtube_fetch_fn
         self.stock_fetch_fn = stock_fetch_fn
         self.match_fn = match_fn
+        self.thumb_fetch_fn = thumb_fetch_fn
 
     def _load(self) -> dict[str, Any]:
         if self.store_path.is_file():
@@ -865,12 +873,85 @@ class DealReelDesk:
         return {"ok": True, "published": False, "reason": "퀄리티 기준을 넘는 합법 자동 영상이 없어 올리지 않았어요"}
 
     # ---------------------------------------------------------- HTTP 핸들러
+    def _prune_thumbs(self) -> None:
+        if not self.thumbs_dir.is_dir():
+            return
+        files = sorted(self.thumbs_dir.glob("*.jpg"), key=lambda p: p.stat().st_mtime, reverse=True)
+        for old in files[MAX_THUMB_CACHE:]:
+            try:
+                old.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    async def thumb(self, query: dict[str, str]) -> Any:
+        """대시보드 엄격 CSP(img-src 'self') 안에서 유튜브 썸네일(i.ytimg.com/vi/<id>/hqdefault.jpg)을 동일 출처로 중계한다."""
+        vid = str((query or {}).get("vid") or "").strip()
+        if not YT_VID_RE.fullmatch(vid):
+            return _err(400, "bad_vid", "올바른 유튜브 영상 ID 가 아니에요")
+        cache_path = self.thumbs_dir / f"{vid}.jpg"
+        headers = {"Cache-Control": "private, max-age=86400", "X-Content-Type-Options": "nosniff"}
+        if cache_path.is_file():
+            try:
+                cached = cache_path.read_bytes()
+                if cached:
+                    return 200, cached, "image/jpeg", headers
+            except OSError:
+                pass
+
+        data: bytes | None = None
+        ctype = "image/jpeg"
+        if self.thumb_fetch_fn is not None:
+            fetched = self.thumb_fetch_fn(vid)
+            if asyncio.iscoroutine(fetched):
+                fetched = await fetched
+            if isinstance(fetched, tuple) and len(fetched) == 2 and fetched[0]:
+                data, ctype = bytes(fetched[0]), str(fetched[1] or "image/jpeg")
+            elif isinstance(fetched, (bytes, bytearray)) and fetched:
+                data = bytes(fetched)
+        else:
+            urls = (
+                f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg",
+                f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg",
+            )
+            try:
+                async with httpx.AsyncClient(timeout=8.0, follow_redirects=False) as client:
+                    for u in urls:
+                        r = await client.get(u, headers={"Accept": "image/jpeg,image/webp,image/*"})
+                        ct = str(r.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
+                        if r.status_code == 200 and ct.startswith("image/") and 0 < len(r.content) <= MAX_THUMB_BYTES:
+                            data = bytes(r.content)
+                            ctype = ct
+                            break
+            except Exception as exc:  # noqa: BLE001
+                log.warning("dealreel: youtube thumb fetch failed (%s): %s", vid, exc)
+
+        if not data or len(data) > MAX_THUMB_BYTES:
+            return _err(404, "thumb_not_found", "썸네일을 불러오지 못했어요")
+
+        try:
+            self.thumbs_dir.mkdir(parents=True, exist_ok=True)
+            tmp = cache_path.with_suffix(".jpg.tmp")
+            tmp.write_bytes(data)
+            tmp.replace(cache_path)
+            self._prune_thumbs()
+        except OSError:
+            pass
+        return 200, data, ctype, headers
+
     async def state(self, query: dict[str, str]) -> Any:
         doc = self._load()
         reels = list(doc.get("reels") or [])
         reported = dict(doc.get("reported_sources") or {})
         deals = list_selectable_deals(self.bot, limit=30, only_referral=False)
-        candidates = reel_finder.load_candidates(self.bot.db)
+        raw_candidates = reel_finder.load_candidates(self.bot.db)
+        candidates: list[dict[str, Any]] = []
+        for c in raw_candidates:
+            vid = str(c.get("video_id") or "").strip()
+            t_url = reel_finder.youtube_thumbnail_url(vid, str(c.get("thumbnail_url") or ""))
+            enriched = {**c, "thumbnail_url": t_url}
+            if YT_VID_RE.fullmatch(vid):
+                enriched["thumb_proxy_url"] = f"{API_PREFIX}/thumb?vid={vid}"
+            candidates.append(enriched)
         counts = {
             "made": sum(1 for r in reels if r.get("status") == "made"),
             "published": sum(1 for r in reels if r.get("status") == "published"),
@@ -1232,6 +1313,7 @@ def register(
     """대시보드 API 에 딜 탭 '릴스 후보 · 만들기 · 자동 발행' 경로 + PWA Web Share Target 등록."""
     desk = DealReelDesk(api, shorts_call_fn=shorts_call_fn, publish_fn=publish_fn)
     web.route(f"{API_PREFIX}/state", desk.state)
+    web.route(f"{API_PREFIX}/thumb", desk.thumb)
     web.route_stream(
         f"{API_PREFIX}/upload",
         desk.upload,
