@@ -35,11 +35,13 @@ const CSS =
   '#drp .dr-tabs button.on{background:var(--fg);color:var(--bg);border-color:transparent}' +
   '#drp .dr-item{border-top:1px solid var(--line);padding-top:12px;display:grid;gap:8px}' +
   '#drp .dr-cand{border:1px solid var(--line);border-radius:12px;padding:12px;display:grid;gap:8px}' +
+  '#drp .dr-cand.wait{background:rgba(127,127,127,.08);border-style:dashed;opacity:.9}' +
   '#drp .dr-chd{display:flex;gap:10px;align-items:flex-start}' +
   '#drp .dr-th{width:72px;height:96px;border-radius:10px;object-fit:cover;background:#111;flex-shrink:0}' +
   '#drp .dr-bdg{display:inline-block;font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(127,127,127,.14)}' +
   '#drp .dr-bdg.ref{background:#dcfce7;color:#166534}' +
   '#drp .dr-bdg.gl{background:#dbeafe;color:#1e40af}' +
+  '#drp .dr-bdg.wait{background:rgba(127,127,127,.22);color:var(--sub)}' +
   '#drp .dr-chk{display:flex;gap:8px;align-items:center;font-size:14px;min-height:36px}' +
   '#drp video{width:100%;max-width:300px;border-radius:12px;background:#000;justify-self:center}' +
   '#drp .dr-meta{font-size:13px;color:var(--sub);line-height:1.45;overflow-wrap:anywhere}' +
@@ -366,10 +368,43 @@ function candThumbSrc(c) {
 }
 
 function renderCandidateCard(c) {
+  const isWaiting = c.status === 'waiting';
   const deal = c.deal || {};
   const isBusy = candBusyId === c.id;
   const fid = 'dr-cf-' + c.id;
   const thumbSrc = candThumbSrc(c);
+  if (isWaiting) {
+    return el('div', {class: 'dr-cand wait', 'data-cid': c.id, 'data-status': 'waiting'},
+      el('div', {class: 'dr-chd'},
+        thumbSrc ? el('img', {class: 'dr-th', src: thumbSrc, alt: '후보 썸네일', loading: 'lazy'}) : null,
+        el('div', {style: 'flex:1;min-width:0;display:grid;gap:4px'},
+          el('div', {class: 'dr-row'},
+            el('span', {class: 'dr-bdg' + (c.region === 'global' ? ' gl' : ''), text: c.region === 'global' ? '해외 바이럴' : '국내 인기'}),
+            el('span', {class: 'dr-bdg', text: `점수 ${Math.round(c.score || 0)}`}),
+            el('span', {class: 'dr-bdg wait', text: '검색 차례 기다림'}),
+          ),
+          el('strong', {text: c.title || c.id}),
+          el('div', {class: 'dr-meta', text: `조회수 ${fmtViews(c.views)} · ${c.source_credit || c.channel_title || ''}`}),
+          el('div', {class: 'dr-meta', text: '검색 차례 기다림 — 쿠팡 검색 몫이 비면 자동으로 상품을 연결해요'}),
+        ),
+      ),
+      el('div', {class: 'dr-row'},
+        c.source_url ? el('a', {
+          class: 'dr-btn',
+          href: c.source_url,
+          target: '_blank',
+          rel: 'noopener noreferrer',
+          onclick: () => openCandidateSource(c),
+        }, '원본 열기') : null,
+        el('button', {
+          class: 'dr-btn',
+          type: 'button',
+          disabled: !!candBusyId,
+          onclick: () => skipCandidate(c.id),
+        }, '건너뛰기'),
+      ),
+    );
+  }
   const fi = el('input', {
     id: fid,
     type: 'file',
@@ -448,9 +483,12 @@ function renderReelCard(r) {
 function draw() {
   if (!box) return;
   const deals = (data && data.deals) || [];
-  const candidates = ((data && data.candidates) || []).filter(c => c.status === 'pending' || c.status === 'failed');
+  const allCands = (data && data.candidates) || [];
+  const candidates = allCands.filter(c => c.status === 'pending' || c.status === 'failed');
+  const waitingCands = allCands.filter(c => c.status === 'waiting');
+  const visibleCands = candidates.concat(waitingCands);
   const reels = (data && data.reels) || [];
-  const counts = (data && data.counts) || {made: 0, published: 0, reported: 0, candidates: 0};
+  const counts = (data && data.counts) || {made: 0, published: 0, reported: 0, candidates: 0, waiting: 0};
   const selDeal = deals.find(d => d.deal_id === selectedDealId) || deals[0] || null;
   if (selDeal && !selectedDealId) selectedDealId = selDeal.deal_id;
 
@@ -458,6 +496,7 @@ function draw() {
   const repHit = reportedHit(sourceCredit);
   const noRef = !!(selDeal && selDeal.has_referral === false);
   const filtered = reels.filter(r => tabFilter === 'reported' ? (r.status === 'reported' || r.status === 'deleted') : r.status === tabFilter);
+  const waitCnt = Math.max(Number(counts.waiting || 0), waitingCands.length);
 
   const hd = el('div', {class: 'dr-hd'},
     el('h2', {text: '릴스 후보 · 자동 발행 (@oneul_hot_deal)'}),
@@ -465,7 +504,7 @@ function draw() {
 
   if (!openMaker) {
     box.replaceChildren(el('div', {class: 'dr-card'}, hd,
-      el('p', {class: 'dr-sub', text: `후보 ${candidates.length} · 올린 것 ${counts.published} · 신고/삭제 ${counts.reported}`})));
+      el('p', {class: 'dr-sub', text: `후보 ${candidates.length}${waitCnt ? ` (대기 ${waitCnt})` : ''} · 올린 것 ${counts.published} · 신고/삭제 ${counts.reported}`})));
     return;
   }
 
@@ -549,7 +588,6 @@ function draw() {
 
   const lastFind = data && data.last_find_summary;
   const lastFindTxt = lastFind ? ('최근 찾기: ' + formatFindResult(lastFind) + (lastFind.search_budget ? ` (검색 ${lastFind.search_budget.daily_used || 0}/${lastFind.search_budget.daily_cap || 8})` : '')) : '';
-  const waitCnt = Number(counts.waiting || 0);
   const candHdr = waitCnt > 0 ? `② 릴스 후보 (${candidates.length} · 예산 대기 ${waitCnt})` : `② 릴스 후보 (${candidates.length})`;
 
   box.replaceChildren(
@@ -562,7 +600,7 @@ function draw() {
       lastFindTxt ? el('div', {class: 'dr-meta dr-find-res', text: lastFindTxt}) : null,
       directPane,
       el('div', {class: 'dr-lbl'}, candHdr),
-      candidates.length ? candidates.slice(0, 12).map(renderCandidateCard) : el('p', {class: 'dr-sub', text: '대기 중인 바이럴 후보가 없어요 — "후보 새로 찾기"를 눌러 주세요'}),
+      visibleCands.length ? visibleCands.slice(0, 12).map(renderCandidateCard) : el('p', {class: 'dr-sub', text: '대기 중인 바이럴 후보가 없어요 — "후보 새로 찾기"를 눌러 주세요'}),
       el('div', {class: 'dr-lbl'}, '릴스 목록', tabs),
       filtered.length ? filtered.map(renderReelCard) : el('p', {class: 'dr-sub', text: '이 칸에 릴스가 없어요'})
     )

@@ -53,6 +53,7 @@ KV_LAST_OPENED = "dealreel:last_opened_candidate"
 KV_FINGERPRINTS = "dealreel:published_fingerprints"
 KV_OFFICIAL_VIDEOS = "dealreel:official_videos"
 KV_LAST_FIND_DAY = "dealreel:last_find_day"
+KV_LAST_WAITING_RETRY_AT = "dealreel:last_waiting_retry_at"
 KV_LAST_AUTO_AT = "dealreel:last_auto_at"
 KV_REEL_SEARCH_DAILY = "dealreel:search_daily"
 KV_REEL_SEARCH_CACHE = "dealreel:search_cache"
@@ -64,6 +65,9 @@ REEL_SEARCH_DAILY_CAP = 8
 REEL_SEARCH_PER_FIND_CAP = 3  # 시간당 reel 상한(CoupangConfig.reel_search_per_hour=3) 이하로 맞춤
 REEL_DEEPLINK_PER_FIND_CAP = 2  # 찾기 1회당 coupang.deeplink 최대 2회 (본 발행 예약 몫 보호)
 REEL_KW_LLM_PER_FIND_CAP = 6  # 찾기 1회당 검색어 LLM 호출 최대 6회
+WAITING_RETRY_OFFPEAK_MINUTES = 20  # 00~07시 KST 한가한 시간대 대기 후보 우선 재시도 간격
+WAITING_RETRY_INTERVAL_MINUTES = 60  # 평시 대기 후보 자동 재시도 간격 (공용 몫이 완전히 비면 15분 뒤 바로 가능)
+WAITING_RETRY_IDLE_MINUTES = 15
 REEL_SEARCH_CACHE_TTL_SEC = 7 * 86400
 REEL_SEARCH_CACHE_MAX = 200
 REEL_KW_TASK = "reel_kw"
@@ -114,19 +118,22 @@ MIN_VIDEO_HEIGHT = 720
 MIN_DURATION_SEC = 7.0
 MAX_DURATION_SEC = 30.0
 
-# 해외 바이럴 우선 + 국내 실용/신박템 검색어 (YouTube Data API v3 공식 검색만)
+# 해외 바이럴 우선 + 국내 실용/신박템 단일 상품 검색어 (YouTube Data API v3 공식 검색만 · 모음 영상 키워드 제외)
 GLOBAL_VIRAL_QUERIES: tuple[str, ...] = (
-    "amazon finds must have",
-    "tiktok made me buy it gadget",
-    "viral kitchen gadgets",
-    "useful home finds",
-    "cool tech gadgets",
+    "kitchen gadget review",
+    "this kitchen gadget is genius",
+    "electric spin scrubber shorts",
+    "vegetable chopper shorts",
+    "mini thermal printer review",
+    "soap dispenser review shorts",
+    "this cleaning gadget is genius",
 )
 KR_VIRAL_QUERIES: tuple[str, ...] = (
-    "살림템 추천 꿀템",
-    "쿠팡 꿀템 신박한",
-    "자취 필수템 추천",
-    "주방 꿀템 신상",
+    "전동 청소솔 리뷰",
+    "주방 신박템 리뷰",
+    "야채 다지기 쇼츠",
+    "살림템 언박싱 리뷰",
+    "미니 청소기 리뷰",
 )
 
 # 해외 바이럴 영문 구체 상품명 → (한국 쿠팡 검색어, 상품 종류)
@@ -391,6 +398,19 @@ def parse_iso_duration(iso_dur: str | None) -> float:
     return float(h * 3600 + mi * 60 + s)
 
 
+def has_single_product_title(title: str) -> bool:
+    """제목이 모음 영상이 아니면서 구체적인 단일 물건 이름을 담고 있는지 판별한다."""
+    t = str(title or "").strip()
+    if not t or is_compilation_video(t):
+        return False
+    low = t.lower()
+    if any(en_key in low for en_key in EN_TO_KO_PRODUCT_HINTS):
+        return True
+    if classify_product_category(t) != "other":
+        return True
+    return False
+
+
 def score_candidate(
     *,
     views: int,
@@ -399,8 +419,9 @@ def score_candidate(
     days_old: float,
     subscribers: int,
     region: str = "global",
+    title: str = "",
 ) -> float:
-    """바이럴 점수(0~100): 조회수·반응률(좋아요/댓글)·신선도·채널 대비 터짐·해외 바이럴 가점."""
+    """바이럴 점수(0~100): 조회수·반응률(좋아요/댓글)·신선도·채널 대비 터짐·해외 바이럴 가점 + 단일 물건 제목 우선."""
     v = max(0, int(views))
     lk = max(0, int(likes))
     cm = max(0, int(comments))
@@ -429,7 +450,15 @@ def score_candidate(
     # 5) 해외 바이럴 우선 가점 (최대 8점 — 12/10 주인 결정)
     region_pts = 8.0 if (region == "global" and v >= 50_000) else (4.0 if region == "global" else 2.0)
 
-    return round(min(100.0, view_pts + eng_pts + fresh_pts + viral_pts + region_pts), 1)
+    # 6) 제목이 한 물건 이름을 담은 단일 상품 영상 우선 가점 (+8점) · 모음 영상 감점 (-12점)
+    title_pts = 0.0
+    if title:
+        if has_single_product_title(title):
+            title_pts = 8.0
+        elif is_compilation_video(title):
+            title_pts = -12.0
+
+    return round(min(100.0, max(0.0, view_pts + eng_pts + fresh_pts + viral_pts + region_pts + title_pts)), 1)
 
 
 def _is_vague_keyword(kw: str) -> bool:
@@ -780,11 +809,14 @@ async def fetch_youtube_viral_shorts(
     if not key:
         return []
 
-    q_list = queries or [
-        *((q, "global") for q in GLOBAL_VIRAL_QUERIES[:3]),
-        *((q, "kr") for q in KR_VIRAL_QUERIES[:2]),
-    ]
     now_dt = now or datetime.now(UTC)
+    if queries:
+        q_list = queries
+    else:
+        day_idx = now_dt.timetuple().tm_yday
+        g_rot = [GLOBAL_VIRAL_QUERIES[(day_idx + i) % len(GLOBAL_VIRAL_QUERIES)] for i in range(min(3, len(GLOBAL_VIRAL_QUERIES)))]
+        k_rot = [KR_VIRAL_QUERIES[(day_idx + i) % len(KR_VIRAL_QUERIES)] for i in range(min(2, len(KR_VIRAL_QUERIES)))]
+        q_list = [*((q, "global") for q in g_rot), *((q, "kr") for q in k_rot)]
     published_after = (now_dt - timedelta(days=45)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     owns_client = http is None
@@ -896,6 +928,7 @@ async def fetch_youtube_viral_shorts(
                 days_old=days_old,
                 subscribers=subs,
                 region=meta["region"],
+                title=meta["title"],
             )
             if sc < MIN_CANDIDATE_SCORE:
                 continue
@@ -1786,16 +1819,18 @@ async def refresh_candidates(
     daily_cap: int = REEL_SEARCH_DAILY_CAP,
     deeplink_per_find_cap: int = REEL_DEEPLINK_PER_FIND_CAP,
     llm_per_find_cap: int = REEL_KW_LLM_PER_FIND_CAP,
+    retry_only: bool = False,
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """유튜브 공식 API 후보 탐색 → 모음 영상 제외 → 경량 LLM 검색어+종류(검색 예산 남은 영상만 · 최대 6회) →
     쿠팡(kind='reel', 하루8회·1회3회·7일캐시)/DB 매칭(종류·물건이름+haiku검증·도서/가격·딥링크 최대 2회) →
-    예산 초과 후보는 'waiting'(대기), 나머지는 탈락 이유 6종(모음 영상·예산·0건·가격·레퍼럴·불일치)으로 집계."""
+    예산 초과 후보는 'waiting'(대기), 나머지는 탈락 이유 6종(모음 영상·예산·0건·가격·레퍼럴·불일치)으로 집계.
+    retry_only=True 면 유튜브 검색 없이 기존 'waiting'(예산 대기) 후보만 다시 매칭한다."""
     from dealbot.dashboard.dealreel import credit_key
 
     fetcher = youtube_fetch_fn or fetch_youtube_viral_shorts
     matcher = match_fn or match_product_and_referral
-    raw_videos = await fetcher()
+    raw_videos = [] if retry_only else await fetcher()
 
     existing_all = load_candidates(bot.db)
     waiting_prev = [c for c in existing_all if c.get("status") == "waiting"]
@@ -1998,11 +2033,13 @@ async def refresh_candidates(
         summary_parts.append(f"사유({reason_summary})")
     if run_budget["cache_hits"]:
         summary_parts.append(f"캐시 {run_budget['cache_hits']}")
-    summary_line = " · ".join(summary_parts)
+    summary_body = " · ".join(summary_parts)
+    summary_line = f"대기 재시도: {summary_body}" if retry_only else summary_body
 
     summary_doc = {
         "at": now_iso,
-        "found": len(raw_videos or []),
+        "mode": "retry_waiting" if retry_only else "find",
+        "found": len(waiting_prev) if retry_only else len(raw_videos or []),
         "added": len(added),
         "waiting": len(still_waiting),
         "dropped_no_referral": dropped_no_ref,
@@ -2029,7 +2066,9 @@ async def refresh_candidates(
 
     return {
         "ok": True,
-        "found": len(raw_videos or []),
+        "mode": summary_doc["mode"],
+        "found": summary_doc["found"],
+        "retried": len(waiting_prev) if retry_only else 0,
         "added": len(added),
         "waiting": len(still_waiting),
         "dropped_no_referral": dropped_no_ref,
@@ -2040,6 +2079,47 @@ async def refresh_candidates(
         "search_budget": summary_doc["search_budget"],
         "candidates": merged[:30],
     }
+
+
+async def retry_waiting_candidates(
+    bot: Any,
+    *,
+    match_fn: Callable[..., Any] | None = None,
+    llm_asker: Any = None,
+    verify_llm_asker: Any = None,
+    reported_sources: dict[str, Any] | None = None,
+    per_find_cap: int = REEL_SEARCH_PER_FIND_CAP,
+    daily_cap: int = REEL_SEARCH_DAILY_CAP,
+    deeplink_per_find_cap: int = REEL_DEEPLINK_PER_FIND_CAP,
+    llm_per_find_cap: int = REEL_KW_LLM_PER_FIND_CAP,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """예산 대기(waiting) 후보만 쿠팡/DB 상품에 다시 매칭한다(유튜브 API 호출 0 · 기존 상한 그대로)."""
+    existing = load_candidates(bot.db)
+    waiting = [c for c in existing if c.get("status") == "waiting"]
+    if not waiting:
+        return {
+            "ok": True,
+            "mode": "retry_waiting",
+            "found": 0,
+            "retried": 0,
+            "added": 0,
+            "waiting": 0,
+            "candidates": existing[:30],
+        }
+    return await refresh_candidates(
+        bot,
+        match_fn=match_fn,
+        llm_asker=llm_asker,
+        verify_llm_asker=verify_llm_asker,
+        reported_sources=reported_sources,
+        per_find_cap=per_find_cap,
+        daily_cap=daily_cap,
+        deeplink_per_find_cap=deeplink_per_find_cap,
+        llm_per_find_cap=llm_per_find_cap,
+        retry_only=True,
+        now=now,
+    )
 
 
 # ------------------------------------------------------------------ 6) 저녁 하루 요약 한 줄
@@ -2088,15 +2168,59 @@ def evening_reel_summary_line(
     return f"오늘 릴스 {len(pub_today)}편 올림{detail} · DM {dm_st['dm_sent']}건 · 클릭 {dm_st['clicks']}회"
 
 
-async def tick(bot: Any) -> list[str]:
-    """dashboard_loop 1분 주기에서 호출: 매일 1회 후보 발굴 + 설정 시 완전 자동 갈래 실행."""
+def _waiting_retry_due(
+    bot: Any,
+    *,
+    now_utc: datetime,
+    now_local: datetime,
+    tz_name: str,
+) -> bool:
+    """예산 대기(waiting) 후보 자동 재시도 시점인지 확인한다.
+    - 대기 후보가 있고, 하루 8회 상한 안이며, 시간당 쿠팡 reel 몫이 available() 이어야 함.
+    - 00~07시 KST 한가한 시간대 우선(20분 간격) · 공용 몫이 완전히 비어 있으면 15분 간격 · 평시는 1시간 간격."""
+    if not any(c.get("status") == "waiting" for c in load_candidates(bot.db)):
+        return False
+    if _daily_search_used(bot.db, tz_name=tz_name, now=now_utc) >= REEL_SEARCH_DAILY_CAP:
+        return False
+
+    coupang = getattr(bot, "coupang", None)
+    cp_budget = (getattr(coupang, "budget", None) if coupang is not None else None) or getattr(bot, "budget", None)
+    shared_idle = True
+    if cp_budget is not None:
+        if hasattr(cp_budget, "available") and not cp_budget.available(REEL_SEARCH_KIND):
+            return False
+        if hasattr(cp_budget, "usage"):
+            try:
+                shared_idle = sum(int(v) for v in (cp_budget.usage() or {}).values()) == 0
+            except Exception:  # noqa: BLE001
+                shared_idle = False
+
+    last_raw = bot.db.kv_get(KV_LAST_WAITING_RETRY_AT)
+    if not last_raw:
+        return True
+    try:
+        elapsed = now_utc - datetime.fromisoformat(last_raw)
+    except ValueError:
+        return True
+
+    if 0 <= now_local.hour < 7:
+        return elapsed >= timedelta(minutes=WAITING_RETRY_OFFPEAK_MINUTES)
+    if shared_idle:
+        return elapsed >= timedelta(minutes=WAITING_RETRY_IDLE_MINUTES)
+    return elapsed >= timedelta(minutes=WAITING_RETRY_INTERVAL_MINUTES)
+
+
+async def tick(bot: Any, *, now: datetime | None = None) -> list[str]:
+    """dashboard_loop 1분 주기에서 호출: 매일 1회 후보 발굴 + 예산 대기 후보 자동 재시도 + 완전 자동 갈래 실행."""
     ran: list[str] = []
     desk = getattr(getattr(getattr(bot, "dashboard", None), "api", None), "dealreel", None)
     if desk is None:
         return ran
 
-    tz = ZoneInfo(bot.settings.app.timezone)
-    now_local = datetime.now(UTC).astimezone(tz)
+    tz_name = str(getattr(getattr(getattr(bot, "settings", None), "app", None), "timezone", None) or "Asia/Seoul")
+    tz = ZoneInfo(tz_name)
+    now_utc = now or datetime.now(UTC)
+    now_local = now_utc.astimezone(tz)
     today_str = now_local.strftime("%Y-%m-%d")
 
     # 1) 매일 1회 유튜브 공식 API 후보 발굴 (YOUTUBE_API_KEY 설정 시, 오전 08시 이후)
@@ -2107,17 +2231,23 @@ async def tick(bot: Any) -> list[str]:
             if res.get("added"):
                 ran.append(f"reel_find:{res['added']}")
 
-    # 2) ① 완전 자동 갈래 (Pexels/Pixabay 키 또는 브랜드 공식 영상이 있을 때, 6시간 간격 체크 — 퀄리티 미달 시 미발행)
+    # 2) 예산 대기(waiting) 후보 자동 재시도 (00~07시 KST 우선 · 공용 몫 비면 즉시/평시 1시간마다 · 상한 그대로)
+    if _waiting_retry_due(bot, now_utc=now_utc, now_local=now_local, tz_name=tz_name):
+        bot.db.kv_set(KV_LAST_WAITING_RETRY_AT, now_utc.isoformat(timespec="seconds"))
+        retry_res = await desk.retry_waiting_candidates(now=now_utc)
+        ran.append(f"reel_retry:{retry_res.get('added', 0)}")
+
+    # 3) ① 완전 자동 갈래 (Pexels/Pixabay 키 또는 브랜드 공식 영상이 있을 때, 6시간 간격 체크 — 퀄리티 미달 시 미발행)
     if (os.environ.get("PEXELS_API_KEY", "").strip() or os.environ.get("PIXABAY_API_KEY", "").strip() or list_official_videos(bot.db)) and 9 <= now_local.hour <= 21:
         last_raw = bot.db.kv_get(KV_LAST_AUTO_AT)
         due = True
         if last_raw:
             try:
-                due = (datetime.now(UTC) - datetime.fromisoformat(last_raw)) >= timedelta(hours=6)
+                due = (now_utc - datetime.fromisoformat(last_raw)) >= timedelta(hours=6)
             except ValueError:
                 due = True
         if due:
-            bot.db.kv_set(KV_LAST_AUTO_AT, datetime.now(UTC).isoformat(timespec="seconds"))
+            bot.db.kv_set(KV_LAST_AUTO_AT, now_utc.isoformat(timespec="seconds"))
             auto_res = await desk.run_auto_legal()
             if auto_res.get("published"):
                 ran.append(f"reel_auto:{auto_res.get('reel_id', '')}")

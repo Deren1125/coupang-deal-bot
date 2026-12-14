@@ -1142,3 +1142,213 @@ def test_review3_book_product_punctuation_and_cover_terms_without_category() -> 
         assert reel_finder.is_book_product(non_book, "") is False, non_book
 
 
+async def test_review4_waiting_auto_retry_in_tick_offpeak_and_shared_budget(
+    bot: DealBot, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """검수 4차 ①: tick() 이 예산 대기(waiting) 후보만 자동 재시도 (공용 몫 체크 · 00~07시 KST 우선 · 1시간 간격 · 상한 유지 · 최근 찾기 갱신)."""
+    monkeypatch.delenv("YOUTUBE_API_KEY", raising=False)
+    monkeypatch.delenv("PEXELS_API_KEY", raising=False)
+    monkeypatch.delenv("PIXABAY_API_KEY", raising=False)
+
+    waiting_4 = [
+        {
+            "id": f"rc_w{i}",
+            "video_id": f"waitVid{i:04d}",
+            "platform": "youtube",
+            "title": title,
+            "channel_title": "SingleGadget",
+            "source_credit": "@singlegadget",
+            "thumbnail_url": "",
+            "source_url": f"https://www.youtube.com/shorts/waitVid{i:04d}",
+            "views": 600_000,
+            "region": "global",
+            "score": 90.0 - i,
+            "keyword": kw,
+            "video_category": cat,
+            "deal": None,
+            "has_referral": False,
+            "status": "waiting",
+        }
+        for i, (title, kw, cat) in enumerate(
+            [
+                ("Electric Spin Scrubber Review", "전동 청소솔", "cleaning"),
+                ("Vegetable Chopper Shorts", "야채 다지기", "kitchen"),
+                ("Glass Oil Sprayer Review", "오일 스프레이어", "kitchen"),
+                ("Sink Sponge Holder Caddy", "싱크대 수세미 거치대", "kitchen"),
+            ],
+            start=1,
+        )
+    ]
+    reel_finder.save_candidates(bot.db, waiting_4)
+
+    search_map: dict[str, Any] = {
+        "전동 청소솔": [_cp_item(product_id=8101, name="무선 전동 청소솔 세트", price=22900, url="https://link.coupang.com/a/bRetry1", category="생활용품>청소용품")],
+        "야채 다지기": [_cp_item(product_id=8102, name="만능 야채 다지기 채칼", price=14900, url="https://link.coupang.com/a/bRetry2", category="주방용품>조리도구")],
+        "오일 스프레이어": [_cp_item(product_id=8103, name="유리 오일 스프레이어", price=9900, url="https://link.coupang.com/a/bRetry3", category="주방용품>조리도구")],
+        "싱크대 수세미 거치대": [_cp_item(product_id=8104, name="스테인리스 수세미 거치대", price=12900, url="https://link.coupang.com/a/bRetry4", category="주방용품>수납정리")],
+    }
+    calls: list[tuple[str, str]] = []
+    busy_budget = ApiBudget(10, reserve={"deeplink": 3}, caps={"deeplink": 7, "photo": 2, "reel": 3})
+    for _ in range(7):
+        busy_budget.record("search")  # 공용 몫 7/7 다 찬 상태 → reel available() == False
+    client_busy, http_busy = _make_real_coupang_client(search_map, budget=busy_budget, call_log=calls)
+    bot.coupang = client_busy
+    bot.budget = busy_budget
+
+    # 유튜브 fetcher 는 절대 호출되면 안 됨 (대기 재시도 전용)
+    yt_called = False
+
+    async def fail_if_yt_called() -> list[dict[str, Any]]:
+        nonlocal yt_called
+        yt_called = True
+        return []
+
+    desk = bot.dashboard.api.dealreel  # type: ignore[union-attr]
+    desk.youtube_fetch_fn = fail_if_yt_called
+
+    # 1) 공용 몫이 꽉 찼으면(available('reel') False) 재시도 건너뜀 + 타이머 미기록
+    t_off1 = datetime(2026, 12, 14, 17, 30, tzinfo=UTC)  # 2026-12-15 02:30 KST (00~07시 한가한 시간)
+    try:
+        ran_busy = await reel_finder.tick(bot, now=t_off1)
+        assert ran_busy == []
+        assert calls == []
+        assert bot.db.kv_get(reel_finder.KV_LAST_WAITING_RETRY_AT) is None
+    finally:
+        await http_busy.aclose()
+
+    # 2) 00~07시 KST 공용 몫이 비었을 때: 찾기당 3회 상한대로 3건 연결 + 1건 대기 + '최근 찾기' 갱신
+    free_budget = ApiBudget(10, reserve={"deeplink": 3}, caps={"deeplink": 7, "photo": 2, "reel": 3})
+    client_free, http_free = _make_real_coupang_client(search_map, budget=free_budget, call_log=calls)
+    bot.coupang = client_free
+    bot.budget = free_budget
+    try:
+        ran1 = await reel_finder.tick(bot, now=t_off1)
+        assert ran1 == ["reel_retry:3"]
+        assert yt_called is False
+        assert len([c for c in calls if c[0] == "search"]) == 3
+        last_sum = reel_finder.load_last_find_summary(bot.db)
+        assert last_sum is not None
+        assert last_sum["mode"] == "retry_waiting"
+        assert "대기 재시도:" in last_sum["text"]
+        assert last_sum["added"] == 3 and last_sum["waiting"] == 1
+
+        # 3) 10분 뒤(02:40 KST, < 20분)에는 재시도 안 함
+        ran_soon = await reel_finder.tick(bot, now=t_off1 + timedelta(minutes=10))
+        assert ran_soon == []
+
+        # 4) 21분 뒤(02:51 KST, 00~07시 KST 우선 간격 20분 경과) + 새 시간당 예산 → 남은 1건 마저 연결!
+        free_budget2 = ApiBudget(10, reserve={"deeplink": 3}, caps={"deeplink": 7, "photo": 2, "reel": 3})
+        bot.coupang.budget = free_budget2
+        bot.budget = free_budget2
+        ran2 = await reel_finder.tick(bot, now=t_off1 + timedelta(minutes=21))
+        assert ran2 == ["reel_retry:1"]
+        assert len([c for c in calls if c[0] == "search"]) == 4
+        assert all(c["status"] == "pending" for c in reel_finder.load_candidates(bot.db))
+
+        # 5) 평시(14:00 KST) 공용 몫 일부 사용 중(shared_idle=False)엔 1시간 간격 준수 확인
+        reel_finder.save_candidates(bot.db, [waiting_4[0]])
+        t_day = datetime(2026, 12, 15, 5, 0, tzinfo=UTC)  # 14:00 KST
+        bot.db.kv_set(reel_finder.KV_LAST_WAITING_RETRY_AT, t_day.isoformat(timespec="seconds"))
+        part_budget = ApiBudget(10, reserve={"deeplink": 3}, caps={"deeplink": 7, "photo": 2, "reel": 3})
+        part_budget.record("search")  # 1건 사용 중 → shared_idle=False, available('reel')=True
+        bot.coupang.budget = part_budget
+        bot.budget = part_budget
+        assert await reel_finder.tick(bot, now=t_day + timedelta(minutes=30)) == []
+        ran_day = await reel_finder.tick(bot, now=t_day + timedelta(minutes=61))
+        assert ran_day == ["reel_retry:1"]
+    finally:
+        await http_free.aclose()
+
+
+async def test_review4_waiting_candidates_rendered_as_gray_cards_and_skippable(bot: DealBot) -> None:
+    """검수 4차 ②: 대기(waiting) 후보도 회색 카드('검색 차례 기다림' · 원본 열기/건너뛰기만)로 노출되고 건너뛰기 가능."""
+    reel_finder.save_candidates(
+        bot.db,
+        [
+            {
+                "id": "rc_wait_ui_1",
+                "video_id": "waitUiVid01",
+                "platform": "youtube",
+                "title": "Electric Spin Scrubber Review",
+                "channel_title": "HomeReview",
+                "source_credit": "@homereview",
+                "thumbnail_url": "",
+                "source_url": "https://www.youtube.com/shorts/waitUiVid01",
+                "views": 820_000,
+                "region": "global",
+                "score": 86.0,
+                "keyword": "전동 청소솔",
+                "video_category": "cleaning",
+                "deal": None,
+                "has_referral": False,
+                "status": "waiting",
+            },
+            {
+                "id": "rc_wait_ui_2",
+                "video_id": "waitUiVid02",
+                "platform": "youtube",
+                "title": "Vegetable Chopper Shorts",
+                "channel_title": "KitchenReview",
+                "source_credit": "@kitchenreview",
+                "thumbnail_url": "",
+                "source_url": "https://www.youtube.com/shorts/waitUiVid02",
+                "views": 410_000,
+                "region": "global",
+                "score": 80.0,
+                "keyword": "야채 다지기",
+                "video_category": "kitchen",
+                "deal": None,
+                "has_referral": False,
+                "status": "waiting",
+            },
+        ],
+    )
+    h = session_headers(bot)
+    st_s, state_d, _ = await get_json(bot, "/dashboard/api/dealreel/state", h)
+    assert st_s == 200 and state_d["ok"] is True
+    assert state_d["counts"]["candidates"] == 0
+    assert state_d["counts"]["waiting"] == 2
+    assert len(state_d["candidates"]) == 2
+    assert state_d["candidates"][0]["status"] == "waiting"
+    assert state_d["candidates"][0]["thumb_proxy_url"] == "/dashboard/api/dealreel/thumb?vid=waitUiVid01"
+
+    # waiting 후보 건너뛰기 동작 확인
+    st_sk, res_sk, _ = await post_json(bot, "/dashboard/api/dealreel/candidate_skip", {"candidate_id": "rc_wait_ui_1"}, h)
+    assert st_sk == 200 and res_sk["ok"] is True
+    _, state_after, _ = await get_json(bot, "/dashboard/api/dealreel/state", h)
+    assert state_after["counts"]["waiting"] == 1
+
+    # dealreel.js 가 waiting 회색 카드('.dr-cand wait', '검색 차례 기다림')와 원본 열기·건너뛰기만 렌더하는지 확인
+    js_path = Path(__file__).resolve().parents[1] / "src" / "dealbot" / "dashboard" / "static" / "dealreel.js"
+    js_src = js_path.read_text(encoding="utf-8")
+    assert "dr-cand wait" in js_src
+    assert "검색 차례 기다림" in js_src
+    assert "waitingCands" in js_src
+
+
+def test_review4_single_product_queries_and_title_priority_scoring() -> None:
+    """검수 4차 ③: 유튜브 수집 검색어가 단일 상품 꼴(모음 키워드 0)이고, 한 물건 이름 제목에 우선 점수 부여."""
+    assert len(reel_finder.GLOBAL_VIRAL_QUERIES) >= 3
+    assert len(reel_finder.KR_VIRAL_QUERIES) >= 2
+    for q in (*reel_finder.GLOBAL_VIRAL_QUERIES, *reel_finder.KR_VIRAL_QUERIES):
+        assert reel_finder.is_compilation_video(q) is False, q
+        low = q.lower()
+        for bad in ("finds", "buys", "haul", "products", "gadgets", "모음"):
+            assert bad not in low, (q, bad)
+
+    # 단일 상품 제목 판별
+    assert reel_finder.has_single_product_title("This Electric Spin Scrubber is Genius") is True
+    assert reel_finder.has_single_product_title("싱크대 수세미 거치대 실사용 리뷰") is True
+    assert reel_finder.has_single_product_title("Amazon home buys") is False
+    assert reel_finder.has_single_product_title("Cool random video") is False
+
+    # 같은 조회수·반응 조건에서 단일 물건 제목 > 일반 제목 > 모음 영상 점수 순
+    common = dict(views=150_000, likes=5_000, comments=100, days_old=10.0, subscribers=50_000, region="global")
+    sc_single = reel_finder.score_candidate(**common, title="Electric Spin Scrubber Review")
+    sc_plain = reel_finder.score_candidate(**common, title="Cool random video")
+    sc_comp = reel_finder.score_candidate(**common, title="Amazon home buys")
+    assert sc_single > sc_plain > sc_comp
+    assert sc_single - sc_plain >= 7.5
+
+
+

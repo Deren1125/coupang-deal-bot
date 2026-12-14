@@ -824,6 +824,16 @@ class DealReelDesk:
             reported_sources=doc.get("reported_sources") or {},
         )
 
+    async def retry_waiting_candidates(self, *, now: datetime | None = None) -> dict[str, Any]:
+        """예산 대기(waiting) 후보만 쿠팡/DB 상품에 다시 매칭한다(유튜브 호출 0)."""
+        doc = self._load()
+        return await reel_finder.retry_waiting_candidates(
+            self.bot,
+            match_fn=self.match_fn,
+            reported_sources=doc.get("reported_sources") or {},
+            now=now,
+        )
+
     async def run_auto_legal(self) -> dict[str, Any]:
         """① 완전 자동 갈래: 합법 무료 영상(Pexels·Pixabay) 또는 브랜드 허락 공식 영상만 사용.
         퀄리티 기준 미달이거나 레퍼럴 상품이 없으면 올리지 않는다(하루 편수 강제 없음)."""
