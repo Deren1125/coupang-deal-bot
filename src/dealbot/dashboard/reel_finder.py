@@ -273,9 +273,10 @@ _FINDS_WORD_RE = re.compile(r"\bfinds\b", re.IGNORECASE)
 _BOOK_CAT_KEYWORDS: tuple[str, ...] = ("도서", "서적", "문고", "잡지", "만화", "교재", "참고서", "전자책", "e북", "ebook", "book")
 _BOOK_NAME_RE = re.compile(
     r"(?:"
-    r"\d+\s*권(?:\s|$|세트|묶음)"
+    r"(?:전\s*)?\d+\s*권(?:\s|$|[,.\-\)\]\/~·]|세트|묶음)"
     r"|양장본|단행본|전집|문고판|개정판|초판|화보집|도감|문제집|수험서|도서"
-    r"|(?:^|\s)(?:[가-힣]{1,6}\s*)?책(?![상장꽂받가갈])(?:\s|$|\d|세트)"
+    r"|하드커버|소프트커버|페이퍼백|\b(?:hardcover|softcover|paperback)\b"
+    r"|(?:^|\s)(?:[가-힣]{1,6}\s*)?책(?![상장꽂받가갈])(?:\s|$|[,.\-\)\]\/~·]|\d|세트)"
     r")",
     re.IGNORECASE,
 )
@@ -1141,8 +1142,11 @@ async def match_product_and_referral(
                 budget_state["deeplink_used"] = int(budget_state.get("deeplink_used", 0)) + 1
 
     async def _passes_item_name(prod_name: str, prod_cat: str) -> bool:
-        """핵심 물건 낱말이 상품명에 있으면 즉시 통과, 없으면 haiku LLM 1회 판정(상한 6회 안, 모자라면 False)."""
-        if has_core_item_token(kw, prod_name):
+        """핵심 물건 낱말이 상품명에 있으면 통과(단, 옷·신발 fashion 칸은 항상 haiku 판정 필수).
+        없거나 fashion 이면 haiku LLM 1회 판정(상한 6회 안, 모자라면 False)."""
+        p_cat = classify_product_category(prod_name, prod_cat)
+        must_verify = (eff_cat == "fashion" or p_cat == "fashion")
+        if not must_verify and has_core_item_token(kw, prod_name):
             return True
         return await verify_same_product_llm(
             video_title=video_title,

@@ -29,6 +29,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import logging
 import os
@@ -56,6 +57,10 @@ SHARE_PATH = "/dashboard/share"
 MAX_VIDEO_BYTES = 100 * 1024 * 1024  # 100 MB
 MAX_THUMB_BYTES = 512 * 1024  # 512 KB (YouTube hqdefault.jpg ~ 10-40KB)
 MAX_THUMB_CACHE = 80
+# 1x1 회색(#2e3440) PNG 자리표시 그림 — 네트워크 차단·일시 실패 시 콘솔 404 없이 표시(캐시 미저장)
+_THUMB_PLACEHOLDER_PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGPQM3EAAAE2AKMD+A/IAAAAAElFTkSuQmCC"
+)
 ALLOWED_EXTS = (".mp4", ".mov", ".m4v")
 UPLOAD_ID_RE = re.compile(r"^dr_[a-z0-9]{12,32}$")
 REEL_ID_RE = re.compile(r"^rl_[a-z0-9]{8,32}$")
@@ -926,7 +931,8 @@ class DealReelDesk:
                 log.warning("dealreel: youtube thumb fetch failed (%s): %s", vid, exc)
 
         if not data or len(data) > MAX_THUMB_BYTES:
-            return _err(404, "thumb_not_found", "썸네일을 불러오지 못했어요")
+            # 네트워크 차단·일시 실패 시 브라우저 콘솔 404 오류를 막기 위해 회색 자리표시 PNG(200)를 캐시 없이 반환
+            return 200, _THUMB_PLACEHOLDER_PNG, "image/png", {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
 
         try:
             self.thumbs_dir.mkdir(parents=True, exist_ok=True)

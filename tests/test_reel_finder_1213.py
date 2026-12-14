@@ -1017,9 +1017,128 @@ async def test_review3_youtube_thumbnail_same_origin_proxy_under_strict_csp(bot:
     r_bad = await bot.web.dispatch("GET", "/dashboard/api/dealreel/thumb?vid=../etc/passwd", h)
     assert r_bad[0] == 400
 
+    # 썸네일 다운로드 실패(네트워크 차단 등) 시 404 대신 200 회색 PNG 자리표시 반환 + 디스크 캐시 미저장
+    offline_vid = "offLineVid99"
+    offline_tries: list[str] = []
+
+    async def fail_thumb_fetch(video_id: str) -> None:
+        offline_tries.append(video_id)
+        return None
+
+    desk.thumb_fetch_fn = fail_thumb_fetch
+    r_off1 = await bot.web.dispatch("GET", f"/dashboard/api/dealreel/thumb?vid={offline_vid}", h)
+    assert r_off1[0] == 200 and r_off1[2] == "image/png"
+    assert r_off1[1].startswith(b"\x89PNG\r\n\x1a\n")
+    assert r_off1[3].get("Cache-Control") == "no-store"
+    assert not (desk.thumbs_dir / f"{offline_vid}.jpg").exists()
+
+    # 캐시에 저장하지 않았으므로 재요청 시 다시 fetch 시도
+    r_off2 = await bot.web.dispatch("GET", f"/dashboard/api/dealreel/thumb?vid={offline_vid}", h)
+    assert r_off2[0] == 200 and len(offline_tries) == 2
+
     # dealreel.js 가 외부 호스트 대신 동일 출처 /thumb?vid= 를 쓰는지 확인
     js_path = Path(__file__).resolve().parents[1] / "src" / "dealbot" / "dashboard" / "static" / "dealreel.js"
     js_src = js_path.read_text(encoding="utf-8")
     assert "/thumb?vid=" in js_src
     assert "ytimg.com" not in js_src
+
+
+async def test_review3_fashion_always_requires_haiku_verify_and_respects_6_cap(bot: DealBot) -> None:
+    """검수 3차 추가 ②: fashion(옷·신발) 칸은 핵심 낱말('후드티')이 상품명에 있어도 항상 haiku 판정 필수 · 6회 상한."""
+    assert reel_finder.has_core_item_token("후드티", "남녀공용 무지 후드티 기모") is True
+
+    calls: list[str] = []
+
+    class FashionJudgeLLM:
+        def __init__(self, ans: str) -> None:
+            self.ans = ans
+
+        async def ask(self, system: str, user: str, schema: dict[str, Any]) -> dict[str, Any]:
+            calls.append(user)
+            return {"same": self.ans == "yes", "answer": self.ans}
+
+    search_map: dict[str, Any] = {
+        "후드티": [
+            _cp_item(
+                product_id=7301,
+                name="남녀공용 무지 후드티 기모 오버핏",
+                price=24900,
+                url="https://link.coupang.com/a/bPlainHoodie",
+                category="패션의류>남성의류>후드티",
+            )
+        ]
+    }
+    budget = ApiBudget(10, reserve={"deeplink": 3}, caps={"deeplink": 7, "photo": 2, "reel": 3})
+    client, http = _make_real_coupang_client(search_map, budget=budget)
+    bot.coupang = client
+    bot.budget = budget
+    try:
+        # 1) 'Viral Hoodie' → 검색어 '후드티' → '무지 후드티': 핵심 낱말이 겹쳐도 haiku 가 no 면 제외(mismatch)!
+        rb1 = {"used": 0, "deeplink_used": 0, "llm_used": 0, "cache_hits": 0}
+        d_no, why_no = await reel_finder.match_product_and_referral(
+            bot,
+            "후드티",
+            video_category="fashion",
+            video_title="Viral Blanket Travel Hoodie",
+            run_budget=rb1,
+            verify_llm_asker=FashionJudgeLLM("no"),
+            return_detail=True,
+        )
+        assert d_no is None and why_no == "mismatch"
+        assert len(calls) == 1 and rb1["llm_used"] == 1
+
+        # 2) haiku 가 yes 로 판정하면 통과
+        rb2 = {"used": 0, "deeplink_used": 0, "llm_used": 0, "cache_hits": 0}
+        d_yes, why_yes = await reel_finder.match_product_and_referral(
+            bot,
+            "후드티",
+            video_category="fashion",
+            video_title="Oversized Fleece Plain Hoodie",
+            run_budget=rb2,
+            verify_llm_asker=FashionJudgeLLM("yes"),
+            return_detail=True,
+        )
+        assert d_yes is not None and why_yes == ""
+        assert len(calls) == 2 and rb2["llm_used"] == 1
+
+        # 3) 찾기 1회 LLM 상한(6회)이 모자라면 LLM 호출 0회로 즉시 제외(mismatch)!
+        rb_cap = {"used": 0, "deeplink_used": 0, "llm_used": 6, "cache_hits": 0}
+        d_cap, why_cap = await reel_finder.match_product_and_referral(
+            bot,
+            "후드티",
+            video_category="fashion",
+            video_title="Oversized Fleece Plain Hoodie",
+            run_budget=rb_cap,
+            verify_llm_asker=FashionJudgeLLM("yes"),
+            return_detail=True,
+        )
+        assert d_cap is None and why_cap == "mismatch"
+        assert len(calls) == 2  # 상한 도달 → 추가 호출 0
+    finally:
+        await http.aclose()
+
+
+def test_review3_book_product_punctuation_and_cover_terms_without_category() -> None:
+    """검수 3차 추가 ③: '전3권,' 쉼표·마침표·괄호·하이픈 및 '하드커버·소프트커버·페이퍼백' 카테고리 없이 True."""
+    for book_name in (
+        "Advanced Architecture 1~3 세트 - 전3권, 하드커버",
+        "세계 건축사 전5권.",
+        "미니멀 인테리어 가이드 (2권)",
+        "디자인 입문 3권-완결",
+        "모던 리빙 아트북 소프트커버",
+        "영문 소설 클래식 페이퍼백",
+        "Modern Interiors Hardcover",
+        "Design Classics Paperback",
+    ):
+        assert reel_finder.is_book_product(book_name, "") is True, book_name
+
+    # 도서가 아닌 일반 생활용품은 False 유지
+    for non_book in (
+        "원목 책상 정리함",
+        "철제 책꽂이 선반",
+        "권총형 고압 분무기",
+        "스테인리스 수세미 거치대",
+    ):
+        assert reel_finder.is_book_product(non_book, "") is False, non_book
+
 

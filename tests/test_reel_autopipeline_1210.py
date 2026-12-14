@@ -302,6 +302,8 @@ def test_real_browser_deal_tab_candidates_and_summary(settings: Settings, tmp_pa
                 }
             ],
         )
+        if b.dashboard is not None and b.dashboard.api.dealreel is not None:
+            b.dashboard.api.dealreel.thumb_fetch_fn = lambda _vid: (dealreel._THUMB_PLACEHOLDER_PNG, "image/png")
         h = session_headers(b)
         cookie_name, cookie_val = h["cookie"].split("=", 1)
 
