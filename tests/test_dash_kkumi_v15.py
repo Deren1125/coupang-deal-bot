@@ -25,6 +25,7 @@ window.__ogn = 0; window.__cf = 0;
 ob.onclick = () => { window.__ogn++; f(); const pop = [...document.querySelectorAll('.se-popup-oglink')].pop(), b = pop.querySelector('.se-popup-button-confirm'), g = b.onclick;
   b.onclick = () => { window.__cf++;
     if (o.never) { pop.remove(); return; }
+    if (o.oembed) { pop.remove(); const c = document.createElement('div'); c.className = 'se-component se-oembed'; c.innerHTML = '<iframe src="https://www.youtube.com/embed/X"></iframe>'; C.append(c); return; }
     if (o.second && window.__cf < 2) return;
     if (o.late) { const u = pop.querySelector('input').value; pop.remove(); setTimeout(() => { const c = document.createElement('div'); c.className = 'se-component se-oglink'; c.innerHTML = '<a>' + u + '</a>'; C.append(c); }, o.late); return; }
     g(); }; };
@@ -81,6 +82,14 @@ def test_v18_card_never_pastes_raw_url_into_body_before_toolbar() -> None:
     assert not any(c.startswith("TEXT") and "https://t.me" in c for c in got["comps"])  # 주소 글자 없이 카드만
 
 
+def test_v19_youtube_video_block_counts_as_card_and_is_not_inserted_twice() -> None:
+    """주인 12/15 '유튜브 영상이 두 개씩': 유튜브 주소는 링크 카드 대신 영상 칸(se-oembed)이 생김 → 카드로 세고 다시 넣지 않음."""
+    got = _kk({"oembed": 1})
+    assert "카드 안 됨" not in got["alert"], got["alert"]
+    assert got["og"] == [1, 1], got["og"]  # 툴바 한 번 · 확인 한 번
+    assert sum(1 for c in got["comps"] if "youtube.com/embed" in c or c.startswith("CARD")) <= 1, got["comps"]
+
+
 def test_v15_card_that_never_forms_skips_cleanly_with_no_bare_url_left() -> None:
     got = _kk({"never": 1})
     a = got["alert"]
@@ -97,7 +106,7 @@ def test_v15_card_code_never_pastes_bare_url_or_mutates_dom() -> None:
     c = src[src.index("const card = async u => {"):src.index("const LINE_OPENERS")]
     for word in ("execCommand", ".remove(", "innerHTML", "textContent =", "deleteContents"):  # 스크립트로 글을 지우지 않음
         assert word not in c, word
-    assert kkumi.version() == 18 and autopub.version() == 13 and len(kkumi.bookmarklet()) < 31000
+    assert kkumi.version() == 19 and autopub.version() == 13 and len(kkumi.bookmarklet()) < 31000
 
 
 # ---------------------------------------------------------------- 하루치 (점검·발행)

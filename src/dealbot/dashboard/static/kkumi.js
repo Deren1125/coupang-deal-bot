@@ -20,9 +20,10 @@ if (!D) { alert('꾸미기: 글쓰기 화면이 아니에요'); return; }
 const W = D.defaultView;
 if (W.__kkumi) { alert('꾸미기: 도는 중'); return; }
 // 판 번호 (11/14 — 끝 알림에 'v6' · 대시보드가 '책갈피가 바뀌었어요'를 알릴 때 같이 보임 · 고칠 때마다 올림)
-const V = 18;
+const V = 19;
 const ZL = '\u2063', ZT = '\u2064';
-const CARD = '.se-oglink,.se-module-oglink,[class*="se-component-oglink"]';
+// v19 12/15 youtube=oembed
+const CARD = '.se-oglink,.se-module-oglink,[class*="se-component-oglink"],.se-oembed,.se-module-oembed,.se-video';
 const cards = () => qa(content(), CARD).length;
 const raw = p => (p.textContent || '').replace(/[\u200b\ufeff]/g, '');
 const txt = p => raw(p).replace(/[\u2063\u2064\u200c\u200d]/g, '').trim();
@@ -177,7 +178,7 @@ const card1 = async (u, ok) => {
 // v18 (주인 12/08 '링크 카드 밖에 링크가 생성됨'·'카드 안 생김 · 글 차례가 원고와 달라요'):
 // 주소 줄을 본문 글로 붙이지 않고 툴바 링크 카드로 바로 생성 → 카드 밖에 생주소 줄이 남는 일 원천 차단 · 실패해도 본문에 남는 줄이 없어 건너뜀
 const card = async u => {
-  const before = cards(), ok = () => cards() > before;
+  const before = cards(), c0 = comps().length, ok = () => cards() > before || comps().length > c0;
   for (let n = 2; n && !ok(); n--) if (await card1(u, ok)) { shut(); await wait(ok, 2000); }
   if (ok()) { await S(400); return ''; }
   return 'x';
