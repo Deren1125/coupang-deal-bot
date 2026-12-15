@@ -515,6 +515,48 @@ def _classify_error(exc: Exception) -> str:
     return "other"
 
 
+_SECRET_STRIP_RE = re.compile(r"(?:Bearer\s+\S+|access_token=\S+|EA[A-Za-z0-9]{16,})", re.IGNORECASE)
+
+
+def _sanitize_pause_reason(raw: Any) -> str:
+    txt = re.sub(r"\s+", " ", str(raw or "")).strip()
+    txt = _SECRET_STRIP_RE.sub("[redacted]", txt)
+    return txt[:160]
+
+
+def read_pause_status(
+    db: Any,
+    *,
+    tz_name: str = "Asia/Seoul",
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """ig_dm:until kv 를 읽어 딜 탭 표시용 1줄 상태(멈춤 여부·해제 시각 KST·사유)를 반환한다."""
+    cur = now or utcnow()
+    raw = db.kv_get(IG_DM_UNTIL_KEY) if db is not None else None
+    if not raw:
+        return {"paused": False, "until": "", "until_kst": "", "reason": "", "line": "댓글→DM 정상 작동 중"}
+    try:
+        doc = json.loads(raw) if str(raw).startswith("{") else {"until": str(raw), "reason": ""}
+    except ValueError:
+        doc = {"until": str(raw), "reason": ""}
+    if not isinstance(doc, dict):
+        doc = {"until": str(raw), "reason": ""}
+    until = from_iso(doc.get("until"))
+    if until is None or until <= cur:
+        return {"paused": False, "until": "", "until_kst": "", "reason": "", "line": "댓글→DM 정상 작동 중"}
+    reason = _sanitize_pause_reason(doc.get("reason"))
+    until_iso = to_iso(until)
+    until_kst = until.astimezone(ZoneInfo(tz_name)).strftime("%m/%d %H:%M KST")
+    reason_part = f" · {reason}" if reason else ""
+    return {
+        "paused": True,
+        "until": until_iso,
+        "until_kst": until_kst,
+        "reason": reason,
+        "line": f"댓글→DM 멈춤 중 ({until_kst}까지{reason_part})",
+    }
+
+
 class InstagramDmWorker:
     """@oneul_hot_deal 공식 API 댓글 폴링 · 비공개 답장(DM) · 악플 거르개 · 공개 답글 워커."""
 
