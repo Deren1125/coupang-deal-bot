@@ -8,7 +8,7 @@
 (() => {
 const D = document, W = window;
 const MAX_BYTES = 100 * 1024 * 1024;
-const BLOCKED_RE = /^(?:[a-z0-9-]+\.)?(?:instagram\.com|instagr\.am|tiktok\.com|threads\.net|facebook\.com|fb\.watch|x\.com|twitter\.com)$/i;
+const BLOCKED_RE = /^(?:[a-z0-9-]+\.)?(?:tiktok\.com|threads\.net|facebook\.com|fb\.watch|x\.com|twitter\.com)$/i;
 const CSS =
   '#drp{margin:0 0 18px}' +
   '#drp .dr-card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;display:grid;gap:12px}' +
@@ -40,6 +40,7 @@ const CSS =
   '#drp .dr-bdg{display:inline-block;font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(127,127,127,.14)}' +
   '#drp .dr-bdg.ref{background:#dcfce7;color:#166534}' +
   '#drp .dr-bdg.gl{background:#dbeafe;color:#1e40af}' +
+  '#drp .dr-bdg.warn{background:rgba(239,68,68,.16);color:#b91c1c}' +
   '#drp .dr-chk{display:flex;gap:8px;align-items:center;font-size:14px;min-height:36px}' +
   '#drp video{width:100%;max-width:300px;border-radius:12px;background:#000;justify-self:center}' +
   '#drp .dr-meta{font-size:13px;color:var(--sub);line-height:1.45;overflow-wrap:anywhere}' +
@@ -172,7 +173,7 @@ function formatFindResult(d) {
   if (d.summary_text) return d.summary_text;
   if (d.text) return d.text;
   const r = d.drop_reasons || {};
-  const map = [['compilation', '모음 영상'], ['budget', '예산'], ['zero', '0건'], ['price', '가격'], ['referral', '레퍼럴'], ['mismatch', '불일치']];
+  const map = [['no_video', '영상 없음'], ['compilation', '모음 영상'], ['budget', '예산'], ['zero', '0건'], ['price', '가격'], ['referral', '레퍼럴'], ['mismatch', '불일치']];
   const parts = map.filter(([k]) => Number(r[k] || 0) > 0).map(([k, lbl]) => `${lbl} ${r[k]}`);
   const head = [`추가 ${d.added || 0}개`];
   if (d.waiting) head.push(`대기 ${d.waiting}개`);
@@ -222,6 +223,27 @@ async function runAutoLegal() {
 async function openCandidateSource(c) {
   postJson('candidate_open', {candidate_id: c.id}).catch(() => {});
   toast('영상 저장 뒤 "공유 → Deren" 하시면 이 후보에 자동 연결돼요');
+}
+
+async function fetchCandidate(c) {
+  if (!c || candBusyId) return;
+  candBusyId = c.id;
+  draw();
+  try {
+    toast('쇼츠 서버에서 영상을 받아 편집·검사하는 중…');
+    const {s, d} = await postJson('candidate_fetch', {candidate_id: c.id, auto_publish: true});
+    if (s === 200 && d.published) {
+      toast('자동 받기·검사 통과 → 바로 발행하고 댓글→DM 을 켰어요!');
+      await load();
+    } else {
+      toast(d.text || '받기 실패 — 폰에서 저장해 직접 올려 주세요');
+      await load();
+    }
+  } catch (e) {
+    toast('쇼츠 서버와 연결하지 못했어요');
+  }
+  candBusyId = '';
+  draw();
 }
 
 async function handleCandidateFile(c, ev) {
@@ -360,7 +382,7 @@ function candThumbSrc(c) {
   if (!c) return '';
   if (c.thumb_proxy_url && String(c.thumb_proxy_url).startsWith('/')) return String(c.thumb_proxy_url);
   const vid = String(c.video_id || '').trim();
-  if (/^[A-Za-z0-9_-]{6,20}$/.test(vid)) return `${API}/thumb?vid=${encodeURIComponent(vid)}`;
+  if (/^[A-Za-z0-9_-]{6,20}$/.test(vid)) return `/dashboard/api/dealreel/thumb?vid=${encodeURIComponent(vid)}`;
   const u = String(c.thumbnail_url || '').trim();
   return (u.startsWith('/') || u.startsWith('data:')) ? u : '';
 }
@@ -370,6 +392,8 @@ function renderCandidateCard(c) {
   const isBusy = candBusyId === c.id;
   const fid = 'dr-cf-' + c.id;
   const thumbSrc = candThumbSrc(c);
+  const needManual = !!(c.manual_upload_needed || (c.note && String(c.note).includes('폰에서 저장해 직접 올리기')));
+  const noteText = c.note || (needManual ? '받기 실패(인스타) — 폰에서 저장해 직접 올리기' : '');
   const fi = el('input', {
     id: fid,
     type: 'file',
@@ -385,13 +409,14 @@ function renderCandidateCard(c) {
           el('span', {class: 'dr-bdg' + (c.region === 'global' ? ' gl' : ''), text: c.region === 'global' ? '해외 바이럴' : '국내 인기'}),
           el('span', {class: 'dr-bdg', text: `점수 ${Math.round(c.score || 0)}`}),
           el('span', {class: 'dr-bdg ref', text: '레퍼럴 ✓'}),
+          needManual ? el('span', {class: 'dr-bdg warn', text: '폰에서 저장해 직접 올리기'}) : null,
         ),
         el('strong', {text: c.title || c.id}),
         el('div', {class: 'dr-meta', text: `조회수 ${fmtViews(c.views)} · ${c.source_credit || c.channel_title || ''}`}),
         el('div', {class: 'dr-meta', text: `연결 상품: [${deal.mall || ''}] ${deal.title || ''} · ${fmtWon(deal.price)}`}),
       ),
     ),
-    c.note ? el('div', {class: 'dr-warn', text: c.note}) : null,
+    noteText ? el('div', {class: 'dr-warn', text: noteText}) : null,
     fi,
     el('div', {class: 'dr-row'},
       c.source_url ? el('a', {
@@ -401,6 +426,12 @@ function renderCandidateCard(c) {
         rel: 'noopener noreferrer',
         onclick: () => openCandidateSource(c),
       }, '원본 열기') : null,
+      (c.source_url && !needManual) ? el('button', {
+        class: 'dr-btn pr',
+        type: 'button',
+        disabled: !!candBusyId,
+        onclick: () => fetchCandidate(c),
+      }, isBusy ? '받기·편집 중…' : '서버로 받기') : null,
       el('button', {
         class: 'dr-btn go',
         type: 'button',
@@ -451,6 +482,7 @@ function draw() {
   const candidates = ((data && data.candidates) || []).filter(c => c.status === 'pending' || c.status === 'failed');
   const reels = (data && data.reels) || [];
   const counts = (data && data.counts) || {made: 0, published: 0, reported: 0, candidates: 0};
+  const dmPause = (data && data.dm_pause) || null;
   const selDeal = deals.find(d => d.deal_id === selectedDealId) || deals[0] || null;
   if (selDeal && !selectedDealId) selectedDealId = selDeal.deal_id;
 
@@ -504,11 +536,11 @@ function draw() {
           el('input', {
             type: 'text',
             value: videoUrl,
-            placeholder: '로그인 없이 열리는 공개 영상 주소 붙여넣기',
+            placeholder: '유튜브 쇼츠·인스타 공개 릴스 주소 붙여넣기',
             oninput: e => { videoUrl = e.target.value; draw(); },
           }),
           urlErr ? el('div', {class: 'dr-warn', text: urlErr})
-            : el('p', {class: 'dr-sub', text: '인스타·틱톡은 폰에 저장해서 "폰 파일 올리기"로 올려 주세요'}));
+            : el('p', {class: 'dr-sub', text: '틱톡 등 로그인·차단이 필요한 영상은 폰에 저장해서 "폰 파일 올리기"로 올려 주세요'}));
 
     const creditInput = el('input', {
       type: 'text',
@@ -551,11 +583,15 @@ function draw() {
   const lastFindTxt = lastFind ? ('최근 찾기: ' + formatFindResult(lastFind) + (lastFind.search_budget ? ` (검색 ${lastFind.search_budget.daily_used || 0}/${lastFind.search_budget.daily_cap || 8})` : '')) : '';
   const waitCnt = Number(counts.waiting || 0);
   const candHdr = waitCnt > 0 ? `② 릴스 후보 (${candidates.length} · 예산 대기 ${waitCnt})` : `② 릴스 후보 (${candidates.length})`;
+  const dmPauseEl = dmPause && dmPause.line
+    ? el('div', {class: (dmPause.paused ? 'dr-warn' : 'dr-meta') + ' dr-dm-pause', text: dmPause.paused ? ('⚠ ' + dmPause.line) : dmPause.line})
+    : null;
 
   box.replaceChildren(
     el('div', {class: 'dr-card'},
       hd,
       data && data.today_summary ? el('div', {class: 'dr-sum', text: data.today_summary}) : null,
+      dmPauseEl,
       data && data.last_share_notice ? el('div', {class: 'dr-ok', text: data.last_share_notice}) : null,
       el('p', {class: 'dr-sub', text: '영상만 올림 · 레퍼럴 없는 물건 자동 차단 · 원본 저장 뒤 "공유 → Deren" 하면 해당 후보에 자동 연결돼 바로 발행됩니다'}),
       candBar,

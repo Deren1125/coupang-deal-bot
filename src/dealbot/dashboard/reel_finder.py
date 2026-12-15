@@ -91,6 +91,35 @@ DROP_REASON_LABELS: dict[str, str] = {
     "mismatch": "불일치",
 }
 
+_IMAGE_URL_EXT_RE = re.compile(r"\.(?:jpe?g|png|webp|gif|bmp|svg|avif)(?:[?#].*)?$", re.IGNORECASE)
+_PHOTO_ONLY_MODES: frozenset[str] = frozenset({"photo", "image", "still", "photo_only", "auto_motion", "slideshow"})
+
+
+def looks_like_image_url(url: str) -> bool:
+    """주소가 정지 사진 파일(.jpg/.png/.webp 등)을 직접 가리키면 True."""
+    u = str(url or "").strip()
+    if not u:
+        return False
+    return bool(_IMAGE_URL_EXT_RE.search(u))
+
+
+def has_candidate_video(item: dict[str, Any] | None) -> bool:
+    """주인 12/15 결정: 영상이 실제로 있는 후보만 통과(사진만 있는 상품은 릴스 후보로 올리지 않음)."""
+    if not isinstance(item, dict):
+        return False
+    if item.get("photo_only") is True or item.get("has_video") is False:
+        return False
+    for k in ("video_mode", "media_type", "media_kind"):
+        val = str(item.get(k) or "").strip().lower()
+        if val in _PHOTO_ONLY_MODES:
+            return False
+    src_url = str(item.get("source_url") or item.get("video_url") or "").strip()
+    if not src_url.startswith(("http://", "https://")):
+        return False
+    if looks_like_image_url(src_url):
+        return False
+    return True
+
 PRODUCT_CATEGORIES: tuple[str, ...] = (
     "kitchen",
     "cleaning",
@@ -1255,6 +1284,7 @@ async def match_product_and_referral(
             pct = int(round((1.0 - price / float(reg)) * 100.0)) if reg > price else 0
             deal_obj = {
                 "deal_id": f"cp_{re.sub(r'[^0-9A-Za-z_-]+', '', str(getattr(p, 'product_id', '') or ''))[:28] or secrets.token_hex(4)}",
+                "product_id": str(getattr(p, "product_id", "") or ""),
                 "title": " ".join(str(p.name or kw).split())[:90],
                 "price": price,
                 "regular_price": reg,
@@ -1419,8 +1449,8 @@ def pre_publish_qc(
     qc = res.get("qc") if isinstance(res.get("qc"), dict) else {}
     probe = qc.get("probe") if isinstance(qc.get("probe"), dict) else {}
 
-    # 1) 사진 릴스 금지 (영상만 올림)
-    if str(video_mode or "").lower() == "photo":
+    # 1) 사진 릴스 금지 (영상만 올림 — 주인 12/15)
+    if str(video_mode or "").strip().lower() in _PHOTO_ONLY_MODES:
         problems.append("사진 릴스는 중단됨(영상만 허용)")
 
     # 2) 주인 레퍼럴 링크 필수 (네이버 제외)
@@ -1586,7 +1616,8 @@ def load_candidates(db: Any) -> list[dict[str, Any]]:
 
 
 def save_candidates(db: Any, items: list[dict[str, Any]]) -> None:
-    db.kv_set(KV_CANDIDATES, json.dumps(items[:MAX_CANDIDATES], ensure_ascii=False))
+    video_only = [c for c in (items or []) if has_candidate_video(c)]
+    db.kv_set(KV_CANDIDATES, json.dumps(video_only[:MAX_CANDIDATES], ensure_ascii=False))
 
 
 def mark_last_opened_candidate(db: Any, candidate_id: str) -> None:
@@ -1809,6 +1840,7 @@ async def refresh_candidates(
     drop_reasons: dict[str, int] = {k: 0 for k in DROP_REASON_ORDER}
     dropped_no_ref = 0
     dropped_reported = 0
+    dropped_no_video = 0
     run_budget: dict[str, int] = {"used": 0, "deeplink_used": 0, "llm_used": 0, "cache_hits": 0}
     now_dt = now or datetime.now(UTC)
     now_iso = now_dt.isoformat(timespec="seconds")
@@ -1823,6 +1855,10 @@ async def refresh_candidates(
             work_items.append((wc, True))
             waiting_vids.add(wvid)
     for v in raw_videos or []:
+        if not has_candidate_video(v):
+            dropped_no_video += 1
+            dropped_no_ref += 1
+            continue
         vid = str(v.get("video_id") or "").strip()
         if not vid or vid in seen_vids or vid in waiting_vids or f"vid:{vid}" in published_fps:
             continue
@@ -1830,6 +1866,10 @@ async def refresh_candidates(
 
     for v, is_resumed in work_items:
         vid = str(v.get("video_id") or "").strip()
+        if not has_candidate_video(v):
+            dropped_no_video += 1
+            dropped_no_ref += 1
+            continue
         ck = credit_key(str(v.get("source_credit") or ""))
         if ck and ck in rep:
             dropped_reported += 1
@@ -1994,6 +2034,8 @@ async def refresh_candidates(
     summary_parts = [f"추가 {len(added)}개"]
     if still_waiting:
         summary_parts.append(f"대기 {len(still_waiting)}개")
+    if dropped_no_video:
+        summary_parts.append(f"영상 없음 {dropped_no_video}")
     if dropped_total or drop_reasons["budget"]:
         summary_parts.append(f"사유({reason_summary})")
     if run_budget["cache_hits"]:
@@ -2007,6 +2049,7 @@ async def refresh_candidates(
         "waiting": len(still_waiting),
         "dropped_no_referral": dropped_no_ref,
         "dropped_reported": dropped_reported,
+        "dropped_no_video": dropped_no_video,
         "drop_reasons": drop_reasons,
         "reason_summary": reason_summary,
         "text": summary_line,
@@ -2034,6 +2077,7 @@ async def refresh_candidates(
         "waiting": len(still_waiting),
         "dropped_no_referral": dropped_no_ref,
         "dropped_reported": dropped_reported,
+        "dropped_no_video": dropped_no_video,
         "drop_reasons": drop_reasons,
         "reason_summary": reason_summary,
         "summary_text": summary_line,

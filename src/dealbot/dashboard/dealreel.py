@@ -69,10 +69,8 @@ IG_DM_KV_KEY = ig_dm.KV_POSTS
 KV_SHARE_NOTICE = "dealreel:last_share_notice"
 CTA_LINE = "💬 '링크' 댓글 → DM 으로 보내드려요"
 
-# 서버가 로그인하거나 차단을 우회해서 받으면 안 되는 도메인
+# 서버가 로그인하거나 차단을 우회해서 받으면 안 되는 도메인 (주인 12/15: 인스타 공개 릴스만 쇼츠 서버가 로그인 없이 1회 시도)
 NO_LOGIN_BYPASS_DOMAINS: tuple[str, ...] = (
-    "instagram.com",
-    "instagr.am",
     "tiktok.com",
     "vm.tiktok.com",
     "vt.tiktok.com",
@@ -82,7 +80,14 @@ NO_LOGIN_BYPASS_DOMAINS: tuple[str, ...] = (
     "x.com",
     "twitter.com",
 )
-LOGIN_BLOCK_GUIDE = "인스타·틱톡 등 로그인이나 차단이 필요한 주소는 서버에서 받지 않아요 — 폰에 저장해서 파일로 올려 주세요"
+INSTAGRAM_DOMAINS: tuple[str, ...] = ("instagram.com", "instagr.am")
+_IG_PUBLIC_VIDEO_PATH_RE = re.compile(r"^/(?:(?:[A-Za-z0-9._-]+/)?(?:reel|reels|p)/[A-Za-z0-9_-]+)", re.IGNORECASE)
+LOGIN_BLOCK_GUIDE = "틱톡 등 로그인이나 차단이 필요한 주소는 서버에서 받지 않아요 — 폰에 저장해서 파일로 올려 주세요"
+IG_FETCH_FAIL_NOTE = "받기 실패(인스타) — 폰에서 저장해 직접 올리기"
+
+PRICE_HISTORY_DAYS = 30
+PRICE_SOURCE_HISTORY = "최근 30일 평소가"
+PRICE_SOURCE_COUPANG = "쿠팡 표시가"
 
 MALL_DISCLOSURES: dict[str, str] = {
     "coupang": "광고 · 쿠팡 파트너스 활동으로 일정액의 수수료를 제공받을 수 있습니다",
@@ -113,18 +118,118 @@ def credit_key(raw: str) -> str:
     return c.lstrip("@").strip()
 
 
+def is_instagram_url(url: str) -> bool:
+    u = str(url or "").strip()
+    if not u:
+        return False
+    host = (urllib.parse.urlparse(u).hostname or "").lower().strip(".")
+    return any(host == d or host.endswith("." + d) for d in INSTAGRAM_DOMAINS)
+
+
+def is_ig_download_failure(msg: str = "", *, code: str = "", video_url: str = "") -> bool:
+    """쇼츠 서버가 인스타 영상 받기 실패(로그인 필요·차단 등)를 돌려줬는지 판별한다."""
+    low_msg = str(msg or "").lower()
+    low_code = str(code or "").lower()
+    if low_code in ("ig_download_failed", "instagram_download_failed", "ig_fetch_failed", "instagram_login_required"):
+        return True
+    has_ig_hint = ("인스타" in low_msg) or ("instagram" in low_msg) or ("ig_" in low_code) or is_instagram_url(video_url)
+    has_fail_hint = (
+        "받기 실패" in low_msg
+        or "download_failed" in low_code
+        or "download_failed" in low_msg
+        or "login" in low_msg
+        or "로그인" in low_msg
+        or "차단" in low_msg
+        or "직접 올리기" in low_msg
+        or "yt-dlp" in low_msg
+        or "ytdlp" in low_msg
+    )
+    return bool(has_ig_hint and has_fail_hint)
+
+
+def resolve_price_card_basis(
+    db: Any,
+    deal: dict[str, Any],
+    *,
+    days: int = PRICE_HISTORY_DAYS,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """가격 카드 '평소가'와 '~원까지 내려왔어요' 후크 허용 여부를 price_history 최근 30일 기록으로 계산한다.
+
+    - price_history 최근 30일 기록 있음: regular_price=30일 평균가, regular_price_source='최근 30일 평소가',
+      현재가가 30일 평균가보다 실제로 낮을 때만 price_drop_hook_allowed=True.
+    - price_history 최근 30일 기록 없음: regular_price_source='쿠팡 표시가'(쿠팡/기본),
+      price_drop_hook_allowed=False (내림 기록 없음 → '~원까지 내려왔어요' 후크 금지).
+    """
+    price = max(0, int(deal.get("price") or 0))
+    pid = str(deal.get("product_id") or "").strip()
+    if not pid:
+        lid = str(deal.get("link_id") or "").strip()
+        if ":" in lid:
+            pid = lid
+
+    stats = None
+    if db is not None and pid and hasattr(db, "price_stats"):
+        try:
+            stats = db.price_stats(pid, days=days, now=now)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("dealreel: price_stats lookup failed (%s): %s", pid, exc)
+            stats = None
+
+    if stats is not None and int(getattr(stats, "count", 0) or 0) > 0 and getattr(stats, "avg", None):
+        avg_won = int(round(float(stats.avg)))
+        regular = avg_won if avg_won > 0 else price
+        min_won = int(stats.min) if (getattr(stats, "min", None) and int(stats.min) > 0) else price
+        has_drop = bool(price > 0 and regular > price)
+        pct = int(round((1.0 - price / float(regular)) * 100.0)) if (regular > price > 0) else 0
+        return {
+            "regular_price": regular,
+            "regular_price_source": PRICE_SOURCE_HISTORY,
+            "lowest_price": min_won,
+            "discount_pct": max(0, min(95, pct)),
+            "has_price_drop_record": has_drop,
+            "price_drop_hook_allowed": has_drop,
+            "price_history_count": int(stats.count),
+        }
+
+    # 최근 30일 price_history 기록 없음 → '쿠팡 표시가' (또는 해당 몰 표시가), 내림 기록 없음
+    reg_raw = int(deal.get("regular_price") or 0)
+    regular = reg_raw if reg_raw >= price else price
+    shop_low = str(deal.get("shop") or "").strip().lower()
+    mall_label = str(deal.get("mall") or "").strip()
+    if shop_low == "coupang" or not shop_low or "쿠팡" in mall_label:
+        source_label = PRICE_SOURCE_COUPANG
+    else:
+        source_label = f"{mall_label} 표시가" if mall_label else PRICE_SOURCE_COUPANG
+    pct = int(round((1.0 - price / float(regular)) * 100.0)) if (regular > price > 0) else 0
+    return {
+        "regular_price": regular,
+        "regular_price_source": source_label,
+        "lowest_price": 0,
+        "discount_pct": max(0, min(95, pct)),
+        "has_price_drop_record": False,
+        "price_drop_hook_allowed": False,
+        "price_history_count": 0,
+    }
+
+
 def check_video_url(url: str) -> str:
-    """공개 영상 주소 검사 — 로그인·차단 우회가 필요한 주소는 거부하고 폰 저장 안내."""
+    """공개 영상 주소 검사 — 사진 주소 및 로그인·차단 우회가 필요한 주소는 거부하고 폰 저장 안내."""
     u = str(url or "").strip()
     if not u:
         return ""
     parsed = urllib.parse.urlparse(u)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         raise ValueError("영상 주소는 http:// 또는 https:// 공개 주소로 넣어 주세요")
+    if reel_finder.looks_like_image_url(u):
+        raise ValueError("사진 주소는 사용할 수 없어요 — 영상 파일이나 공개 영상 주소를 넣어 주세요")
     host = (parsed.hostname or "").lower().strip(".")
     for blocked in NO_LOGIN_BYPASS_DOMAINS:
         if host == blocked or host.endswith("." + blocked):
             raise ValueError(LOGIN_BLOCK_GUIDE)
+    if is_instagram_url(u):
+        if not _IG_PUBLIC_VIDEO_PATH_RE.match(parsed.path or ""):
+            raise ValueError("인스타 스토리·비공개 경로는 받을 수 없어요 — 공개 릴스 주소(/reel/…)이거나 폰에 저장해서 올려 주세요")
     if host in ("localhost", "127.0.0.1", "0.0.0.0", "::1") or host.startswith(("10.", "192.168.", "169.254.")):
         raise ValueError("내부 네트워크 주소는 사용할 수 없어요")
     return u
@@ -196,9 +301,11 @@ def build_reel_caption(deal: dict[str, Any], *, source_credit: str = "", highlig
     mall = str(deal.get("mall") or "핫딜").strip()
 
     lines = [disc, ""]
+    reg_src = str(deal.get("regular_price_source") or "").strip()
+    reg_label = "평소가" if (not reg_src or "평소가" in reg_src) else reg_src
     if pct >= 5 and reg > price:
         lines.append(f"🔥 {title}")
-        lines.append(f"평소가 {reg:,}원 → 지금 {price:,}원 (-{pct}% · {mall})")
+        lines.append(f"{reg_label} {reg:,}원 → 지금 {price:,}원 (-{pct}% · {mall})")
     else:
         lines.append(f"🔥 {title}")
         lines.append(f"지금 {price:,}원 ({mall})")
@@ -378,7 +485,7 @@ def list_selectable_deals(bot: Any, *, limit: int = 30, only_referral: bool = Fa
         ok_ref, ref_prov = ig_dm.check_owner_referral(link_url, shop=str(p.shop or ""), mall=mall)
         if only_referral and not ok_ref:
             continue
-        deals.append({
+        base_deal = {
             "deal_id": did,
             "qid": int(r["id"]),
             "product_id": str(p.product_id or ""),
@@ -399,7 +506,9 @@ def list_selectable_deals(bot: Any, *, limit: int = 30, only_referral: bool = Fa
             "referral_note": "" if ok_ref else ref_prov,
             "status": str(r["status"] or ""),
             "at": str(r["created_at"] or ""),
-        })
+        }
+        base_deal.update(resolve_price_card_basis(db, base_deal))
+        deals.append(base_deal)
         if len(deals) >= limit:
             break
 
@@ -425,7 +534,7 @@ def list_selectable_deals(bot: Any, *, limit: int = 30, only_referral: bool = Fa
             ok_ref, ref_prov = ig_dm.check_owner_referral(link_url, shop=src, mall=mall)
             if only_referral and not ok_ref:
                 continue
-            deals.append({
+            post_deal = {
                 "deal_id": did,
                 "qid": None,
                 "product_id": pid,
@@ -445,7 +554,9 @@ def list_selectable_deals(bot: Any, *, limit: int = 30, only_referral: bool = Fa
                 "referral_note": "" if ok_ref else ref_prov,
                 "status": "published",
                 "at": str(po.get("posted_at") or ""),
-            })
+            }
+            post_deal.update(resolve_price_card_basis(db, post_deal))
+            deals.append(post_deal)
             if len(deals) >= limit:
                 break
 
@@ -561,7 +672,7 @@ class DealReelDesk:
         """쇼츠 서버 POST /api/deal-reel 호출 후 record 생성. 실패 시 (None, (status, code, msg))."""
         # 1) 사진 릴스 금지 (영상만 허용)
         has_video = bool((video_file is not None and video_file.is_file()) or video_url)
-        if not has_video:
+        if not has_video or (video_file is None and reel_finder.looks_like_image_url(video_url)):
             return None, (400, "video_required", "사진으로 만드는 릴스는 중단했어요 — 영상 파일이나 합법 공개 영상 주소를 넣어 주세요")
 
         # 2) 주인 레퍼럴 강제 검사 (2차 게이트 — 네이버 제외)
@@ -591,14 +702,22 @@ class DealReelDesk:
         if (fp and fp in seen_fps) or (source_video_id and f"vid:{source_video_id}" in seen_fps):
             return None, (409, "duplicate_video", "이미 올린 같은 영상이에요 — 중복 발행을 막았어요")
 
+        # 5) 가격 카드 '평소가' 기준(price_history 최근 30일 vs '쿠팡 표시가') + 내림 후크 허용 여부
+        price_basis = resolve_price_card_basis(self.bot.db, deal)
+
         hl = [str(x).strip() for x in (highlights or []) if str(x or "").strip()][:3]
         payload = {
             "deal_id": str(deal.get("deal_id") or ""),
+            "product_id": str(deal.get("product_id") or ""),
             "title": str(deal.get("title") or ""),
             "price": int(deal.get("price") or 0),
-            "regular_price": int(deal.get("regular_price") or deal.get("price") or 0),
-            "lowest_price": int(deal.get("lowest_price") or deal.get("price") or 0),
-            "discount_pct": int(deal.get("discount_pct") or 0),
+            "regular_price": price_basis["regular_price"],
+            "regular_price_source": price_basis["regular_price_source"],
+            "lowest_price": price_basis["lowest_price"],
+            "discount_pct": price_basis["discount_pct"],
+            "has_price_drop_record": price_basis["has_price_drop_record"],
+            "price_drop_hook_allowed": price_basis["price_drop_hook_allowed"],
+            "price_history_count": price_basis["price_history_count"],
             "image_url": str(deal.get("image_url") or ""),
             "mall": str(deal.get("mall") or "핫딜"),
             "shop": str(deal.get("shop") or ""),
@@ -616,10 +735,20 @@ class DealReelDesk:
         try:
             res = await asyncio.to_thread(self.shorts_call_fn, shorts_base, token, payload, video_file)
         except Exception as exc:  # noqa: BLE001
-            return None, (502, "shorts_failed", str(exc)[:240])
+            err_txt = str(exc)[:240]
+            if is_ig_download_failure(err_txt, video_url=video_url):
+                if candidate_id:
+                    self._mark_candidate_status(candidate_id, "failed", IG_FETCH_FAIL_NOTE, manual_upload_needed=True)
+                return None, (422, "ig_download_failed", IG_FETCH_FAIL_NOTE)
+            return None, (502, "shorts_failed", err_txt)
 
         if not isinstance(res, dict) or not res.get("ok"):
+            res_code = str((res or {}).get("code") or "")
             msg = str((res or {}).get("error") or (res or {}).get("detail") or "딜 릴스 만들기에 실패했어요")
+            if is_ig_download_failure(msg, code=res_code, video_url=video_url):
+                if candidate_id:
+                    self._mark_candidate_status(candidate_id, "failed", IG_FETCH_FAIL_NOTE, manual_upload_needed=True)
+                return None, (422, "ig_download_failed", IG_FETCH_FAIL_NOTE)
             return None, (422, "make_failed", msg[:240])
 
         mp4_url = str(res.get("mp4_url") or "").strip()
@@ -639,11 +768,16 @@ class DealReelDesk:
             "fingerprint": fp or reel_finder.video_fingerprint(mp4_url=mp4_url),
             "deal": {
                 "deal_id": payload["deal_id"],
+                "product_id": payload["product_id"],
                 "title": payload["title"],
                 "price": payload["price"],
                 "regular_price": payload["regular_price"],
+                "regular_price_source": payload["regular_price_source"],
                 "lowest_price": payload["lowest_price"],
                 "discount_pct": payload["discount_pct"],
+                "has_price_drop_record": payload["has_price_drop_record"],
+                "price_drop_hook_allowed": payload["price_drop_hook_allowed"],
+                "price_history_count": payload["price_history_count"],
                 "mall": payload["mall"],
                 "shop": payload["shop"],
                 "topic_kind": str(deal.get("topic_kind") or "hotdeal"),
@@ -803,13 +937,24 @@ class DealReelDesk:
             self._mark_candidate_status(candidate_id, "published", f"자동 발행 완료 ({pub_rec['media_id']})")
         return {"ok": True, "published": True, "reel": pub_rec, "reel_id": pub_rec["id"], "media_id": pub_rec["media_id"], "dm_enabled": True}
 
-    def _mark_candidate_status(self, candidate_id: str, status: str, note: str = "") -> None:
+    def _mark_candidate_status(
+        self,
+        candidate_id: str,
+        status: str,
+        note: str = "",
+        *,
+        manual_upload_needed: bool | None = None,
+    ) -> None:
         cands = reel_finder.load_candidates(self.bot.db)
         changed = False
         for c in cands:
             if c.get("id") == candidate_id:
                 c["status"] = status
                 c["note"] = note[:160]
+                if manual_upload_needed is not None:
+                    c["manual_upload_needed"] = bool(manual_upload_needed)
+                elif status == "published":
+                    c["manual_upload_needed"] = False
                 changed = True
                 break
         if changed:
@@ -840,10 +985,13 @@ class DealReelDesk:
             matched_vid: dict[str, Any] | None = None
             for ov in officials:
                 if ov.get("deal_id") == deal["deal_id"] or ov.get("product_id") == deal.get("product_id"):
+                    v_u = str(ov.get("video_url") or "").strip()
+                    if not v_u.startswith("https://") or reel_finder.looks_like_image_url(v_u):
+                        continue
                     vid_id = str(ov.get("source_video_id") or f"official_{deal['deal_id']}")
                     if f"vid:{vid_id}" not in seen_fps:
                         matched_vid = {
-                            "video_url": ov["video_url"],
+                            "video_url": v_u,
                             "source_credit": str(ov.get("source_credit") or deal.get("mall") or "공식 브랜드"),
                             "source_video_id": vid_id,
                             "quality_score": float(ov.get("quality_score") or 85.0),
@@ -855,8 +1003,9 @@ class DealReelDesk:
                 kw = reel_finder.extract_product_keyword(deal["title"]) or "home lifestyle"
                 cand_vid = await stock_fn(kw)
                 if cand_vid and float(cand_vid.get("quality_score") or 0) >= reel_finder.MIN_AUTO_QUALITY_SCORE:
+                    v_u = str(cand_vid.get("video_url") or "").strip()
                     vid_id = str(cand_vid.get("source_video_id") or "")
-                    if not vid_id or f"vid:{vid_id}" not in seen_fps:
+                    if v_u.startswith(("http://", "https://")) and not reel_finder.looks_like_image_url(v_u) and (not vid_id or f"vid:{vid_id}" not in seen_fps):
                         matched_vid = cand_vid
 
             if matched_vid is None:
@@ -869,7 +1018,7 @@ class DealReelDesk:
                 deal=deal,
                 source_credit=str(matched_vid.get("source_credit") or "Pexels"),
                 video_url=str(matched_vid["video_url"]),
-                highlights=[f"{deal['mall']} 추천템 · 지금 {int(deal['price']):,}원"],
+                highlights=[f"{deal['mall']} · 지금 {int(deal['price']):,}원"],
                 track="auto",
                 source_video_id=str(matched_vid.get("source_video_id") or ""),
             )
@@ -952,6 +1101,8 @@ class DealReelDesk:
         raw_candidates = reel_finder.load_candidates(self.bot.db)
         candidates: list[dict[str, Any]] = []
         for c in raw_candidates:
+            if not reel_finder.has_candidate_video(c):
+                continue
             vid = str(c.get("video_id") or "").strip()
             t_url = reel_finder.youtube_thumbnail_url(vid, str(c.get("thumbnail_url") or ""))
             enriched = {**c, "thumbnail_url": t_url}
@@ -968,6 +1119,7 @@ class DealReelDesk:
         ig = getattr(self.bot, "instagram", None)
         ig_ready = bool(ig is not None and getattr(ig, "enabled", False))
         summary_line = reel_finder.evening_reel_summary_line(self.bot.db, tz_name=self.bot.settings.app.timezone)
+        dm_pause = ig_dm.read_pause_status(self.bot.db, tz_name=self.bot.settings.app.timezone)
         last_find = reel_finder.load_last_find_summary(self.bot.db)
         share_notice = ""
         raw_notice = self.bot.db.kv_get(KV_SHARE_NOTICE)
@@ -985,6 +1137,7 @@ class DealReelDesk:
             "reported_sources": list(reported.values()),
             "counts": counts,
             "today_summary": summary_line,
+            "dm_pause": dm_pause,
             "last_find_summary": last_find,
             "last_share_notice": share_notice,
             "shorts_ready": bool(_shorts_base_url() and _shorts_api_token()),
@@ -1018,6 +1171,83 @@ class DealReelDesk:
             return _err(400, "bad_id", "후보 번호가 비어 있어요")
         self._mark_candidate_status(cid, "skipped", "건너뜀")
         return _jresp(200, {"ok": True, "candidate_id": cid})
+
+    async def api_candidate_fetch(self, body: dict[str, Any], headers: dict[str, str]) -> Any:
+        """후보의 영상 주소(유튜브 shorts·인스타 공개 릴스)를 쇼츠 서버로 보내 받아서 제작·자동 발행한다.
+        쇼츠 서버가 인스타 받기 실패를 돌려주면 후보 카드에 '폰에서 저장해 직접 올리기'를 표시한다."""
+        g = self.api.guard(headers)
+        if len(g) == 4:
+            return g
+        cid = str(body.get("candidate_id") or "").strip()
+        cand = next((c for c in reel_finder.load_candidates(self.bot.db) if c.get("id") == cid), None)
+        if cand is None:
+            return _err(404, "not_found", "후보를 찾을 수 없어요")
+        if not reel_finder.has_candidate_video(cand):
+            return _err(400, "video_required", "영상이 없는 후보는 릴스로 만들 수 없어요")
+
+        raw_src = str(cand.get("source_url") or cand.get("video_url") or "").strip()
+        try:
+            video_url = check_video_url(raw_src)
+        except ValueError as exc:
+            self._mark_candidate_status(cid, "failed", str(exc))
+            return _err(400, "bad_video_url", str(exc))
+
+        auto_pub = bool(body.get("auto_publish", True))
+        if auto_pub:
+            res = await self.make_and_autopublish(
+                deal=cand.get("deal") or {},
+                source_credit=str(cand.get("source_credit") or cand.get("channel_title") or ""),
+                video_url=video_url,
+                track="fetch",
+                source_video_id=str(cand.get("video_id") or ""),
+                candidate_id=cid,
+            )
+            if not res.get("ok"):
+                code = str(res.get("code") or "failed")
+                msg = str(res.get("text") or "자동 받기·발행 실패")
+                manual_flag = code == "ig_download_failed" or is_ig_download_failure(msg, code=code, video_url=video_url)
+                if manual_flag:
+                    msg = IG_FETCH_FAIL_NOTE
+                self._mark_candidate_status(cid, "failed", msg, manual_upload_needed=manual_flag)
+                return _jresp(
+                    int(res.get("status_code") or 422),
+                    {
+                        "ok": False,
+                        "status": "error",
+                        "code": "ig_download_failed" if manual_flag else code,
+                        "text": msg,
+                        "manual_upload_needed": manual_flag,
+                        "candidate_id": cid,
+                    },
+                )
+            return _jresp(200, res)
+
+        rec, err_t = await self._render_record(
+            deal=cand.get("deal") or {},
+            source_credit=str(cand.get("source_credit") or cand.get("channel_title") or ""),
+            video_url=video_url,
+            track="fetch",
+            source_video_id=str(cand.get("video_id") or ""),
+            candidate_id=cid,
+        )
+        if err_t is not None or rec is None:
+            st, code, msg = err_t or (422, "failed", "자동 받기 실패")
+            manual_flag = code == "ig_download_failed" or is_ig_download_failure(msg, code=code, video_url=video_url)
+            if manual_flag:
+                msg = IG_FETCH_FAIL_NOTE
+            self._mark_candidate_status(cid, "failed", msg, manual_upload_needed=manual_flag)
+            return _jresp(
+                st,
+                {
+                    "ok": False,
+                    "status": "error",
+                    "code": "ig_download_failed" if manual_flag else code,
+                    "text": msg,
+                    "manual_upload_needed": manual_flag,
+                    "candidate_id": cid,
+                },
+            )
+        return _jresp(200, {"ok": True, "reel": rec, "published": False})
 
     async def api_candidate_upload(self, body: dict[str, Any], headers: dict[str, str]) -> Any:
         """후보 카드에 영상(upload_id)을 바로 연결 → 편집 → 7항목 검사 → 바로 발행 + DM."""
@@ -1200,6 +1430,7 @@ class DealReelDesk:
             highlights=highlights,
             track="manual",
             source_video_id=str(body.get("source_video_id") or ""),
+            candidate_id=str(body.get("candidate_id") or "").strip(),
         )
         if err_t is not None or rec is None:
             st, code, msg = err_t or (500, "failed", "릴스 생성 실패")
@@ -1335,6 +1566,7 @@ def register(
     web.route_json(f"{API_PREFIX}/find", desk.api_find, max_body=8 * 1024)
     web.route_json(f"{API_PREFIX}/candidate_open", desk.api_candidate_open, max_body=4 * 1024)
     web.route_json(f"{API_PREFIX}/candidate_skip", desk.api_candidate_skip, max_body=4 * 1024)
+    web.route_json(f"{API_PREFIX}/candidate_fetch", desk.api_candidate_fetch, max_body=8 * 1024)
     web.route_json(f"{API_PREFIX}/candidate_upload", desk.api_candidate_upload, max_body=16 * 1024)
     web.route_json(f"{API_PREFIX}/auto_run", desk.api_auto_run, max_body=8 * 1024)
     web.route_json(f"{API_PREFIX}/make", desk.make, max_body=64 * 1024)
