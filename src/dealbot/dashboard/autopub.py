@@ -677,6 +677,14 @@ def schedule(db: Any, blog: str, rows: list[dict[str, Any]], now: float, tz: Zon
     others += [d for t in (near or []) if (d := _dt(t))]
 
     # 1) 실시간 즉시·속보 글(now_rows) 우선 배치 (첫 글 지금 발행 + 2번째부터 40~50분 자동 간격)
+    if now_rows and not ngt:
+        # 주인 12/17 '신선도 좋은 글은 바로 발행': 낮에 누르면 '⚡ 지금 발행' 글은 전에 잡아 둔 내일 자리(keep)를 버리고 오늘 지금부터 배치
+        today_s = f"{n:%Y-%m-%d}"
+        for i in now_rows:
+            k = str(i["id"])
+            if k in keep and keep[k][:10] > today_s:
+                keep.pop(k)
+        busy = [d for t in (*used, *(taken or []), *keep.values()) if (d := _dt(t)) is not None]
     if now_rows:
         # 오늘 첫 글(first_now)이면 예전 캐시 keep 때문에 첫 글 즉시 발행이 밀리지 않게 보장 (주인 12/09)
         if first_now and not ngt and _inday(n) and nw is None:

@@ -245,3 +245,20 @@ def test_ready_slot_and_ready_instant_have_unique_iids_and_route_to_todo() -> No
         "iid": "sys-blogauto", "sev": "hot", "title": "지금 발행할 글 11편", "body": "[트로트] 제목",
     })
     assert cleaned is not None and cleaned["iid"] == "ready-slot-20261208-0700"
+
+
+def test_daytime_press_moves_fresh_pubnow_posts_off_tomorrow_slots_to_now_1217() -> None:
+    """주인 12/17 '신선도 좋은 글은 바로 발행': 어젯밤 계획에 내일 자리로 잡힌 '⚡ 지금 발행' 글도 낮에 누르면 오늘 지금부터."""
+    db = FakeDb()
+    db.kv_set(autopub.KV_PLAN, json.dumps({"hotdeal": {"slots": {"pub:hotdeal:201": "2026-12-18T08:20",
+                                                                  "pub:hotdeal:202": "2026-12-18T09:10"}, "used": []}}))
+    now = datetime(2026, 12, 17, 9, 15, tzinfo=KST).timestamp()
+    rows = [_row(201, blog="hotdeal", pubnow=True, fresh=1.0), _row(202, blog="hotdeal", pubnow=True, fresh=1.0)]
+    slots = autopub.schedule(db, "hotdeal", rows, now, KST, first_now=True)
+    assert slots["pub:hotdeal:201"] == ""  # 바로 발행
+    assert slots["pub:hotdeal:202"][:10] == "2026-12-17", slots  # 오늘 40~50분 뒤
+    # 지금 발행이 아닌 예약 글의 내일 자리는 그대로
+    db2 = FakeDb()
+    db2.kv_set(autopub.KV_PLAN, json.dumps({"hotdeal": {"slots": {"rsv:hotdeal:301": "2026-12-18T08:20"}, "used": []}}))
+    s2 = autopub.schedule(db2, "hotdeal", [_row(301, group="예약", blog="hotdeal")], now, KST)
+    assert s2["rsv:hotdeal:301"] == "2026-12-18T08:20"
