@@ -75,6 +75,7 @@ GAP = (40, 120)  # 글 사이 쉬는 초 (주인 11/23)
 RUN_MAX = 10  # 한 판에 블로그마다 올리는 글 수 (11/25 하루치 모드 — 저녁에 한 번 눌러 내일 하루치를 다 예약 · 예전 5)
 RUN_IDLE_S = 1800.0  # 마지막 글 뒤 이만큼 지나면 새 판
 DAY_MAX = 8  # 블로그마다 하루 예약·발행 (주인 11/25 '블로그마다 하루 5~8편')
+LIVE_DAY_MAX = 10  # 주인 12/17 '속보는 지금 발행' — 지금 발행(속보) 글만 하루 8편을 넘어 10편까지 (간격 40분은 그대로)
 HORIZON_H = 28  # 네이버 예약 개수·기한 한도는 알려진 것이 없음 (코드·devlog·playbook) → 하루 남짓으로만
 COOL_S = 86400.0  # 네이버 보호·제한 안내 뒤 쉬는 시간 (이웃 관리 seoi.COOL_S 와 같게)
 STOP_MAX = 2  # 같은 글이 점검에서 이만큼 멈추면 오늘은 주지 않음 (꾸미기 책갈피로 직접)
@@ -504,7 +505,7 @@ def _gap(rng: Any, prev: float | None, spread: float) -> float:
 
 
 def _pubnow_next(prev: datetime, late: datetime, mine: list[datetime], others: list[datetime], until: datetime,
-                 *, end_hm: tuple[int, int] = DAY_H[1], target_gap: int = 45) -> datetime | None:
+                 *, end_hm: tuple[int, int] = DAY_H[1], target_gap: int = 45, cap: int = LIVE_DAY_MAX) -> datetime | None:
     """즉시·속보 글 여러 편일 때 앞 글(prev) 뒤 40~50분 간격 10분 자리 (주인 12/08 · 블로그 황금시간대 안 우선 · 넘치면 다음 날 출근길 07:40~)."""
     start = max(prev + timedelta(minutes=PUBNOW_STEP[0]), late + timedelta(minutes=1))
     cur = start.replace(second=0, microsecond=0)
@@ -517,7 +518,7 @@ def _pubnow_next(prev: datetime, late: datetime, mine: list[datetime], others: l
             continue
         if any(abs((x - b).total_seconds()) < PUBNOW_STEP[0] * 60 for b in mine):
             continue
-        if sum(1 for b in mine if b.date() == x.date()) >= DAY_MAX:
+        if sum(1 for b in mine if b.date() == x.date()) >= cap:
             continue
         cands.append(x)
     # 오늘 황금시간대를 넘겨 자리가 없으면 다음 날 출근길(07:40~)로 자동 이월
@@ -529,7 +530,7 @@ def _pubnow_next(prev: datetime, late: datetime, mine: list[datetime], others: l
                 continue
             if any(abs((x - b).total_seconds()) < PUBNOW_STEP[0] * 60 for b in mine):
                 continue
-            if sum(1 for b in mine if b.date() == x.date()) >= DAY_MAX:
+            if sum(1 for b in mine if b.date() == x.date()) >= cap:
                 continue
             cands.append(x)
     if not cands:
@@ -568,7 +569,7 @@ def _place_live(blog: str, now_rows: list[dict[str, Any]], n: datetime, late: da
     clash_now = any(abs((n - b).total_seconds()) < CLASH_MIN * 60 for b in taken_dts)
     if nw and nw["id"] in {str(i["id"]) for i in now_rows}:
         pass
-    elif not clash_now and first_pid not in keep:
+    elif not clash_now and first_pid not in keep and sum(1 for b in busy if b.date() == n.date()) < LIVE_DAY_MAX:
         nw = {"id": first_pid, "day": f"{n:%Y-%m-%d}"}
     else:
         nw = None
