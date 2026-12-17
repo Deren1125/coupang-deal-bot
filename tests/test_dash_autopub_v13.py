@@ -264,15 +264,16 @@ def test_daytime_press_moves_fresh_pubnow_posts_off_tomorrow_slots_to_now_1217()
     assert s2["rsv:hotdeal:301"] == "2026-12-18T08:20"
 
 
-def test_live_posts_may_go_past_8_up_to_10_a_day_1217() -> None:
-    """주인 12/17 '속보는 지금 발행 · 추천으로': 지금 발행 글만 하루 8편을 넘어 10편까지 (40분 간격 그대로) · 보통 글은 8편."""
+def test_live_posts_have_no_daily_cap_only_40_min_gaps_1217() -> None:
+    """주인 12/17 '속보는 한도 둘 필요 없음': 지금 발행 글은 하루 8편을 넘어도 오늘 (40분 간격 그대로) · 보통 글은 8편."""
     db = FakeDb()
     now = datetime(2026, 12, 17, 9, 50, tzinfo=KST).timestamp()
     taken = ["2026-12-17T07:50", "2026-12-17T08:40", "2026-12-17T09:20", "2026-12-17T11:10", "2026-12-17T13:40",
-             "2026-12-17T15:20", "2026-12-17T16:20"]  # 이미 7편
+             "2026-12-17T15:20", "2026-12-17T16:20", "2026-12-17T17:10"]  # 이미 8편
     rows = [_row(p, group="예약", blog="hotdeal", pubnow=True, fresh=1.0) for p in (201, 202, 203, 204)]
     s = autopub.schedule(db, "hotdeal", rows, now, KST, taken=taken)
     today = [k for k, v in s.items() if v == "" or v[:10] == "2026-12-17"]
-    assert len(today) == 3, s  # 7 + 3 = 10 · 넷째는 내일
-    assert s["rsv:hotdeal:204"][:10] == "2026-12-18", s
-    assert autopub.DAY_MAX == 8 and autopub.LIVE_DAY_MAX == 10
+    assert len(today) == 4, s
+    ts = sorted(datetime.strptime(v, "%Y-%m-%dT%H:%M") for v in s.values() if v)
+    assert all((b - a).total_seconds() >= 40 * 60 for a, b in zip(ts, ts[1:])), ts
+    assert autopub.DAY_MAX == 8 and autopub.LIVE_DAY_MAX >= 99
