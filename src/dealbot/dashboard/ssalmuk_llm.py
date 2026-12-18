@@ -198,6 +198,9 @@ def register(web: Any, api: Any, desk: Any, machine: Any, blog_keys: Any, _j: An
             return bad("bad_model", "허용된 gemini-* 모델만 받아요")
         if not isinstance(req, dict) or not isinstance(req.get("contents"), list) or not req["contents"]:
             return bad("bad_body", "request 에 generateContent 몸(contents)이 필요해요")
+        from dealbot import api_credit  # 주인 12/18 구글 유료 API 중지 — 키 없음과 같게 (쌀먹은 그날 대리 쉼)
+        if api_credit.GOOGLE_PAID_OFF:
+            return _j(503, {"code": "no_key", "text": "구글 유료 API 를 멈췄어요 (주인 12/18)"})
         key = (getattr(api.bot.settings.secrets, "gemini_api_key", None) or "").strip() or blog_keys.gemini()
         if not key:
             return _j(503, {"code": "no_key", "text": "Sns-board 에 Gemini 키가 없어요"})

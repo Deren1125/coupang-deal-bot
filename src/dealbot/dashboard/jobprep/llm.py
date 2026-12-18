@@ -113,6 +113,9 @@ class Llm:
     # ── 키·모델 ──
     def gemini_key(self) -> str | None:
         """무료 취준 키만 (공용 GEMINI_API_KEY 는 쓰지 않음)."""
+        from dealbot import api_credit  # 주인 12/18 구글 유료 API 중지
+        if api_credit.GOOGLE_PAID_OFF:
+            return None
         return (os.environ.get(self.cfg().gemini_key_env or "") or "").strip() or None
 
     def provider(self) -> str:

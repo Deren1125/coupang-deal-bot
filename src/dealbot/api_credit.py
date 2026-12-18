@@ -96,7 +96,8 @@ def provider(task: str) -> str:
         k, _, v = part.partition(":")
         if k.strip() and v.strip().lower() in ("api", "cli", "gemini"):
             table[k.strip()] = v.strip().lower()
-    return table.get(task, "cli")
+    v = table.get(task, "cli")
+    return "api" if (v == "gemini" and GOOGLE_PAID_OFF) else v
 
 
 def api_model(cli_model: str | None, *, posted: bool = True) -> str:
@@ -360,7 +361,13 @@ async def ask(task: str, model: str, system: str, user: str, *, schema: dict[str
 
 # ── Gemini (주인 11/22 B 층 — 말 명령 분류·경로) ──────────────────
 
+# 주인 12/18 10:50 '구글 크레딧(돈) 쓰는 작업 모든 세션 중지 · Claude 등으로 대체' — 구글 결제 밀림 경고 · 다시 켤 때 False
+GOOGLE_PAID_OFF = True
+
+
 def gemini_key() -> str | None:
+    if GOOGLE_PAID_OFF:
+        return None
     return (os.environ.get(GEMINI_KEY_ENV) or "").strip() or None
 
 

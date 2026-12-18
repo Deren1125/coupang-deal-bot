@@ -164,3 +164,12 @@ def ig_post_now():  # type: ignore[no-untyped-def]
         return await bot.ig.tick()
 
     return run
+
+
+@pytest.fixture(autouse=True)
+def _google_paid_on_for_old_tests(monkeypatch, request):
+    """주인 12/18 구글 유료 API 중지(api_credit.GOOGLE_PAID_OFF=True) — 예전 시험은 Gemini 길을 그대로 시험 (test_google_paid_off_1218 만 실제 값)."""
+    if "google_paid_off" in request.node.nodeid:
+        return
+    from dealbot import api_credit
+    monkeypatch.setattr(api_credit, "GOOGLE_PAID_OFF", False)
