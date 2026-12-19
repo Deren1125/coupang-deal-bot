@@ -1081,3 +1081,33 @@ async def test_js_card_copy_buttons_and_posted_check_box() -> None:
     assert got["undo"][2]["op"] == "undo" and got["undo"][2]["tid"] == it["id"] and got["undone"] == ["itm", False]
     # 10분 지난 카드는 서버에 보내지 않고 체크 그대로
     assert got["late"] == [0, True, "올린 지 10분이 지나 취소할 수 없어요", "itm xd"]
+
+
+def test_x_auto_off_by_default_skips_every_x_minute_job(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """주인 12/10 'X 키우기 이제 그만' · 12/19 'x 안 하기로 했는데 아직 초안이 오더라' — 설정 dashboard.x_auto 가 기본 꺼짐,
+    꺼져 있으면 scheduler 1분 일이 오늘 X 글·커뮤 캡처·어그로 후보 tick 을 부르지 않는다 (AI 초안·큰 사건 알림 0). 켜면 다시."""
+    from types import SimpleNamespace
+
+    from dealbot import scheduler as sched
+    from dealbot.config import DashboardConfig
+
+    monkeypatch.setenv("DEALBOT_DATA_DIR", str(tmp_path / "data"))
+    assert DashboardConfig().x_auto is False
+    calls: list[str] = []
+
+    class Desk:
+        def __init__(self, name: str) -> None:
+            self.name = name
+
+        def tick(self) -> bool:
+            calls.append(self.name)
+            return True
+
+    api = SimpleNamespace(xtoday=Desk("xtoday"), xcap=Desk("xcap"), xaggro=Desk("xaggro"))
+    bot = SimpleNamespace(settings=SimpleNamespace(dashboard=DashboardConfig()), dashboard=SimpleNamespace(api=api))
+    assert sched._x_ticks(bot) == [] and calls == []
+    from dealbot.config import load_settings
+
+    assert load_settings(Path(__file__).resolve().parents[1] / "config.yaml", load_env=False).dashboard.x_auto is False  # 저장소 config.yaml = 꺼짐
+    bot.settings.dashboard = DashboardConfig(x_auto=True)
+    assert sched._x_ticks(bot) == ["xtoday", "xcap", "xaggro"] and calls == ["xtoday", "xcap", "xaggro"]

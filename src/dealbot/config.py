@@ -1107,6 +1107,9 @@ class DashboardConfig(BaseModel):
     x_helper: bool = False  # 'X 도우미' 책갈피 (static/xhelper.js) 설치 칸 · 받기. false 면 이미 깐 책갈피를 눌러도 '이제 안 써요' 한 줄만
     x_react: bool = False  # X 답글·방문 추천 (주인 11/18 뺌): '오늘 할 X 일' 카드(답글 n/10·한 시간 n/15·답글 달기) · 글쓰기 화면 답글·계정 칸 · 체크리스트 '오늘 반응 할 것' · X 봇 반응 카드(x.js). true 면 다시 보임 (기록·API 는 그대로)
     x_engage: bool = False  # X '반응 연속 모드' 카드·화면 (static/xengage.js · #/sns/xe). false 면 '오늘 X 글' 체크리스트의 '오늘 반응 할 것' 줄로
+    # X 자동 초안 스위치 (주인 12/10 'X 키우기 이제 그만' · 12/11 'x는 안 키울거라' · 12/19 'x 안 하기로 했는데 아직 초안이 오더라') — 기본 꺼짐.
+    # false 면 scheduler 1분 일에서 오늘 X 글(큰 사건 알림·AI 초안 xstudio)·X 커뮤 캡처·X 어그로 후보를 돌리지 않는다 (코드·kv·화면 API 는 그대로). true 면 다시
+    x_auto: bool = False
 
     @field_validator("public_url")
     @classmethod

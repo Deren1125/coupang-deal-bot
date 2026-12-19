@@ -343,6 +343,44 @@ async def sns_loop(bot: DealBot, stop: asyncio.Event) -> None:
         await _sleep_or_stop(stop, 60)
 
 
+def x_auto_on(bot: Any) -> bool:
+    """X 자동 초안 스위치 (설정 dashboard.x_auto · 기본 꺼짐) — 주인 12/10 'X 키우기 이제 그만' · 12/11 'x는 안 키울거라' ·
+    12/19 'x 안 하기로 했는데 아직 초안이 오더라'. 꺼져 있으면 오늘 X 글(큰 사건 알림·AI 초안)·커뮤 캡처·어그로 후보 1분 일을 돌리지 않는다
+    (코드·kv 기록·화면 API 는 그대로 — 켜면 다시)."""
+    dash = getattr(getattr(bot, "settings", None), "dashboard", None)
+    return bool(getattr(dash, "x_auto", False) is True)
+
+
+def _x_ticks(bot: Any) -> list[str]:
+    """dashboard_loop 1분 일 중 X 몫. 돌린 이름 목록 (꺼져 있으면 [] — AI·뉴스 API·캡처 모두 안 부름)."""
+    if not x_auto_on(bot):
+        return []
+    api = getattr(getattr(bot, "dashboard", None), "api", None)
+    ran: list[str] = []
+    try:  # 오늘 X 글 · 큰 사건 바로 알림 (주인 11/15 — dashboard/xtoday.py): 뒤에서 돌림 (AI 초안이 몇 분 걸려도 이 루프는 그대로)
+        xt = getattr(api, "xtoday", None)
+        if xt is not None:
+            xt.tick()
+            ran.append("xtoday")
+    except Exception as e:  # noqa: BLE001
+        log.warning("x today failed: %s", type(e).__name__)
+    try:  # X 커뮤 캡처 글 (주인 11/17 — dashboard/xcap.py): 정한 시각 뒤 하나씩 · 뒤에서 (캡처·AI 가 몇 분 걸려도)
+        xc = getattr(api, "xcap", None)
+        if xc is not None:
+            xc.tick()
+            ran.append("xcap")
+    except Exception as e:  # noqa: BLE001
+        log.warning("x cap failed: %s", type(e).__name__)
+    try:  # X 어그로 후보 (주인 11/17 — dashboard/xaggro.py): 정한 시각 뒤 한 번씩 · 뒤에서 · xcap 이 도는 중·메모리 부족이면 미룸
+        xa = getattr(api, "xaggro", None)
+        if xa is not None:
+            xa.tick()
+            ran.append("xaggro")
+    except Exception as e:  # noqa: BLE001
+        log.warning("x aggro failed: %s", type(e).__name__)
+    return ran
+
+
 async def dashboard_loop(bot: DealBot, stop: asyncio.Event) -> None:
     """채널 대시보드 숫자 모으기: 1분마다 확인해서 정해진 시각(dashboard.collect_times)이 지났으면 API 카드를 읽고,
     Blog-Auto 기록·봇 DB 카드는 export_interval_minutes 마다. 딜 수집·발행 루프와 따로 돌아 그쪽을 막지 않는다."""
@@ -401,24 +439,7 @@ async def dashboard_loop(bot: DealBot, stop: asyncio.Event) -> None:
             await night_ready.check(bot)
         except Exception as e:  # noqa: BLE001
             log.warning("night ready alert failed: %s", type(e).__name__)
-        try:  # 오늘 X 글 · 큰 사건 바로 알림 (주인 11/15 — dashboard/xtoday.py): 뒤에서 돌림 (AI 초안이 몇 분 걸려도 이 루프는 그대로)
-            xt = getattr(getattr(getattr(bot, "dashboard", None), "api", None), "xtoday", None)
-            if xt is not None:
-                xt.tick()
-        except Exception as e:  # noqa: BLE001
-            log.warning("x today failed: %s", type(e).__name__)
-        try:  # X 커뮤 캡처 글 (주인 11/17 — dashboard/xcap.py): 정한 시각 뒤 하나씩 · 뒤에서 (캡처·AI 가 몇 분 걸려도)
-            xc = getattr(getattr(getattr(bot, "dashboard", None), "api", None), "xcap", None)
-            if xc is not None:
-                xc.tick()
-        except Exception as e:  # noqa: BLE001
-            log.warning("x cap failed: %s", type(e).__name__)
-        try:  # X 어그로 후보 (주인 11/17 — dashboard/xaggro.py): 정한 시각 뒤 한 번씩 · 뒤에서 · xcap 이 도는 중·메모리 부족이면 미룸
-            xa = getattr(getattr(getattr(bot, "dashboard", None), "api", None), "xaggro", None)
-            if xa is not None:
-                xa.tick()
-        except Exception as e:  # noqa: BLE001
-            log.warning("x aggro failed: %s", type(e).__name__)
+        _x_ticks(bot)  # 오늘 X 글 · X 커뮤 캡처 · X 어그로 후보 — 주인 12/10·12/19 'X 안 함' 으로 기본 꺼짐 (dashboard.x_auto)
         try:  # 취준 (주인 11/22 — dashboard/jobprep/): 정한 시각 뒤 하나씩 · 뒤에서 · 도는 중·메모리 부족이면 미룸 · 발음 채점 줄 세움
             jpp = getattr(getattr(getattr(bot, "dashboard", None), "api", None), "jobprep", None)
             if jpp is not None:

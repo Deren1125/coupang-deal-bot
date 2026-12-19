@@ -236,3 +236,4 @@
 
 
 
+- 12/19 · 주인 'x 안 하기로 했는데 아직 초안이 오더라' → 12/10 X 그만 때 화면(X 칸)만 내리고 1분 일(xtoday·xcap·xaggro — xstudio Opus 하루 10~18건·큰 사건 알림)은 그대로였음 → 설정 dashboard.x_auto(기본 false) 로 scheduler._x_ticks 를 끔 (코드·kv·x_* 설정 그대로 · true 면 다시). Blog-Auto 쪽 x_hot·x_drafts 는 config/issue.yaml x.enabled.

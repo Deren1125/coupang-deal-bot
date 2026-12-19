@@ -672,6 +672,7 @@ dashboard:
   x_helper: false                  # X 도우미 책갈피 설치 칸 (주인 11/16 — X 는 책갈피 말고 체크리스트만 · true 면 다시 보임)
   x_react: false                   # X 답글·방문 추천 카드·숫자 (주인 11/18 뺌 — 화면만 숨김 · true 면 다시 보임)
   x_engage: false                  # X 반응 연속 모드 카드·화면 (주인 11/16 숨김 · true 면 다시 보임)
+  x_auto: false                    # X 자동 초안 끔 (주인 12/10 'X 키우기 그만' · 12/19 'X 안 함') — 오늘 X 글·큰 사건 알림·커뮤 캡처·어그로 후보 1분 일을 안 돌림 (아래 x_* 설정·코드·기록은 그대로 · true 면 다시)
   x_trend:                         # 지금 뜨는 주제 · 내 주제로 글 쓰기 (주인 11/16 — dashboard/xtrend.py · 화면 SNS 탭 X 칸 → #/sns/xr)
     enabled: true
     fx: true                       # FxTwitter 공개 API 로 X 글 조회·답글 수 (로그인·키 없음 · 막히면 6시간 · 못 읽으면 20분 쉼)
