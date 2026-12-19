@@ -1,5 +1,7 @@
 # coupang-deal-bot — AI 작업 지침
 
+모든 AI 공통 규칙: ops-board `ai_common.md` (Codex·AG 는 `AGENTS.md` 로 같은 내용을 읽음).
+
 이 저장소에서 일하는 AI(오류 점검·수정 담당 포함)는 먼저 Blog-Auto 저장소의 `docs/ai_ops_playbook.md`
 (github.com/deren1125/blog-auto) 를 읽는다. 두 프로그램은 같은 서버에서 돌고 주인 원칙·금지 사항을 함께 쓴다.
 
