@@ -153,6 +153,7 @@ APP_FILES = {"app.js": "text/javascript; charset=utf-8", "app.css": "text/css; c
              "multi.js": "text/javascript; charset=utf-8", "multi.css": "text/css; charset=utf-8",  # 멀티 AI 협업 (11/29) 틀 · 데이터 없음
              "shortcut.js": "text/javascript; charset=utf-8", "shortcut.css": "text/css; charset=utf-8",  # 단축어·작업 다이어트 (11/29) 틀 · 데이터 없음
              "dealreel.js": "text/javascript; charset=utf-8",  # 딜 탭 릴스 만들기 칸 (12/10) — app.js 무접촉
+             "aiacct.js": "text/javascript; charset=utf-8",  # 연결 탭 'AI 계정' 칸 (12/19) — app.js 무접촉
              "xgo.js": "text/javascript; charset=utf-8"}  # xgo.js: X 도구 바로 가기 디딤돌 (/dashboard/x — 같은 사이트 안 이동으로 한 번 넘김)
 SW_PATH = "/dashboard/sw.js"
 ACTION_BODY_MAX = 64 * 1024
@@ -379,6 +380,10 @@ class DashApi:
         from dealbot.dashboard import dealreel
 
         self.dealreel = dealreel.register(web, self)
+        # 연결 탭 'AI 계정' 칸 (주인 12/19 16:38 — dashboard/aiacct.py) — 파일 읽기만 · 로그인·명령 실행 없음 · 손 입력은 kv
+        from dealbot.dashboard import aiacct
+
+        self.aiacct = aiacct.register(web, self)
 
         # 원격 로그인 화면 (주인 10/23): 대시보드 로그인 뒤, 세션이 살아 있을 때만 127.0.0.1:6080(websockify)로 잇는다
         web.route_tunnel(remote_login.PREFIX, lambda: remote_login.port(self.bot.db))

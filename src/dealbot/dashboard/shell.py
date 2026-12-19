@@ -45,6 +45,7 @@ XENGAGE_JS = "xengage.js"  # X 반응 연속 모드 (11/15) — SNS 탭 X 칸 �
 XTREND_JS = "xtrend.js"  # 지금 뜨는 주제 · 내 주제로 글 쓰기 (11/16) — SNS 탭 X 칸 카드·화면 (#/sns/xr). 셸이 defer 로 (xengage.js 다음 — 그 카드 아래에 붙음)
 XCAP_JS = "xcap.js"  # X 커뮤 캡처 글 (11/17) — SNS 탭 X 칸 카드 (오늘 X 글 카드 아래). 셸이 defer 로 (kwrun.js 다음)
 XAGGRO_JS = "xaggro.js"  # X 어그로 후보 (11/17) — SNS 탭 X 칸 카드 (커뮤 캡처 글 카드 아래). 셸이 defer 로 (xphoto.js 다음)
+AIACCT_JS = "aiacct.js"  # 연결 탭 'AI 계정' 칸 (12/19, 주인 결정) — 공급자별 계정 카드 · #/connect/ai (app.js 무접촉)
 DEALREEL_JS = "dealreel.js"  # 딜 탭 '릴스 만들기' 칸 (12/10, 주인 결정) — #/deal 화면에 스스로 붙는다 (app.js 무접촉)
 XPHOTO_JS = "xphoto.js"  # 사진으로 X 글 쓰기 (11/17) — 지금 뜨는 주제 화면(#/sns/xr/w)의 '사진으로 글 쓰기' 칸. 셸이 defer 로 (xcap.js 다음)
 KWRUN_JS = "kwrun.js"  # 키워드 글쓰기 결과 줄 (11/17) — 블로그 탭 인기 키워드·할 일 탭 막 뜨는 중 단추 옆. 셸이 defer 로 (xtrend.js 다음)
@@ -109,6 +110,7 @@ def page(boot: dict[str, Any], title: str = "") -> str:
         f'<script defer src="{asset_url(XPHOTO_JS)}"></script>'  # 사진으로 X 글 쓰기 (11/17) — 같은 이유로 "<script defer src="
         f'<script defer src="{asset_url(XAGGRO_JS)}"></script>'  # X 어그로 후보 (11/17) — 같은 이유로 "<script defer src="
         f'<script defer src="{asset_url(DEALREEL_JS)}"></script>'  # 딜 탭 릴스 만들기 (12/10) — 같은 이유로 "<script defer src="
+        f'<script defer src="{asset_url(AIACCT_JS)}"></script>'  # 연결 탭 AI 계정 (12/19) — 같은 이유로 "<script defer src="
         f'<meta name="sb-edit" content="{asset_url(EDIT_JS)}">'
         f'<meta name="sb-product" content="{asset_url(PRODUCT_JS)}">'
         f'<meta name="sb-sched" content="{asset_url(SCHED_JS)}">'
