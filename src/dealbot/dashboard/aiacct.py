@@ -11,23 +11,30 @@
                 rate_limits · 구독 끝나는 날은 주인 손 입력
   Google        api_credit.GOOGLE_PAID_OFF (주인 12/18 쉼) · 장부의 Gemini 줄 · YouTube Data API 는 무료 할당량
   ElevenLabs·Typecast  쇼츠 서버 값이라 여기선 못 읽음 → 주인 손 입력 ('쇼츠 서버 값 — 손 입력')
-  Muse·피클·(Antigravity — 주인이 보이게 했을 때만)  손 입력
+  Muse·피클  손 입력
+  Antigravity   늘 보임 (주인 12/19 '넣어'). 자동: Blog-Auto 공유 보드 board.md 의 AG 줄 — 마지막으로 일한 시각·무슨 일·맡겨 둔 일 수.
+                Blog-Auto 저장소 = 활동 기록 경로의 부모 중 .git 이 있는 곳 (없으면 ~/Blog-Auto) → 읽기만
+                `git -C <repo> show origin/ops-board:board.md` (fetch 없음 · 5초 · 10분 기억 — 받아 오기는 multi.py·Blog-Auto 가 함).
+                손 입력: 남은 사용량 %·초기화 시각·쓰는 모델
+  손 입력 카드는 모두 '○일 전 적음' 도장 (저장 시각 _at) — 7일 넘은 값은 흐리게.
 
 하지 않는 것: 로그인 열기·다시 로그인·명령 실행(codex login status 등)·키/토큰/쿠키 값 출력. 세션이 끝났으면 '세션 만료됨' + '다시 로그인'
   단추는 주인이 직접 하는 길(안내 글·연결 탭 로그인 관리)만 보여 준다 (주인 10/26 '서버 로그인 반복 금지').
 
 API (모두 /dashboard 로그인 아래)
   GET  /dashboard/api/aiacct/state  → {groups:[{provider, cards:[…]}], at} (60초 기억)
-  POST /dashboard/api/aiacct/save   {card, values:{칸: 값|null}} 또는 {card:'antigravity', show:bool} — 같은 사이트 + X-Dash-Token · kv aiacct:manual
+  POST /dashboard/api/aiacct/save   {card, values:{칸: 값|null}} — 같은 사이트 + X-Dash-Token · kv aiacct:manual (카드마다 저장 시각 _at)
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import math
 import os
 import re
+import subprocess
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -50,6 +57,13 @@ STATUS_MAX = 1_000_000
 YAML_MAX = 2_000_000
 SESS_TAIL = 512 * 1024
 STALE_H = 24
+BOARD_CACHE_S = 600.0
+BOARD_TIMEOUT_S = 5.0
+BOARD_MAX = 2_000_000
+BOARD_REFS = ("origin/ops-board", "ops-board")
+SUMMARY_MAX = 80
+MANUAL_OLD_DAYS = 7
+TEXT_MAX = 40
 CODEX_STALE_H = 2
 DAY_CAP_MAX_SHARE = 0.15  # Blog-Auto api_credit.DAY_CAP_MAX_SHARE 와 같게
 SPRINT_DAYS = 5
@@ -68,8 +82,9 @@ MANUAL: dict[str, list[tuple[str, str, str]]] = {
     "typecast": [("left", "남은 글자", "num"), _RESET],
     "muse": [("left", "남은 토큰", "num"), _TOTAL, _RESET, _SESSION],
     "pickle": [("left", "남은 토큰", "num"), _TOTAL, _RESET, _SESSION],
-    "antigravity": [("left", "남은 토큰", "num"), _TOTAL, _RESET, _SESSION],
+    "antigravity": [("left_pct", "남은 사용량 %", "pct"), ("reset", "초기화 시각", "date"), ("model", "쓰는 모델", "text")],
 }
+SAVED_AT = "_at"  # 카드마다 마지막으로 손 입력을 저장한 시각 (한국 시각 ISO)
 _DATE_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?$")
 # 값이 비밀처럼 보이면 내보내지 않는다 (status.json 등에서 글을 옮길 때 — 키·토큰 꼴)
 _SECRETISH = re.compile(r"(sk-[A-Za-z0-9_-]{8,}|AIza[0-9A-Za-z_-]{10,}|eyJ[A-Za-z0-9_-]{10,}|gh[pousr]_[A-Za-z0-9]{10,}|xox[abp]-|"
@@ -164,7 +179,7 @@ def usage(pct: float | None, label: str, reset: datetime | None, now: datetime) 
 def card(cid: str, name: str, kind: str, **kw: Any) -> dict[str, Any]:
     base: dict[str, Any] = {"id": cid, "name": name, "kind": kind, "kind_label": KIND_LABEL[kind], "status": "ok", "note": "",
                             "credit": None, "credit_exp": None, "session": {"state": "unknown", "text": ""}, "usage": None,
-                            "lines": [], "badge": None, "source": "", "manual": None, "login": None}
+                            "lines": [], "badge": None, "source": "", "manual": None, "login": None, "facts": [], "saved": None}
     base.update(kw)
     return base
 
@@ -192,11 +207,20 @@ def check_value(kind: str, v: Any) -> tuple[Any, str | None]:
     """(저장할 값, 문제) — None·빈 글은 지움(None, None)."""
     if v is None or (isinstance(v, str) and not v.strip()):
         return None, None
-    if kind == "num":
+    if kind in ("num", "pct"):
         n = _num(v)
         if n is None or n < 0 or n > 1e10:
             return None, "숫자(0 이상)로 넣어 주세요"
+        if kind == "pct" and n > 100:
+            return None, "0~100 사이 숫자로 넣어 주세요"
         return (int(n) if n == int(n) else round(n, 2)), None
+    if kind == "text":
+        if not isinstance(v, str):
+            return None, "글로 넣어 주세요"
+        t = " ".join(v.split())
+        if len(t) > TEXT_MAX or any(ord(ch) < 32 for ch in t) or re.search(r"[<>]", t):
+            return None, f"{TEXT_MAX}자 안의 글로 넣어 주세요"
+        return t, None
     if not isinstance(v, str) or not (m := _DATE_RE.fullmatch(v.strip())):
         return None, "날짜는 2026-12-31 (또는 2026-12-31T09:00) 꼴로 넣어 주세요"
     y, mo, d, hh, mm = (int(x) if x else 0 for x in m.groups())
@@ -209,21 +233,21 @@ def check_value(kind: str, v: Any) -> tuple[Any, str | None]:
     return dt.isoformat(timespec="minutes") if m.group(4) else dt.date().isoformat(), None
 
 
-def apply_save(manual: dict[str, dict[str, Any]], body: dict[str, Any]) -> tuple[dict[str, dict[str, Any]], str | None]:
-    """저장 요청 → (새 손 입력, 문제). 모르는 카드·칸·비밀처럼 보이는 값은 거절."""
+def apply_save(manual: dict[str, dict[str, Any]], body: dict[str, Any],
+               now: datetime | None = None) -> tuple[dict[str, dict[str, Any]], str | None]:
+    """저장 요청 → (새 손 입력, 문제). 모르는 카드·칸·비밀처럼 보이는 값은 거절. 저장하면 그 카드의 _at = now."""
     cid = body.get("card")
     if not isinstance(cid, str) or cid not in MANUAL:
         return manual, "모르는 카드예요"
-    cur = dict(manual.get(cid) or {})
+    kinds = {k: kind for k, _l, kind in MANUAL[cid]}
+    # 예전 칸(Antigravity show·left·total 등)은 버린다 — Antigravity 카드는 이제 늘 보임 (주인 12/19)
+    cur = {k: v for k, v in (manual.get(cid) or {}).items() if k in kinds or k == SAVED_AT}
     if "show" in body:
-        if cid != "antigravity" or not isinstance(body["show"], bool):
-            return manual, "보이기·숨기기는 Antigravity 카드만 돼요"
-        cur["show"] = body["show"]
+        return manual, "카드 보이기·숨기기는 없어졌어요 (Antigravity 카드는 늘 보여요)"
     values = body.get("values")
     if values is not None:
         if not isinstance(values, dict) or len(values) > 8:
             return manual, "값 모양이 달라요"
-        kinds = {k: kind for k, _l, kind in MANUAL[cid]}
         for k, v in values.items():
             if k not in kinds:
                 return manual, f"모르는 칸이에요 ({str(k)[:20]})"
@@ -236,11 +260,31 @@ def apply_save(manual: dict[str, dict[str, Any]], body: dict[str, Any]) -> tuple
                 cur.pop(k, None)
             else:
                 cur[k] = val
-    elif "show" not in body:
+    else:
         return manual, "바꿀 값이 없어요"
+    if any(k != SAVED_AT for k in cur):
+        cur[SAVED_AT] = (now or naive_now(time.time())).isoformat(timespec="seconds")
+    else:
+        cur.pop(SAVED_AT, None)
     out = dict(manual)
     out[cid] = cur
     return out, None
+
+
+def saved_stamp(at: datetime | None, now: datetime, parts: list[str]) -> dict[str, Any] | None:
+    """손 입력 저장 시각 → {at, text, days, old, parts}. '오늘 적음' · 'N시간 전 적음' · 'N일 전 적음' — 7일 넘으면 old (화면이 parts 를 흐리게)."""
+    if at is None:
+        return None
+    sec = max(0, int((now - at).total_seconds()))
+    days = sec // 86400
+    if days >= 1:
+        text = f"{days}일 전 적음"
+    elif at.date() == now.date() and sec < 3600:
+        text = "오늘 적음"
+    else:
+        text = f"{max(1, sec // 3600)}시간 전 적음"
+    return {"at": at.isoformat(timespec="minutes"), "text": text, "days": days,
+            "old": sec > MANUAL_OLD_DAYS * 86400, "parts": parts}
 
 
 def manual_spec(cid: str, values: dict[str, Any], title: str = "값 고치기") -> dict[str, Any]:
@@ -547,6 +591,7 @@ def chatgpt(home: Path, manual: dict[str, Any], now: datetime) -> dict[str, Any]
     if end is not None:
         c["credit_exp"] = when(end, now)
         c["credit_exp"]["label"] = "구독 끝"
+    c["saved"] = saved_stamp(_parse_when(manual.get(SAVED_AT)), now, ["credit_exp"])
     c["lines"].append("체험(trial) 요금제")
     if info is None:
         c.update(status="none", note="정보 없음 — codex-hub 상태 파일·codex 기록이 없어요")
@@ -592,6 +637,7 @@ def google(now: datetime) -> dict[str, Any]:
 def manual_card(cid: str, name: str, kind: str, values: dict[str, Any], now: datetime, *, total: float | None = None,
                 unit: str = "", source: str = "주인 손 입력", login_href: str = "#/connect") -> dict[str, Any]:
     c = card(cid, name, kind, source=source, manual=manual_spec(cid, values))
+    c["saved"] = saved_stamp(_parse_when(values.get(SAVED_AT)), now, ["remain", "usage", "session", "lines"])
     left = _num(values.get("left"))
     tot = _num(values.get("total")) or total
     reset = _parse_when(values.get("reset"))
@@ -612,10 +658,123 @@ def manual_card(cid: str, name: str, kind: str, values: dict[str, Any], now: dat
     return c
 
 
+# ── Antigravity (공유 보드 board.md + 손 입력) ─────────────────────
+
+_AG_WORK_RE = re.compile(r"\[Antigravity→|—\s*Antigravity\s*\||\[끝[^\]]*\].*Antigravity")
+_AG_TASK_RE = re.compile(r"→\s*Antigravity\s*\]")
+_BOARD_TIME_RE = re.compile(r"(?<!\d)(\d{1,2})/(\d{1,2})\s+(\d{1,2}):(\d{2})(?!\d)(?:\s*KST)?")
+_MD_LINK_RE = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+
+
+def blogauto_repo(metrics_path: Path | None) -> Path | None:
+    """Blog-Auto git 저장소: 활동 기록 경로(<repo>/var/metrics/blogauto.json)의 부모 중 .git 이 있는 곳 → 없으면 ~/Blog-Auto (multi.py 와 같게)."""
+    cands: list[Path] = list(metrics_path.parents) if metrics_path is not None else []
+    cands.append(Path(os.path.expanduser("~/Blog-Auto")))
+    return next((p for p in cands if (p / ".git").exists()), None)
+
+
+def read_board(repo: Path | None) -> str | None:
+    """읽기만: git show <ops-board>:board.md (fetch 없음 · 5초). 못 읽으면 None."""
+    if repo is None:
+        return None
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0"}
+    for ref in BOARD_REFS:
+        try:
+            p = subprocess.run(["git", "-C", str(repo), "show", f"{ref}:board.md"], capture_output=True,
+                               timeout=BOARD_TIMEOUT_S, env=env, stdin=subprocess.DEVNULL, check=False)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if p.returncode == 0 and len(p.stdout) <= BOARD_MAX:
+            return p.stdout.decode("utf-8", errors="replace")
+    return None
+
+
+def board_time(line: str, now: datetime) -> datetime | None:
+    """줄 속 가장 늦은 'MM/DD HH:MM' (KST 붙어도 됨). 연도는 올해 — 내일보다 뒤면 작년."""
+    best = None
+    for m in _BOARD_TIME_RE.finditer(line):
+        mo, d, hh, mm = (int(x) for x in m.groups())
+        try:
+            dt = datetime(now.year, mo, d, hh, mm)
+        except ValueError:
+            continue
+        if dt > now + timedelta(days=1):
+            dt = dt.replace(year=now.year - 1)
+        best = dt if best is None or dt > best else best
+    return best
+
+
+def board_summary(line: str) -> str:
+    t = re.sub(r"^\s*[-*+]\s+", "", line)
+    t = _MD_LINK_RE.sub(r"\1", t)
+    t = re.sub(r"[`*]|~~|__|^#+\s*", "", t)
+    t = _SECRETISH.sub("…", " ".join(t.split()))
+    return t if len(t) <= SUMMARY_MAX else t[:SUMMARY_MAX - 1].rstrip() + "…"
+
+
+def parse_board(text: str, now: datetime) -> dict[str, Any]:
+    """board.md → {at, summary, open}. at·summary = AG 가 일한 줄 중 시각이 가장 늦은 것 (시각 없으면 첫 줄)
+    · open = '→Antigravity]' 줄 중 '- [끝' 으로 시작하지 않는 것."""
+    best: tuple[datetime, str] | None = None
+    first = ""
+    opened = 0
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        if _AG_TASK_RE.search(line) and not line.startswith("- [끝"):
+            opened += 1
+        if _AG_WORK_RE.search(line):
+            first = first or line
+            at = board_time(line, now)
+            if at is not None and (best is None or at > best[0]):
+                best = (at, line)
+    at, line = best if best is not None else (None, first)
+    return {"at": at, "summary": board_summary(line) if line else "", "open": opened}
+
+
+def antigravity(board: dict[str, Any] | None, values: dict[str, Any], now: datetime) -> dict[str, Any]:
+    c = card("antigravity", "Antigravity (AG 개발)", "sub", source="Blog-Auto 공유 보드 board.md (10분마다) · 주인 손 입력",
+             manual=manual_spec("antigravity", values))
+    c["saved"] = saved_stamp(_parse_when(values.get(SAVED_AT)), now, ["usage", "lines", "fact:model"])
+    if board is None:
+        c["facts"].append({"key": "work_at", "k": "마지막으로 일한 시각", "v": "정보 없음"})
+    else:
+        at = board.get("at")
+        c["facts"].append({"key": "work_at", "k": "마지막으로 일한 시각",
+                           "v": f"{fmt(at)} ({_ago(at, now)})" if at is not None else ("시각 모름" if board.get("summary") else "정보 없음")})
+        if board.get("summary"):
+            c["facts"].append({"key": "work", "k": "무슨 일", "v": board["summary"]})
+        c["facts"].append({"key": "open", "k": "지금 맡겨 둔 일", "v": f"{int(board.get('open') or 0)}개"})
+    left = _num(values.get("left_pct"))
+    reset = _parse_when(values.get("reset"))
+    if left is not None:
+        c["usage"] = usage(100 - left, f"남은 사용량 {left:g}%", reset, now)
+    elif reset is not None:
+        c["lines"].append(f"다음 초기화 {fmt(reset)} ({left_text(reset, now)})")
+    if values.get("model"):
+        c["facts"].append({"key": "model", "k": "쓰는 모델", "v": _safe_text(values["model"], TEXT_MAX)})
+    if board is None and left is None and reset is None and not values.get("model"):
+        c.update(status="none", note="정보 없음 — 공유 보드를 못 읽었어요 · 사용량은 '값 고치기'로")
+    elif board is None:
+        c["note"] = "공유 보드를 못 읽었어요 (Blog-Auto 저장소·ops-board 없음)"
+    c["session"] = {"state": "unknown", "text": ""}
+    return c
+
+
+def _ago(at: datetime, now: datetime) -> str:
+    sec = max(0, int((now - at).total_seconds()))
+    if sec < 3600:
+        return f"{max(1, sec // 60)}분 전"
+    if sec < 86400:
+        return f"{sec // 3600}시간 전"
+    return f"{sec // 86400}일 전"
+
+
 # ── 모으기 ───────────────────────────────────────────────
 
 def build_state(*, now: float, home: Path, metrics: dict[str, Any] | None, plan_raw: dict[str, Any],
-                manual: dict[str, dict[str, Any]]) -> dict[str, Any]:
+                manual: dict[str, dict[str, Any]], board: dict[str, Any] | None = None) -> dict[str, Any]:
     n = naive_now(now)
     m = lambda k: manual.get(k) or {}  # noqa: E731
     shorts = SHORTS_NOTE
@@ -629,13 +788,13 @@ def build_state(*, now: float, home: Path, metrics: dict[str, Any] | None, plan_
         {"provider": "그 밖", "cards": [
             manual_card("muse", "Muse", "sub", m("muse"), n, unit=" 토큰"),
             manual_card("pickle", "피클", "sub", m("pickle"), n, unit=" 토큰"),
-            *([manual_card("antigravity", "Antigravity", "sub", m("antigravity"), n, unit=" 토큰")] if m("antigravity").get("show") else [])]},
+            antigravity(board, m("antigravity"), n)]},
     ]
     for g in groups:
         for c in g["cards"]:
             if c["session"]["state"] != "expired":
                 c["login"] = None  # '다시 로그인' 은 끝났을 때만
-    return {"groups": groups, "at": n.isoformat(timespec="seconds"), "antigravity_shown": bool(m("antigravity").get("show")),
+    return {"groups": groups, "at": n.isoformat(timespec="seconds"),
             "rule": "서버는 스스로 로그인하지 않아요 — 다시 로그인은 주인이 직접"}
 
 
@@ -644,6 +803,7 @@ class AiAccounts:
         self.api = api
         self.clock = clock
         self._cache: tuple[float, dict[str, Any]] | None = None
+        self._board: tuple[float, dict[str, Any] | None] | None = None
 
     @property
     def db(self) -> Any:
@@ -657,6 +817,21 @@ class AiAccounts:
             p = Path(os.path.expanduser(str(raw))) if raw else None
         return Path(p) if p is not None else None
 
+    def refresh_board(self) -> None:
+        """공유 보드 10분 기억 (git 만 — db 안 씀 · 쓰레드에서 불러도 됨). 못 읽으면 None 도 10분 기억."""
+        now = float(self.clock())
+        if self._board is not None and now - self._board[0] < BOARD_CACHE_S:
+            return
+        text = read_board(blogauto_repo(self.metrics_path()))
+        try:
+            parsed = parse_board(text, naive_now(now)) if text is not None else None
+        except Exception:  # noqa: BLE001
+            log.exception("aiacct: board.md 읽기 실패")
+            parsed = None
+        if self._board is None or parsed != self._board[1]:
+            self._cache = None
+        self._board = (now, parsed)
+
     def state(self) -> dict[str, Any]:
         now = float(self.clock())
         if self._cache is not None and now - self._cache[0] < CACHE_S:
@@ -665,7 +840,8 @@ class AiAccounts:
         metrics = _read_json(mp, METRICS_MAX) if mp is not None else None
         try:
             body = build_state(now=now, home=Path(os.path.expanduser("~")), metrics=metrics if isinstance(metrics, dict) else None,
-                               plan_raw=read_plan(blogauto_root(mp)), manual=load_manual(self.db))
+                               plan_raw=read_plan(blogauto_root(mp)), manual=load_manual(self.db),
+                               board=self._board[1] if self._board is not None else None)
         except Exception:  # noqa: BLE001 — 칸 하나 때문에 연결 탭이 깨지지 않게
             log.exception("aiacct: state 만들기 실패")
             body = {"groups": [], "at": naive_now(now).isoformat(timespec="seconds"), "error": "불러오지 못했어요"}
@@ -673,7 +849,7 @@ class AiAccounts:
         return body
 
     def save(self, body: dict[str, Any]) -> tuple[bool, str]:
-        new, problem = apply_save(load_manual(self.db), body)
+        new, problem = apply_save(load_manual(self.db), body, naive_now(float(self.clock())))
         if problem:
             return False, problem
         new = {k: v for k, v in new.items() if v}
@@ -691,6 +867,7 @@ def register(web: Any, api: Any) -> AiAccounts:
     rate = RateWindow(20, 60.0)
 
     async def state(query: dict[str, str]) -> Any:
+        await asyncio.to_thread(desk.refresh_board)  # git show 는 쓰레드에서 (5초 상한 · 10분 기억)
         return jresp(200, desk.state(), NO_STORE)
 
     async def save(body: dict[str, Any], headers: dict[str, str]) -> Any:

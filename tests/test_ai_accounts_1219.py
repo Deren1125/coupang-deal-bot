@@ -5,6 +5,7 @@
 3) 세션 만료 표시 + '다시 로그인' 은 안내만 (로그인 요청 없음).
 4) 손 입력 저장·검사 (모르는 카드·칸·날짜·비밀 꼴 거절 · CSRF).
 5) 비밀 값이 답에 없음. 6) 구글 '쉼 (주인 12/18)' 배지. 7) codex 세션 기록 대체. 8) 실제 Chromium 360px 그리기.
+9) (주인 12/19 '넣어') Antigravity 카드 늘 보임 — 공유 보드 board.md(git show, 가짜 저장소) 마지막 일·맡겨 둔 일 수 · 손 입력 '○일 전 적음' 도장.
 모든 값은 가짜.
 """
 
@@ -101,7 +102,7 @@ async def test_state_all_sources(bot: DealBot, home: Path, monkeypatch: pytest.M
     assert st == 200 and hdr.get("Cache-Control") == "no-store"
     assert [g["provider"] for g in data["groups"]][:3] == ["Anthropic (Claude)", "OpenAI (ChatGPT·Codex)", "Google"]
     c = cards(data)
-    assert "antigravity" not in c  # 주인이 더하기 전엔 숨김
+    assert c["antigravity"]["kind_label"] == "구독"  # 늘 보임 (주인 12/19)
 
     sub = c["claude_sub"]
     assert sub["kind_label"] == "구독" and sub["status"] == "ok"
@@ -165,7 +166,9 @@ async def test_manual_save_validation_and_auth(bot: DealBot) -> None:
            ({"card": "typecast", "values": {"reset": "2026-02-30"}}, "없는 날짜"),
            ({"card": "typecast", "values": {"left": -5}}, "숫자"),
            ({"card": "muse", "values": {"left": FAKE_KEY}}, "키·토큰"),
-           ({"card": "muse", "show": True}, "Antigravity"),
+           ({"card": "antigravity", "show": True}, "늘 보여요"),
+           ({"card": "antigravity", "values": {"left_pct": 120}}, "0~100"),
+           ({"card": "antigravity", "values": {"model": "가나 " * 14}}, "40자"),
            ({"card": "muse"}, "바꿀 값")]
     for body, word in bad:
         st, out, _ = await post_json(bot, aiacct.SAVE_PATH, body, h)
@@ -182,11 +185,15 @@ async def test_manual_save_validation_and_auth(bot: DealBot) -> None:
     st, out, _ = await post_json(bot, aiacct.SAVE_PATH, {"card": "chatgpt", "values": {"sub_end": "2027-01-10T09:00"}}, h)
     gpt = cards(out["state"])["chatgpt"]
     assert gpt["credit_exp"]["label"] == "구독 끝" and gpt["credit_exp"]["text"] == "01/10 09:00"
-    # Antigravity 보이기·숨기기
-    st, out, _ = await post_json(bot, aiacct.SAVE_PATH, {"card": "antigravity", "show": True}, h)
-    assert st == 200 and "antigravity" in cards(out["state"]) and out["state"]["antigravity_shown"] is True
-    st, out, _ = await post_json(bot, aiacct.SAVE_PATH, {"card": "antigravity", "show": False}, h)
-    assert "antigravity" not in cards(out["state"])
+    # Antigravity 손 입력 (남은 사용량 %·초기화·모델) + 도장
+    st, out, _ = await post_json(bot, aiacct.SAVE_PATH, {"card": "antigravity", "values": {
+        "left_pct": "35", "reset": "2026-12-20T09:00", "model": "Claude·Codex Astra·Neon"}}, h)
+    assert st == 200, out
+    ag = cards(out["state"])["antigravity"]
+    assert ag["usage"]["pct"] == 65.0 and ag["usage"]["label"] == "남은 사용량 35%" and ag["usage"]["reset"]["text"] == "12/20 09:00"
+    assert {"key": "model", "k": "쓰는 모델", "v": "Claude·Codex Astra·Neon"} in ag["facts"]
+    assert ag["saved"]["text"] == "오늘 적음" and ag["saved"]["old"] is False
+    assert json.loads(bot.db.kv_get(aiacct.KV_MANUAL))["antigravity"]["_at"] == "2026-12-19T17:00:00"
     # CSRF 없음 · 다른 사이트 · 로그인 없음
     st, out, _ = await post_json(bot, aiacct.SAVE_PATH, {"card": "typecast", "values": {"left": 1}}, session_headers(bot, csrf=False))
     assert st == 403
@@ -305,10 +312,129 @@ const { chromium } = require('playwright');
         out = res["out"]
         assert res["errs"] == [], res["errs"]
         assert res["posts"] == []  # '다시 로그인' 은 서버에 아무것도 보내지 않음
-        assert out["overflow"] <= 0 and out["cards"] == 8
+        assert out["overflow"] <= 0 and out["cards"] == 9
         assert out["groups"][0] == "Anthropic (Claude)"
         assert out["expired"] and "세션 만료됨" in out["gpt"] and "codex login" in out["gpt"]
         assert "$145.00" in out["api"] and "남은 크레딧" in out["api"]
         assert out["bar"] == "40%" and out["google"] == "쉼 (주인 12/18)"
     finally:
         b.db.close()
+
+
+# ── Antigravity 카드 · 공유 보드 · 손 입력 도장 (주인 12/19 '넣어') ─────────────
+
+BOARD = """# 보드
+## 진행 중인 일
+- [메인 6→Antigravity] 쇼츠 썸네일 틀 바꾸기 — 메인 6 | 12/18 22:10 | thumbs.py
+- [총괄→Antigravity] 룩북 글 초안 3개 — 총괄 | 12/19 08:00
+- [끝 abc1234] [메인 6→Antigravity] 지난 일 — 12/17 10:00
+- [진행] 블로그 사진 — 메인 6 | 12/19 10:00 | blog.py
+## 최근 소식
+- 12/15 09:30 [Antigravity→메인 6] 옛 소식
+- 12/19 09:30 KST [Antigravity→메인 6] **ag-drafts** 글 3개 올림 `drafts/1219.md` [보기](https://example.com/x)
+- [끝 def5678] 사진 넣기 고침 — Antigravity | 12/18 23:40 | img.py
+"""
+
+
+def test_parse_board_latest_and_open() -> None:
+    now = aiacct.naive_now(NOW)
+    b = aiacct.parse_board(BOARD, now)
+    assert b["at"] == datetime(2026, 12, 19, 9, 30)
+    assert b["summary"] == "12/19 09:30 KST [Antigravity→메인 6] ag-drafts 글 3개 올림 drafts/1219.md 보기"
+    assert b["open"] == 2  # '- [끝' 줄은 뺌 · [진행] 남의 줄도 뺌
+    # 시각 없는 줄만 → 첫 줄 요약, 시각 None · 80자 자르기 · 연도 넘김
+    b2 = aiacct.parse_board("- [Antigravity→총괄] " + "가" * 100, now)
+    assert b2["at"] is None and len(b2["summary"]) == 80 and b2["summary"].endswith("…") and b2["open"] == 0
+    assert aiacct.board_time("12/31 23:00 일", now) == datetime(2025, 12, 31, 23, 0)
+    assert aiacct.parse_board("아무 줄", now) == {"at": None, "summary": "", "open": 0}
+    assert FAKE_TOKEN not in aiacct.board_summary(f"- [Antigravity→메인] 키 {FAKE_TOKEN}")
+
+
+def _git(repo: Path, *args: str) -> str:
+    env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@e", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@e"}
+    return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True, env=env).stdout.strip()
+
+
+def make_board_repo(home: Path, text: str) -> Path:
+    repo = home / "Blog-Auto"
+    repo.mkdir(exist_ok=True)
+    _git(repo, "init", "-q")
+    blob = subprocess.run(["git", "-C", str(repo), "hash-object", "-w", "--stdin"], input=text.encode(), check=True,
+                          capture_output=True).stdout.decode().strip()
+    tree = subprocess.run(["git", "-C", str(repo), "mktree"], input=f"100644 blob {blob}\tboard.md\n".encode(), check=True,
+                          capture_output=True).stdout.decode().strip()
+    commit = _git(repo, "commit-tree", tree, "-m", "board")
+    _git(repo, "update-ref", "refs/remotes/origin/ops-board", commit)
+    return repo
+
+
+@pytest.mark.skipif(not shutil.which("git"), reason="git 없음")
+async def test_antigravity_card_from_board(bot: DealBot, home: Path) -> None:
+    repo = make_board_repo(home, BOARD)
+    assert aiacct.blogauto_repo(home / "Blog-Auto" / "var" / "metrics" / "blogauto.json") == repo
+    st, data, _ = await get_json(bot, aiacct.STATE_PATH, session_headers(bot))
+    ag = cards(data)["antigravity"]
+    facts = {f["key"]: f["v"] for f in ag["facts"]}
+    assert facts["work_at"] == "12/19 09:30 (7시간 전)" and facts["open"] == "2개" and facts["work"].startswith("12/19 09:30 KST")
+    assert ag["status"] == "ok" and ag["saved"] is None and [g for g in data["groups"] if g["provider"] == "그 밖"][0]["cards"][-1]["id"] == "antigravity"
+    # 10분 기억: 보드가 바뀌어도 같은 값 → 10분 지나면 다시 읽음
+    make_board_repo(home, "- [총괄→Antigravity] 새 일 하나\n")
+    desk = bot.dashboard.api.aiacct  # type: ignore[union-attr]
+    desk.clock = lambda: NOW + 120
+    st, data, _ = await get_json(bot, aiacct.STATE_PATH, session_headers(bot))
+    assert {f["key"]: f["v"] for f in cards(data)["antigravity"]["facts"]}["open"] == "2개"
+    desk.clock = lambda: NOW + 601
+    st, data, _ = await get_json(bot, aiacct.STATE_PATH, session_headers(bot))
+    facts = {f["key"]: f["v"] for f in cards(data)["antigravity"]["facts"]}
+    assert facts["open"] == "1개" and facts["work_at"] == "정보 없음"
+
+
+async def test_antigravity_missing_repo(bot: DealBot, home: Path) -> None:
+    assert aiacct.blogauto_repo(home / "Blog-Auto" / "var" / "metrics" / "blogauto.json") is None
+    assert aiacct.read_board(None) is None and aiacct.read_board(home / "nope") is None
+    st, data, _ = await get_json(bot, aiacct.STATE_PATH, session_headers(bot))
+    ag = cards(data)["antigravity"]
+    assert ag["status"] == "none" and "정보 없음" in ag["note"]
+    assert {"key": "work_at", "k": "마지막으로 일한 시각", "v": "정보 없음"} in ag["facts"]
+    assert ag["login"] is None and ag["manual"]["fields"][0] == {"key": "left_pct", "label": "남은 사용량 %", "kind": "pct", "value": None}
+
+
+def test_saved_stamp_math() -> None:
+    now = datetime(2026, 12, 19, 17, 0)
+    st = lambda at: aiacct.saved_stamp(at, now, ["remain"])  # noqa: E731
+    assert st(None) is None
+    assert st(datetime(2026, 12, 19, 16, 30))["text"] == "오늘 적음"
+    assert st(datetime(2026, 12, 19, 9, 0))["text"] == "8시간 전 적음"
+    assert st(datetime(2026, 12, 18, 16, 30))["text"] == "1일 전 적음"
+    assert st(datetime(2026, 12, 19, 16, 59, 30) + (datetime(2026, 12, 19, 17, 5) - datetime(2026, 12, 19, 17, 0)))["text"] == "오늘 적음"  # 미래 → 0
+    late = aiacct.saved_stamp(datetime(2026, 12, 19, 0, 10), datetime(2026, 12, 19, 0, 40), [])
+    assert late["text"] == "오늘 적음"
+    cross = aiacct.saved_stamp(datetime(2026, 12, 18, 23, 50), datetime(2026, 12, 19, 0, 10), [])
+    assert cross["text"] == "1시간 전 적음"  # 날이 바뀌었으면 '오늘' 아님
+    seven = st(datetime(2026, 12, 12, 17, 0))
+    assert seven["text"] == "7일 전 적음" and seven["old"] is False
+    eight = st(datetime(2026, 12, 11, 16, 0))
+    assert eight["text"] == "8일 전 적음" and eight["old"] is True and eight["parts"] == ["remain"]
+
+
+async def test_manual_stamp_on_cards(bot: DealBot) -> None:
+    h = session_headers(bot)
+    desk = bot.dashboard.api.aiacct  # type: ignore[union-attr]
+    desk.clock = lambda: NOW - 9 * 86400
+    st, out, _ = await post_json(bot, aiacct.SAVE_PATH, {"card": "elevenlabs", "values": {"left": 5000}}, h)
+    st, out, _ = await post_json(bot, aiacct.SAVE_PATH, {"card": "chatgpt", "values": {"sub_end": "2027-01-10"}}, h)
+    desk.clock = lambda: NOW
+    desk._cache = None
+    st, out, _ = await post_json(bot, aiacct.SAVE_PATH, {"card": "typecast", "values": {"left": 100}}, h)
+    c = cards(out["state"])
+    assert c["elevenlabs"]["saved"]["text"] == "9일 전 적음" and c["elevenlabs"]["saved"]["old"] is True
+    assert c["chatgpt"]["saved"]["old"] is True and c["chatgpt"]["saved"]["parts"] == ["credit_exp"]
+    assert c["typecast"]["saved"]["text"] == "오늘 적음" and c["muse"]["saved"] is None
+    # 모두 지우면 도장도 없음 · 예전 show 칸은 저장 때 버림
+    bot.db.kv_set(aiacct.KV_MANUAL, json.dumps({"antigravity": {"show": True, "left": 3}}))
+    st, out, _ = await post_json(bot, aiacct.SAVE_PATH, {"card": "antigravity", "values": {"model": "Neon"}}, h)
+    assert set(json.loads(bot.db.kv_get(aiacct.KV_MANUAL))["antigravity"]) == {"model", "_at"}
+    st, out, _ = await post_json(bot, aiacct.SAVE_PATH, {"card": "typecast", "values": {"left": ""}}, h)
+    assert cards(out["state"])["typecast"]["saved"] is None
+    js = (STATIC_DIR / "aiacct.js").read_text(encoding="utf-8")
+    assert "카드 더하기" not in js and "show:" not in js and "aia-st" in js and "dim" in js

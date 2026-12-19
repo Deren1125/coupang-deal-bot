@@ -3,6 +3,8 @@
    - 펼치면 GET /dashboard/api/aiacct/state (60초 기억). 손 입력 카드는 '값 고치기' → POST …/save (X-Dash-Token).
    - 세션이 끝난 카드만 빨간 '세션 만료됨' + '다시 로그인' — 누르면 주인이 직접 하는 길(안내 글·연결 탭 로그인 관리)만 보여 준다.
      서버에 로그인을 시키는 요청은 없다 (주인 10/26 '서버 로그인 반복 금지').
+   - Antigravity 카드는 늘 보임 (주인 12/19 '넣어') — 공유 보드의 마지막 일·맡겨 둔 일 수 + 손 입력(남은 사용량 %·초기화·모델).
+   - 손 입력 카드는 '○일 전 적음' 도장 — 7일 넘은 손 입력 값은 흐리게 (stamp.parts).
    글자는 모두 텍스트 노드 · 바깥 주소 없음. #main 을 다시 그리면 다시 붙인다. */
 'use strict';
 (() => {
@@ -27,7 +29,8 @@ const CSS = '#aia{margin:12px 0;scroll-margin-top:64px}' +
   '#aia .aia-help{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin:8px 0 0;font-size:13px}' +
   '#aia label{display:block;font-size:12px;font-weight:600;color:var(--sub);margin:8px 0 0}' +
   '#aia input{display:block;width:100%;margin:4px 0 0;font-size:16px;padding:8px 10px;min-height:44px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--text)}' +
-  '#aia .note{margin:8px 0 12px}';
+  '#aia .note{margin:8px 0 12px}#aia .aia-st{font-size:11px;color:var(--muted);margin:6px 0 0}#aia .aia-st.old{color:var(--or);font-weight:700}' +
+  '#aia .dim{opacity:.45}';
 let box = null, data = null, busy = false, open = true, failed = false, jumped = '', msg = '', msgBad = false;
 const editing = {}, helping = {}, drafts = {};
 
@@ -105,9 +108,10 @@ function form(c) {
   const fields = (c.manual && c.manual.fields) || [];
   return el('div', {class: 'aia-help'},
     fields.map(f => el('label', {}, f.label, el('input', {type: f.kind === 'num' ? 'text' : 'text', inputmode: f.kind === 'num' ? 'decimal' : 'text',
-      placeholder: f.kind === 'date' ? '2026-12-31' : '숫자', autocomplete: 'off', maxlength: '20',
+      placeholder: f.kind === 'date' ? '2026-12-31' : f.kind === 'text' ? '예: Claude·Codex Astra' : f.kind === 'pct' ? '0~100' : '숫자',
+      autocomplete: 'off', maxlength: f.kind === 'text' ? '40' : '20',
       value: d[f.key] != null ? d[f.key] : (f.value != null ? String(f.value) : ''), oninput: e => { d[f.key] = e.currentTarget.value; }}))),
-    el('p', {class: 'ln'}, '비우면 지워요 · 날짜는 2026-12-31 꼴 · 키·토큰은 넣지 않아요'),
+    el('p', {class: 'ln'}, '비우면 지워요 · 날짜는 2026-12-31 (또는 2026-12-31T09:00) 꼴 · 키·토큰은 넣지 않아요'),
     el('div', {class: 'bt'},
       btn('sm ac', '저장', () => {
         const values = {};
@@ -119,6 +123,9 @@ function form(c) {
 
 function cardEl(c) {
   const expired = c.session && c.session.state === 'expired';
+  const st = c.saved && c.saved.text ? c.saved : null;
+  const old = new Set(st && st.old ? (st.parts || []) : []);
+  const dim = (part, node) => { if (old.has(part) && node && node.classList) node.classList.add('dim'); return node; };
   const kids = [el('div', {class: 'aia-h'}, el('span', {class: 'aia-n'}, s(c.name)),
     el('span', {class: 'aia-chip ' + s(c.kind)}, s(c.kind_label)))];
   if (c.badge) kids.push(el('span', {class: 'aia-b ' + s(c.badge.tone)}, s(c.badge.text)));
@@ -126,15 +133,17 @@ function cardEl(c) {
   else if (c.note) kids.push(el('p', {class: 'ln'}, s(c.note)));
   if (c.credit) kids.push(kv('남은 크레딧', el('span', {class: 'aia-big'}, money(c.credit.left_usd)),
     ''), el('p', {class: 'ln'}, `${s(c.credit.label)} ${money(c.credit.total_usd)} 중`));
-  if (c.remain) kids.push(kv('남은 양', `${nf(c.remain.value)}${s(c.remain.unit)}`));
-  if (c.credit_exp) kids.push(kv(s(c.credit_exp.label) || '크레딧 만료', `${s(c.credit_exp.text)} · ${s(c.credit_exp.left)}`, c.credit_exp.past ? 'bad' : ''));
-  if (c.session && c.session.text) kids.push(kv('세션', s(c.session.text), expired || c.session.state === 'error' ? 'bad' : ''));
-  if (c.usage) kids.push(bar(c.usage));
-  for (const ln of c.lines || []) kids.push(el('p', {class: 'ln'}, s(ln)));
+  if (c.remain) kids.push(dim('remain', kv('남은 양', `${nf(c.remain.value)}${s(c.remain.unit)}`)));
+  if (c.credit_exp) kids.push(dim('credit_exp', kv(s(c.credit_exp.label) || '크레딧 만료', `${s(c.credit_exp.text)} · ${s(c.credit_exp.left)}`, c.credit_exp.past ? 'bad' : '')));
+  for (const f of c.facts || []) kids.push(dim('fact:' + s(f.key), el('div', {class: 'aia-kv', 'data-fact': s(f.key)},
+    el('span', {class: 'k'}, s(f.k)), el('span', {class: 'v'}, s(f.v)))));
+  if (c.session && c.session.text) kids.push(dim('session', kv('세션', s(c.session.text), expired || c.session.state === 'error' ? 'bad' : '')));
+  if (c.usage) kids.push(...bar(c.usage).map(n => dim('usage', n)));
+  for (const ln of c.lines || []) kids.push(dim('lines', el('p', {class: 'ln'}, s(ln))));
+  if (st) kids.push(el('p', {class: 'aia-st' + (st.old ? ' old' : '')}, s(st.text) + (st.old ? ' — 오래된 값이에요, 다시 적어 주세요' : '')));
   const bt = [];
   if (expired && c.login) bt.push(btn('sm ac', '다시 로그인', () => { helping[c.id] = !helping[c.id]; draw(); }));
   if (c.manual) bt.push(btn('sm', editing[c.id] ? '닫기' : s(c.manual.title) || '값 고치기', () => { editing[c.id] = !editing[c.id]; draw(); }));
-  if (c.id === 'antigravity') bt.push(btn('sm', '카드 숨기기', () => save('antigravity', {show: false}), busy));
   if (bt.length) kids.push(el('div', {class: 'bt'}, bt));
   if (expired && c.login && helping[c.id]) kids.push(el('div', {class: 'aia-help', role: 'note'}, el('p', {}, s(c.login.text)),
     /^#\//.test(s(c.login.href)) ? el('a', {class: 'sm', href: c.login.href}, '연결 탭 로그인 관리 열기') : null,
@@ -152,8 +161,7 @@ function body() {
     out.push(el('div', {class: 'aia-g'}, el('h3', {}, s(g.provider)), el('div', {class: 'aia-grid'}, (g.cards || []).map(cardEl))));
   }
   if (msg) out.push(el('p', {class: 'note' + (msgBad ? ' bad' : ''), role: 'status'}, msg));
-  out.push(el('div', {class: 'bt'}, btn('sm', '새로 읽기', () => load(true), busy),
-    data.antigravity_shown ? null : btn('sm', 'Antigravity 카드 더하기', () => save('antigravity', {show: true}), busy)));
+  out.push(el('div', {class: 'bt'}, btn('sm', '새로 읽기', () => load(true), busy)));
   out.push(el('p', {class: 'note'}, `${s(data.at).replace('T', ' ').slice(5, 16)} 기준 · ${s(data.rule)}`));
   return out;
 }
