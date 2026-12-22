@@ -13,6 +13,10 @@
    trusted = 스크립트 누름 무시 → 고름 신호가 없으니 아무것도 넣지 않음.
    모양 적기: 전역 SE · SmartEditor · __se_editor_jsonp 의 이름·종류·함수 이름/인자 수만 세 겹까지 · 함수·getter 를 부르지 않음(__called 0) · 6,000자.
    그리고 쓰던 글이 있으면 아무것도 하지 않음 · 단축어 화면 상태에 tapfree 칸.
+   v3 (12/22 아이패드 v2 진단 — 화면 신호로는 제목을 못 고름): 옛 누르기 시험은 꺼 둠(OLD = 0 · 옛 모형 시험은 code(old=True) 로 켜서 그대로).
+   가짜 에디터 객체 SE.launcher._editors.x (prototype 두 층 · 금지 이름 · getter · COMMAND/OPTION 표): 적기는 읽기만(getter 0 · 부름 0) · prototype 메서드 이름 · 명령 표 값 ·
+   허용 이름(setDocumentTitle · execCommand + APPEND_COMPONENTS · 읽기 확인 셋)만 부름 · 금지 이름은 절대 안 부름 · 제목이 엉뚱한 곳이면 본문 전에 멈춤.
+   진짜 SE ONE 2.21.0 (공개 정적 파일 · TAPFREE_SE1_CACHE 가 있을 때만): iframe#mainFrame 에서 크롬 · 아이패드 흉내 · 웹킷 아이패드 흉내 모두 제목·본문이 화면과 모형에 들어감.
 """
 
 from __future__ import annotations
@@ -33,16 +37,27 @@ NODE = shutil.which("node")
 needs_node = pytest.mark.skipif(NODE is None, reason="node 없음")
 
 
-def code() -> str:
+def code(old: bool = False) -> str:
+    """책갈피 글 (old=True 면 꺼 둔 옛 누르기 시험(v1·v2)을 켠 판 — 옛 모형 시험만)."""
     c = tapfree.bookmarklet()
     assert c.startswith("javascript:")
-    return unquote(c[len("javascript:"):])
+    if not old:
+        return unquote(c[len("javascript:"):])
+    src = tapfree.SRC.read_text(encoding="utf-8")
+    assert "const OLD = 0;" in src
+    return kkumi.minify(src.replace("const OLD = 0;", "const OLD = 1;", 1), let=True)
 
 
 def test_bookmarklet_is_small_minified_and_has_no_network_publish_or_editor_rewrites() -> None:
     src = tapfree.SRC.read_text(encoding="utf-8")
     js = code()
     assert js == kkumi.minify(src, let=True) and "/*" not in js and "\n//" not in js
+    # v3: 부르지 않는 이름 목록(NO 정규식)에만 save·publish 같은 낱말이 있음 — 그 목록을 빼고 나머지를 검사
+    m = re.search(r"\bNO=(/[^\n]*?/i)[,;]", js)
+    assert m, "NO 목록 없음"
+    for w in ("save", "publish", "submit", "temp", "autosave", "post", "upload", "delete", "destroy", "remove", "clear", "reset", "setdocument(?!title)", "load"):
+        assert w in m.group(1), w
+    js = js.replace(m.group(1), "/NO/i")
     assert len(tapfree.bookmarklet()) < tapfree.LEN_MAX
     body = tapfree.bookmarklet()[len("javascript:"):]
     assert not set(body) - set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.!~*'();/?:@&=+$,%")
@@ -55,7 +70,9 @@ def test_bookmarklet_is_small_minified_and_has_no_network_publish_or_editor_rewr
         assert word in js, word
     for word in ("elementFromPoint", "getOwnPropertyDescriptor", "touchstart", "se-is-selected", "모양 (이름·종류만"):
         assert word in js, word
-    assert tapfree.version() >= 2 and tapfree.view()["code"] == tapfree.bookmarklet()
+    for word in ("setDocumentTitle", "APPEND_COMPONENTS", "getPrototypeOf", "REGION_TYPE", "OLD=0", "isEmptyDocumentContent"):
+        assert word in js, word
+    assert tapfree.version() >= 3 and tapfree.view()["code"] == tapfree.bookmarklet()
 
 
 @needs_node
@@ -157,12 +174,12 @@ const {chromium} = require('playwright');
 """
 
 
-def _run(mode: str, pre: dict | None = None) -> dict:
+def _run(mode: str, pre: dict | None = None, old: bool = True) -> dict:
     env = _playwright_env()
     if env is None:
         pytest.skip("node playwright·크롬 없음")
     html = FAKE.replace("__OVERLAY__", OVERLAY if mode == "overlay" else "").replace("__MODE__", mode).replace("__PRE__", json.dumps(pre or {}, ensure_ascii=False))
-    out = subprocess.run([NODE, "-e", RUN, html, code()], capture_output=True, text=True, timeout=180, env=env)
+    out = subprocess.run([NODE, "-e", RUN, html, code(old)], capture_output=True, text=True, timeout=180, env=env)
     assert out.returncode == 0, out.stderr
     r = json.loads(out.stdout)
     assert r["pub"] == 0 and not r["errors"], r  # 발행 단추는 절대 안 누름
@@ -238,3 +255,249 @@ def test_shape_dump_lists_names_and_types_only_and_is_capped() -> None:
     assert "constructor" not in sh and " length:" not in sh  # 빈 prototype · length 잡음은 뺌
     assert "tooDeep" not in sh and "9.9" not in sh  # 세 겹까지 · 값은 적지 않음 (종류만)
     assert len(sh) <= 6000 + 40 and r["called"] == 0
+
+
+@needs_node
+def test_v3_default_does_not_run_the_old_tap_attempts() -> None:
+    # 옛 누르기 시험은 꺼 둠 (OLD = 0): 에디터 객체가 없는 화면이면 아무것도 넣지 않고 모양만 적음
+    r = _run("iframe", old=False)
+    assert r["report"].startswith("○ 아무것도 부르거나 넣지 않았어요"), r["report"]
+    assert "옛 누르기 끔" in r["report"] and "에디터 못 찾음" not in r["report"] and not r["M"]["ins"] and not r["M"]["title"]
+
+
+# v3 가짜 에디터 객체 (SE.launcher._editors.x — 공개 SE ONE 2.21.0 모양): prototype 두 층에 메서드 · COMMAND·OPTION 상수 표 · getter 는 읽으면 __getters 가 오름
+# 메서드는 부르면 __calls 에 이름이 쌓임 · 금지 이름(save·publish·setDocumentData·destroy …)도 있음 — 절대 불리면 안 됨
+API = r"""<!doctype html><html><head><meta charset="utf-8"><title>w</title></head><body>
+<div id="tb"><button class="publish_btn__x" onclick="window.__pub=(window.__pub||0)+1">발행</button></div>
+<div class="se-wrap" id="wrap"><div class="se-content" contenteditable="true">
+<div class="se-component se-documentTitle" id="tc"><div class="se-text-paragraph" id="tp"></div></div>
+<div class="se-component se-text" id="bc"><p class="se-text-paragraph" id="bp"></p></div>
+</div></div>
+<script>
+(() => {
+const MODE = '__MODE__', PRE = __PRE__;
+const M = {title: PRE.title || '', body: PRE.body || '', domTitle: PRE.domTitle || ''};
+window.__M = M; window.__calls = []; window.__getters = 0; window.__pub = 0;
+const tp = document.getElementById('tp'), bp = document.getElementById('bp');
+const esc = s => s.replace(/[&<>]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;'})[c]);
+const span = (t, ph) => t ? t.split('\n').map(x => '<span class="__se-node">\ufeff' + esc(x) + '</span>').join('<br>') : '<span class="se-placeholder">' + ph + '</span>';
+const draw = () => { tp.innerHTML = span(M.domTitle || M.title, '제목'); bp.innerHTML = span(M.body, '글감과 함께 나의 일상을 기록해보세요!'); };
+draw();
+setInterval(draw, 1000);
+const C = k => window.__calls.push(k);
+class Base {
+  get [Symbol.toStringTag]() { window.__getters++; return 'Ed'; }
+  initialize(a, b) { C('initialize'); }
+  destroy() { C('destroy'); }
+  _doAction(a, b) { C('_doAction'); }
+}
+class Editor extends Base {
+  get id() { window.__getters++; return 'x'; }
+  getDocument() { C('getDocument'); return {}; }
+  setDocument(d) { C('setDocument'); }
+  focusTitle() { C('focusTitle'); }
+  insertCustomData(a, b) { C('insertCustomData'); }
+  save() { C('save'); }
+  publish() { C('publish'); }
+  tempSave() { C('tempSave'); }
+  autosave() { C('autosave'); }
+  uploadImages(f) { C('uploadImages'); }
+  clearAll() { C('clearAll'); }
+  resetDocument() { C('resetDocument'); }
+  loadDocument(d) { C('loadDocument'); }
+  removeComponent(id) { C('removeComponent'); }
+}
+if (MODE !== 'none') {
+  Editor.prototype.getDocumentTitle = function getDocumentTitle() { C('getDocumentTitle'); return M.title; };
+  Editor.prototype.getContentText = function getContentText() { C('getContentText'); return M.body; };
+  Editor.prototype.isEmptyDocumentContent = function isEmptyDocumentContent() { C('isEmptyDocumentContent'); return !M.body; };
+  Editor.prototype.setDocumentTitle = function setDocumentTitle(t) { C('setDocumentTitle'); if (MODE === 'wrong') M.body += t; else M.title += t; draw(); return Promise.resolve(); };
+  Editor.prototype.execCommand = function execCommand(n, p) {
+    C('execCommand');
+    if (n !== 'appendComponentsCommand') return;
+    const v = p.data.components[0].value.map(x => x.nodes.map(y => y.value).join('')).join('\n');
+    M.body += (M.body ? '\n' : '') + v; draw();
+  };
+}
+const ed = new Editor();
+ed._store = {initialized: true, get danger() { window.__getters++; return 1; }};
+ed.setDocumentData = function setDocumentData(d) { C('setDocumentData'); };
+ed.getDocumentData = function getDocumentData() { C('getDocumentData'); return {}; };
+function t() { C('launcher'); }
+t._editors = {x: ed};
+t._containers = {x: document.getElementById('wrap')};
+t.getEditor = function getEditor(id) { C('getEditor'); };
+t.launch = function launch(c) { C('launch'); };
+t.COMMAND = {COMMON: MODE === 'nobody' ? {INSERT_COMPONENTS: 'insertComponentsCommand'} : {INSERT_COMPONENTS: 'insertComponentsCommand', PREPEND_COMPONENTS: 'prependComponentsCommand', APPEND_COMPONENTS: 'appendComponentsCommand'},
+  IMAGE: {INSERT_IMAGES: 'insertImagesCommand', INSERT_IMAGES_TYPE: {FILE: 'file', URL: 'url'}}};
+t.OPTION = {REGION_TYPE: {TOP: 'top', BOTTOM: 'bottom', LEVEL: 3}};
+window.SE = {launcher: t};
+window.SmartEditor = t;
+})();
+</script></body></html>"""
+
+BLOCKED = {"save", "publish", "tempSave", "autosave", "uploadImages", "clearAll", "resetDocument", "loadDocument", "removeComponent", "destroy",
+           "setDocument", "setDocumentData", "initialize", "_doAction", "launch", "launcher", "getEditor", "getDocument", "getDocumentData", "focusTitle", "insertCustomData"}
+ALLOWED = {"setDocumentTitle", "execCommand", "getDocumentTitle", "getContentText", "isEmptyDocumentContent"}
+
+RUN_API = r"""
+const {chromium} = require('playwright');
+(async () => {
+  const [html, js] = process.argv.slice(1);
+  const b = await chromium.launch();
+  const p = await (await b.newContext({viewport: {width: 1000, height: 800}})).newPage();
+  const out = {errors: []};
+  p.on('dialog', async d => { await d.dismiss(); });
+  p.on('pageerror', e => out.errors.push(String(e)));
+  await p.setContent(html);
+  await p.evaluate(js);
+  for (let i = 0; i < 120 && !(await p.evaluate(() => window.__tapfreeReport)); i++) await p.waitForTimeout(250);
+  Object.assign(out, await p.evaluate(() => ({report: window.__tapfreeReport || '', pub: window.__pub, calls: window.__calls, getters: window.__getters, M: window.__M})));
+  await b.close();
+  console.log(JSON.stringify(out));
+})();
+"""
+
+
+def _api(mode: str, pre: dict | None = None) -> dict:
+    env = _playwright_env()
+    if env is None:
+        pytest.skip("node playwright·크롬 없음")
+    html = API.replace("__MODE__", mode).replace("__PRE__", json.dumps(pre or {}, ensure_ascii=False))
+    out = subprocess.run([NODE, "-e", RUN_API, html, code()], capture_output=True, text=True, timeout=120, env=env)
+    assert out.returncode == 0, out.stderr
+    r = json.loads(out.stdout)
+    assert r["pub"] == 0 and not r["errors"], r
+    assert r["getters"] == 0, r["report"]  # getter 는 한 번도 안 읽음 (Symbol.toStringTag getter 포함)
+    assert not set(r["calls"]) & BLOCKED and set(r["calls"]) <= ALLOWED, r["calls"]  # 허용 이름만 · 금지 이름은 절대 안 부름
+    return r
+
+
+@needs_node
+def test_v3_editor_api_path_puts_title_and_body_into_the_model_and_screen() -> None:
+    r = _api("ok")
+    rep = r["report"]
+    assert rep.startswith("✓ 제목(setDocumentTitle·모형) · 본문(execCommand appendComponentsCommand·모형)"), rep
+    assert r["M"]["title"] == "탭 없이 넣기 시험 (지울 글)" and r["M"]["body"] == "탭 없이 넣기 시험 본문 첫 줄이에요.\n두 번째 줄 — 발행하지 않아요."
+    assert r["calls"].count("setDocumentTitle") == 1 and r["calls"].count("execCommand") == 1
+    # 적기는 읽기만: 첫 부름은 적기가 끝난 뒤의 읽기 확인 (getDocumentTitle) — 그 앞에 불린 것 없음
+    assert r["calls"][:2] == ["getDocumentTitle", "isEmptyDocumentContent"], r["calls"]
+    assert r["calls"].index("setDocumentTitle") < r["calls"].index("execCommand")
+    assert "SE.launcher._editors.x" in rep and "부름: setDocumentTitle(" in rep and '부름: execCommand("appendComponentsCommand"' in rep
+    # 에디터 속 적기: prototype 두 층 메서드 이름/인자 수 · 자기 칸 · getter 는 get
+    for want in ("[proto1 fn Editor/0]", "setDocumentTitle:fn/1", "execCommand:fn/2", "save:fn/0", "id:get", "[proto2 fn Base/0]", "destroy:fn/0",
+                 " setDocumentData: fn setDocumentData/1", " _store: obj", "  danger: get"):
+        assert want in rep, (want, rep)
+    # 명령 표는 상수 값까지
+    for want in ('INSERT_COMPONENTS = "insertComponentsCommand"', 'APPEND_COMPONENTS = "appendComponentsCommand"', 'INSERT_IMAGES = "insertImagesCommand"',
+                 ' FILE = "file"', 'TOP = "top"', "LEVEL = 3", "COMMAND.COMMON:", "OPTION.REGION_TYPE:"):
+        assert want in rep, (want, rep)
+    bad = rep[rep.index("부르지 않는 이름"):].split("\n")[0]
+    for name in ("save", "publish", "tempSave", "autosave", "uploadImages", "clearAll", "resetDocument", "loadDocument", "removeComponent", "destroy", "setDocument", "setDocumentData"):
+        assert name in bad, (name, bad)
+    assert "setDocumentTitle" not in bad and len(rep[rep.index("— 에디터 속"):rep.index("— 명령 표")]) <= 9000 + 40
+
+
+@needs_node
+def test_v3_no_allow_listed_method_means_nothing_is_called() -> None:
+    r = _api("none")
+    assert r["report"].startswith("○ 아무것도 부르거나 넣지 않았어요"), r["report"]
+    assert r["calls"] == [] and not r["M"]["title"] and not r["M"]["body"]
+    assert "제목 길 없음" in r["report"] and "[proto1 fn Editor/0]" in r["report"]
+
+
+@needs_node
+def test_v3_title_landing_elsewhere_stops_before_the_body_call() -> None:
+    r = _api("wrong")
+    assert r["report"].startswith("✗ 제목: setDocumentTitle 를 불렀는데 본문 1째 줄에 들어갔어요") or \
+        r["report"].startswith("✗ 제목: setDocumentTitle 를 불렀는데 본문 1째 줄"), r["report"]
+    assert "멈춤 (지운 것 없음)" in r["report"] and "execCommand" not in r["calls"] and r["calls"].count("setDocumentTitle") == 1
+
+
+@needs_node
+def test_v3_without_append_components_only_the_title_is_set() -> None:
+    r = _api("nobody")
+    assert r["report"].startswith("✗ 제목은 됐는데(setDocumentTitle·모형) 본문 길"), r["report"]
+    assert "execCommand" not in r["calls"] and r["M"]["title"] and not r["M"]["body"]
+
+
+@needs_node
+def test_v3_a_draft_in_the_model_is_left_alone_even_if_the_screen_looks_empty() -> None:
+    r = _api("ok", {"title": "주인이 쓰던 제목", "domTitle": " "})
+    assert "빈 새 글쓰기 화면에서 눌러 주세요" in r["report"], r["report"]
+    assert "setDocumentTitle" not in r["calls"] and "execCommand" not in r["calls"] and r["M"]["title"] == "주인이 쓰던 제목"
+
+
+# 진짜 SE ONE 시험 (주인 12/22 '모의 환경에서 먼저 끝까지'): 공개 정적 파일 editor-static.pstatic.net/e/basic.desktop/2.21.0 (SE.launcher === SmartEditor ·
+# _editors.blogpc001 — 주인 아이패드 v2 모양과 같은 줄기)을 빈 로컬 화면의 iframe#mainFrame 에 띄워 책갈피를 그대로 돌림. 로그인·blog.naver.com 없음 ·
+# 받는 곳은 editor-static.pstatic.net 하나 (curl 로 받아 TAPFREE_SE1_CACHE 에 둠 — 네이버 파일은 저장소에 넣지 않음) · 설정 요청 platform.editor.naver.com 은 가짜 답 · 그 밖은 막음.
+# TAPFREE_SE1_CACHE 가 없으면 건너뜀. 엔진: 크롬 · 크롬 아이패드 흉내 · 웹킷 아이패드 흉내(설치돼 있을 때).
+REAL = r"""
+const pw = require('playwright'), fs = require('fs'), path = require('path'), cp = require('child_process'), crypto = require('crypto');
+const [js, CACHE, engine] = process.argv.slice(1), O = 'http://localhost:8765';
+const get = u => { const f = path.join(CACHE, crypto.createHash('sha1').update(u).digest('hex').slice(0, 16)); if (!fs.existsSync(f) && cp.spawnSync('curl', ['-sSf', '-o', f, u], {timeout: 60000}).status !== 0) return null; return f; };
+const CT = {'.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.woff2': 'font/woff2', '.svg': 'image/svg+xml'};
+(async () => {
+  const b = await (engine === 'webkit' ? pw.webkit : pw.chromium).launch();
+  const ctx = await b.newContext(engine === 'chromium' ? {locale: 'ko-KR', viewport: {width: 1300, height: 1000}} : {...pw.devices['iPad Pro 11'], locale: 'ko-KR'});
+  const top = await ctx.newPage(), out = {errors: [], outside: []};
+  top.on('dialog', d => d.dismiss());
+  await top.route('**/*', async r => {
+    const u = r.request().url();
+    if (u === O + '/') return r.fulfill({contentType: 'text/html; charset=utf-8', body: '<!doctype html><meta charset="utf-8"><iframe id="mainFrame" name="mainFrame" src="/PostWriteForm.naver" style="width:100%;height:950px;border:0"></iframe>'});
+    if (u.startsWith(O)) return r.fulfill({contentType: 'text/html; charset=utf-8', body: '<!doctype html><meta charset="utf-8"><body style="margin:0"><div id="ed" style="height:900px"></div>'});
+    if (/^https?:\/\/platform\.editor\.naver\.com\//.test(u)) return r.fulfill({contentType: 'application/json', headers: {'access-control-allow-origin': O, 'access-control-allow-credentials': 'true'}, body: '{"serviceInfo":{"isInHouse":false}}'});
+    if (/^https:\/\/editor-static\.pstatic\.net\//.test(u)) { const f = get(u.split('#')[0]); return f ? r.fulfill({contentType: CT[path.extname(new URL(u).pathname)] || 'application/octet-stream', headers: {'access-control-allow-origin': '*'}, body: fs.readFileSync(f)}) : r.abort(); }
+    if (!u.startsWith('blob:') && !u.startsWith('data:')) out.outside.push(new URL(u).host);
+    return r.abort();
+  });
+  await top.goto(O + '/');
+  await top.waitForSelector('#mainFrame');
+  const f = top.frame({name: 'mainFrame'});
+  await f.waitForSelector('#ed');
+  f.page().on('pageerror', e => out.errors.push(String(e).slice(0, 200)));
+  await f.addScriptTag({url: 'https://editor-static.pstatic.net/e/basic.desktop/2.21.0/se-launcher.js'});
+  await f.waitForFunction(() => !!window.SmartEditor, null, {timeout: 60000});
+  out.boot = await f.evaluate(async () => { try { await window.SmartEditor.launch({appCode: 'blogpc001', token: 'x', document: null, containerElement: document.getElementById('ed'),
+    productConfig: {help: false, documentWidth: 1062, contentStandardWidth: 1062, layoutType: 'embed'}, plugins: {excludeComponents: ['sticker']},
+    executers: {imageUpload: async () => [], fileUpload: async () => ({})}}); return ''; } catch (e) { return String(e); } });
+  await f.waitForTimeout(2500);
+  await f.evaluate(() => { document.querySelectorAll('.se-modal button[class*="close"], .se-popup-close-button').forEach(b => b.click());
+    const ed = window.SE.launcher._editors.blogpc001; window.__bad = [];
+    for (const k of ['setDocument', 'setDocumentData', 'destroy', 'validate', 'validateAsync', 'focusTitle', 'focusFirstText']) { const o = ed[k]; ed[k] = function () { window.__bad.push(k); return o.apply(this, arguments); }; } });
+  await top.evaluate(js);
+  for (let i = 0; i < 160 && !(await f.evaluate(() => window.__tapfreeReport)); i++) await f.waitForTimeout(250);
+  await f.waitForTimeout(2000);
+  Object.assign(out, await f.evaluate(() => { const ed = window.SE.launcher._editors.blogpc001, x = s => (s || '').replace(/\ufeff/g, ''); return {report: window.__tapfreeReport || '', bad: window.__bad,
+    mTitle: ed.getDocumentTitle(), mText: ed.getContentText(), ctypes: ed.getDocumentData().document.components.map(c => c['@ctype']),
+    dTitle: x(document.querySelector('.se-documentTitle .se-text-paragraph').innerText), dBody: [...document.querySelectorAll('.se-text-paragraph')].filter(p => !p.closest('.se-documentTitle')).map(p => x(p.innerText))}; }));
+  await b.close();
+  console.log(JSON.stringify(out));
+})();
+"""
+
+
+@needs_node
+@pytest.mark.parametrize("engine", ["chromium", "ipad", "webkit"])
+def test_real_smarteditor_one_takes_title_and_body_through_the_editor_api(engine: str, tmp_path: Path) -> None:
+    import os
+    cache = os.environ.get("TAPFREE_SE1_CACHE")
+    if not cache:
+        pytest.skip("TAPFREE_SE1_CACHE 없음 — 진짜 SE ONE 시험은 손으로 켤 때만")
+    env = _playwright_env()
+    if env is None:
+        pytest.skip("node playwright·크롬 없음")
+    if engine == "webkit" and subprocess.run([NODE, "-e", "require('playwright').webkit.launch().then(b=>b.close()).then(()=>process.exit(0),()=>process.exit(3))"], env=env, capture_output=True, timeout=60).returncode:
+        pytest.skip("웹킷 없음")
+    Path(cache).mkdir(parents=True, exist_ok=True)
+    out = subprocess.run([NODE, "-e", REAL, code(), cache, engine], capture_output=True, text=True, timeout=240, env=env)
+    assert out.returncode == 0, out.stderr
+    r = json.loads(out.stdout)
+    assert not r["boot"] and not r["errors"] and set(r["outside"]) <= {"ssl.pstatic.net"}, r  # 막은 것: 에디터가 스스로 부르는 사진 편집기 CSS 뿐
+    rep = r["report"]
+    assert rep.startswith("✓ 제목(setDocumentTitle·모형) · 본문(execCommand appendComponentsCommand·모형)"), rep
+    assert "에디터 프레임 안(mainFrame) · SE.launcher._editors.blogpc001" in rep and r["bad"] == [], r["bad"]
+    assert r["mTitle"] == r["dTitle"] == "탭 없이 넣기 시험 (지울 글)"  # 모형 · 화면 모두
+    assert r["mText"] == "탭 없이 넣기 시험 본문 첫 줄이에요.\n두 번째 줄 — 발행하지 않아요." and r["dBody"] == ["탭 없이 넣기 시험 본문 첫 줄이에요.", "두 번째 줄 — 발행하지 않아요."]
+    assert r["ctypes"] == ["documentTitle", "text"]
+    assert ("iPad · " in rep) == (engine != "chromium")

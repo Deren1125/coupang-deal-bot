@@ -1,18 +1,25 @@
-/* 탭 없이 넣기 시험 책갈피 v2 (주인 12/22 — '글마다 제목 칸·본문을 누르지 않고 책갈피 한 번으로'). 하루치 한 번에(autopub.js)와 따로 도는 시험판 — 기본 길은 그대로.
+/* 탭 없이 넣기 시험 책갈피 v3 (주인 12/22 — '글마다 제목 칸·본문을 누르지 않고 책갈피 한 번으로'). 하루치 한 번에(autopub.js)와 따로 도는 시험판 — 기본 길은 그대로.
    빈 새 글쓰기 화면(PC 글쓰기 GoBlogWrite → PostWriteForm)에서 한 번 누르면: 시험 제목 한 줄 · 시험 본문 두 줄을 사람 손 없이 넣어 보고, 어느 길로 들어갔는지 화면 아래 줄에 적고 멈춘다.
    발행·저장 단추는 누르지 않는다 (그런 단추를 찾는 코드도 없음). 바깥 요청 없음 · 원격 코드 없음 · 에디터 글을 스크립트로 지우거나 고치지 않음 (넣기만).
-   v1 아이패드 결과 (12/22): '누른 손 있음' · 마우스 신호로 숨은 창 BODY/ce 를 잡았는데 insertText 가 제목이 아닌 다른 곳에 들어감 → 에디터 모형의 고른 줄이 제목이 아니었음.
-   전역 SE · SmartEditor · __se_editor_jsonp 가 보임 → 에디터 속 API 실마리일 수 있음.
-   v2 에서 바뀐 것:
-   ① 모양 적기 (읽기만): 위 창 · 에디터 창 · 같은 출처 iframe 의 SE · SmartEditor · __se_editor_jsonp (와 비슷한 이름) 를 세 겹까지 — 키 이름 · 종류(함수·객체…) · 함수 이름/인자 수만.
-      함수는 부르지 않고 값은 읽지 않는다 (속성 설명서만 보고 getter 는 'get' 으로만 적음). 6,000자에서 자름. '진단 복사'에 들어감.
-   ② 제목 겨누기: 제목 칸(안내 글 칸 · .se-title-text · 글 줄)의 진짜 가운데 좌표로 pointerdown·mousedown·mouseup·click → 안 되면 그 좌표의 elementFromPoint 에 → 안 되면 Touch 신호(touchstart·touchend) 도.
-      한 번마다 제목에 .se-is-selected · 커서 · 숨은 창 포커스를 보고, 셋 다 없으면 넣지 않는다.
-   ③ 엉뚱한 곳 지킴: 넣은 뒤 글이 어디 나타났는지(제목 · 본문 몇째 줄 · 다른 칸 · 숨은 창에 남음) 읽어 제목이 아니면 바로 멈추고 그 자리를 적는다. 아무것도 지우지 않음 (시험 글은 주인이 버림).
-   아이패드 사파리는 사람 손 없는 포커스를 막는다(WebKit 195884) → 첫 누르기는 기다림 없이 책갈피를 누른 손 안에서 보내고, 그 손이 살아 있었는지도 적는다.
+   v2 아이패드 결과 (12/22): 스크립트 누름·좌표·터치 모두 제목을 못 고름 (고름 표시 없음) → 화면 신호 길은 아이패드에서 막힘.
+   대신 에디터 객체가 SE.launcher._editors.blogpc001 에 보이고 SE.COMMAND.COMMON 에 명령 표가 있음.
+   공개 SE ONE 2.21.0 (editor-static.pstatic.net basic.desktop — SE.launcher === SmartEditor, _editors.blogpc001) 을 우리 모의 환경(빈 로컬 화면 · 로그인 없음)에 띄워 본 것:
+     에디터 prototype 에 setDocumentTitle(t) · getDocumentTitle() · execCommand(name, payload) · getContentText() · isEmptyDocumentContent() 가 있고
+     COMMON = {INSERT_COMPONENTS, PREPEND_COMPONENTS, APPEND_COMPONENTS}. setDocumentTitle 은 문서 모형에 바로 넣고(누름·포커스 없음),
+     execCommand('appendComponentsCommand', {data: {components: [글 칸]}}) 은 빈 본문 칸 자리에 글 칸을 넣음 — 화면·모형 모두 들어가고 3초 뒤에도 그대로 (크롬 · 아이패드 흉내).
+   v3 에서 바뀐 것:
+   ① 에디터 속 적기 (읽기만): 에디터 객체를 네 겹 · 객체마다 60키 · prototype 세 층 메서드 이름/인자 수 · 9,000자 + 명령 표 COMMON·IMAGE·OPTION.REGION_TYPE 는 글·숫자 값까지 (상수 표).
+      적는 동안 함수·getter 는 하나도 부르지 않는다 (속성 설명서만).
+   ② 에디터 속 길 (이름이 정확히 같을 때만): 제목 = setDocumentTitle|setTitle(시험 제목) · 본문 = execCommand|executeCommand|execute|exec|runCommand(COMMON.APPEND_COMPONENTS 값, 글 칸 하나).
+      읽기 확인용으로 getDocumentTitle · getContentText · isEmptyDocumentContent 만 더 부름. 부르기 전: 화면·모형 모두 빈 글 · 같은 에디터(_editors 에서 다시 읽어 같은 객체) · 그 에디터 칸 안에 제목.
+      부른 뒤: 제목/본문 화면 · 모형 모두 시험 글 · 한 곳에만 · 1.5초 뒤 다시 보아 그대로일 때만 됨 — 아니면 그 자리를 적고 바로 멈춤.
+      save·publish·submit·temp·post·upload·delete·destroy·remove·clear·reset·setDocument(Data)·load 가 든 이름은 목록에만 적고 절대 부르지 않음 (NO).
+   ③ 옛 누르기 시험(v1·v2)은 OLD = 0 으로 꺼 둠 (아이패드에서 안 되는 것으로 앎).
    tapfree.py 가 줄여 책갈피 주소로 만든다 (// 주석은 줄 맨 앞에만 · 정규식 안에 공백·따옴표 없음 · 줄을 ( [ 로 시작하지 않음). */
 (async () => {
-const V = 2;
+const V = 3;
+// 옛 누르기 시험 (v1·v2 칸·좌표·터치) — 아이패드에선 안 되는 것으로 앎 · 시험에서만 1
+const OLD = 0;
 const S = m => new Promise(r => setTimeout(r, m));
 const qa = (e, q) => [...e.querySelectorAll(q)];
 const look = d => {
@@ -167,9 +174,19 @@ const fill = async (name, p, ok, s, h, pr) => {
   }
   return '';
 };
-// 모양 적기 (읽기만): 이름 · 종류 · 함수 이름/인자 수 — 함수는 부르지 않고 getter 는 'get' 으로만 · 세 겹 · 6,000자
+// 모양 적기 (읽기만): 이름 · 종류 · 함수 이름/인자 수 — 함수는 부르지 않고 getter 는 'get' 으로만 (값은 명령 표의 글·숫자만)
 const own = (o, k) => { try { return Object.getOwnPropertyDescriptor(o, k); } catch (e) { return null; } };
-const tag = v => { try { return Object.prototype.toString.call(v).slice(8, -1); } catch (e) { return '?'; } };
+const val = (o, k) => { const d = o && (typeof o === 'object' || typeof o === 'function') ? own(o, k) : null; return d && !d.get && !d.set ? d.value : undefined; };
+// Symbol.toStringTag 가 getter 인 객체는 '?' (Object.prototype.toString 이 그 getter 를 부르지 않게)
+const tag = v => {
+  let r = v;
+  for (let i = 0; i < 8 && r; i++) {
+    const d = own(r, Symbol.toStringTag);
+    if (d) { if (d.get || d.set) return '?'; break; }
+    try { r = Object.getPrototypeOf(r); } catch (e) { return '?'; }
+  }
+  try { return Object.prototype.toString.call(v).slice(8, -1); } catch (e) { return '?'; }
+};
 const fnS = f => { const n = own(f, 'name'), l = own(f, 'length'); return 'fn ' + (n && typeof n.value === 'string' ? n.value.slice(0, 30) : '') + '/' + (l && typeof l.value === 'number' ? l.value : '?'); };
 const kind = d => {
   if (!d) return '?';
@@ -181,44 +198,73 @@ const kind = d => {
   const t = tag(v);
   return t === 'Array' ? 'arr' : t === 'Object' ? 'obj' : 'obj ' + t;
 };
-const plainProto = r => { let u = null; try { u = Object.getPrototypeOf(r); } catch (e) {} return u === null || typeof r === 'function' || Array.isArray(r); };
-const emptyProto = f => { const d = own(f, 'prototype'); let n = []; try { n = d && d.value ? Object.getOwnPropertyNames(d.value) : []; } catch (e) {} return n.length <= 1 && (!n.length || n[0] === 'constructor'); };
-const shape = (o, dep, seen, ind) => {
+const names = o => { try { return Object.getOwnPropertyNames(o); } catch (e) { return []; } };
+const DOMT = /Window|Document|Element|Node|Event|Storage|Location/;
+// 기본 prototype (Object · Function · Array) 인가
+const builtin = r => !!own(r, 'isPrototypeOf') || (!!own(r, 'apply') && !!own(r, 'bind')) || (!!own(r, 'splice') && !!own(r, 'push'));
+const protos = o => { const a = []; let r = o; for (let i = 0; i < 3; i++) { try { r = Object.getPrototypeOf(r); } catch (e) { break; } if (!r || builtin(r)) break; a.push(r); } return a; };
+const protoLines = (o, ind, mx) => protos(o).map((r, i) => {
+  const c = val(r, 'constructor'), pk = names(r).filter(k => k !== 'constructor');
+  return ind + '[proto' + (i + 1) + (typeof c === 'function' ? ' ' + fnS(c) : '') + '] ' + pk.slice(0, mx).map(k => k + ':' + kind(own(r, k)).replace(/^fn [^/]*/, 'fn')).join(', ') + (pk.length > mx ? ' … ' + pk.length + '개' : '');
+});
+const emptyProto = f => { const p = val(f, 'prototype'), n = p ? names(p) : []; return n.length <= 1 && (!n.length || n[0] === 'constructor'); };
+const shape = (o, dep, seen, ind, max, mx) => {
   const out = [];
-  let ks = [];
-  try { ks = Object.getOwnPropertyNames(o); } catch (e) { return [ind + '(키 못 읽음)']; }
+  let ks = names(o);
 // 함수의 length·name 과 빈 prototype(constructor 하나뿐) · 배열 length 는 뺌 (배열은 길이 한 줄 + 앞 세 칸)
   if (typeof o === 'function') ks = ks.filter(k => !/^(length|name|arguments|caller)$/.test(k) && !(k === 'prototype' && emptyProto(o)));
   if (Array.isArray(o)) { out.push(ind + '길이 ' + ks.filter(k => /^\d+$/.test(k)).length); ks = ks.filter(k => k !== 'length' && (!/^\d+$/.test(k) || +k < 3)); }
   ks = ks.filter(k => k !== 'constructor');
-  for (const k of ks.slice(0, 40)) {
-    const d = own(o, k), v = d && !d.get && !d.set ? d.value : undefined, t = kind(d);
-    out.push(ind + k + ': ' + t);
-    if (dep < 3 && v && (typeof v === 'object' || typeof v === 'function') && !/Window|Document|Element|Node|Event|Storage|Location/.test(tag(v))) {
+  for (const k of ks.slice(0, mx)) {
+    const d = own(o, k), v = d && !d.get && !d.set ? d.value : undefined;
+    out.push(ind + k + ': ' + kind(d));
+    if (v && (typeof v === 'object' || typeof v === 'function') && !DOMT.test(tag(v))) {
       if (seen.has(v)) out.push(ind + ' (앞에 나옴)');
-      else { seen.add(v); out.push(...shape(v, dep + 1, seen, ind + ' ')); }
+      else if (dep < max) { seen.add(v); out.push(...shape(v, dep + 1, seen, ind + ' ', max, mx)); }
     }
   }
-  if (ks.length > 40) out.push(ind + '… 키 ' + ks.length + '개 중 40개');
-  let r = null;
-  try { r = Object.getPrototypeOf(o); } catch (e) {}
-  if (r && !plainProto(r) && !seen.has(r)) {
-    seen.add(r);
-    let pk = [];
-    try { pk = Object.getOwnPropertyNames(r).filter(k => k !== 'constructor'); } catch (e) {}
-    if (pk.length) out.push(ind + '[proto] ' + pk.slice(0, 40).map(k => k + ':' + kind(own(r, k))).join(', '));
-  }
+  if (ks.length > mx) out.push(ind + '… 키 ' + ks.length + '개 중 ' + mx + '개');
+  if (typeof o === 'object' && !Array.isArray(o)) out.push(...protoLines(o, ind, mx));
   return out;
+};
+const cap = (t, n) => t.length > n ? t.slice(0, n) + '\n…(' + n + '자에서 자름)' : t;
+// 명령 표 (SE.COMMAND.COMMON · IMAGE · OPTION.REGION_TYPE): 상수 표라 글·숫자 값까지 적음 · 함수는 부르지 않음
+const table = (o, dep, ind, out, acc, pre) => {
+  for (const k of names(o).slice(0, 200)) {
+    const d = own(o, k);
+    if (!d) continue;
+    if (d.get || d.set) { out.push(ind + k + ': get'); continue; }
+    const v = d.value;
+    if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') { out.push(ind + k + ' = ' + JSON.stringify(typeof v === 'string' ? v.slice(0, 80) : v)); acc.push([pre + k, v]); }
+    else { out.push(ind + k + ': ' + kind(d)); if (v && typeof v === 'object' && dep < 3) table(v, dep + 1, ind + ' ', out, acc, pre + k + '.'); }
+  }
+};
+// 위 창 → 에디터 창 → 같은 출처 iframe 차례
+const wins = () => {
+  const a = [[window, '위 창'], [W, '에디터 창']];
+  for (const d of [document, D]) for (const f of qa(d, 'iframe,frame')) {
+    try { const w = f.contentWindow; if (w && w.document) a.push([w, 'iframe ' + (f.id || f.name || (typeof f.className === 'string' && f.className.split(' ')[0]) || '-').slice(0, 24)]); } catch (e) {}
+  }
+  return a.filter((x, i) => a.findIndex(y => y[0] === x[0]) === i);
+};
+// 에디터 찾기: SE.launcher._editors · SmartEditor._editors (blogpc001 · 하나뿐이면 그것)
+const findEd = () => {
+  for (const [w, lb] of wins()) for (const g of ['SE', 'SmartEditor']) {
+    const se = val(w, g);
+    for (const [la, path] of [[val(se, 'launcher'), g + '.launcher'], [se, g]]) {
+      const eds = val(la, '_editors');
+      if (!eds || typeof eds !== 'object') continue;
+      const ids = names(eds), id = ids.includes('blogpc001') ? 'blogpc001' : ids.length === 1 ? ids[0] : '';
+      const ed = id ? val(eds, id) : null;
+      if (ed && typeof ed === 'object') return {w, lb, se, la, eds, id, ed, path: path + '._editors.' + id, cmd: val(la, 'COMMAND') || val(se, 'COMMAND'), opt: val(la, 'OPTION') || val(se, 'OPTION'), cont: val(val(la, '_containers'), id)};
+    }
+  }
+  return null;
 };
 const NAMES = ['SE', 'SmartEditor', '__se_editor_jsonp'];
 const dump = () => {
-  const wins = [[window, '위 창'], [W, '에디터 창']];
-  for (const d of [document, D]) for (const f of qa(d, 'iframe,frame')) {
-    try { const w = f.contentWindow; if (w && w.document) wins.push([w, 'iframe ' + (f.id || f.name || (typeof f.className === 'string' && f.className.split(' ')[0]) || '-').slice(0, 24)]); } catch (e) {}
-  }
   const seen = new Set(), out = ['— 모양 (이름·종류만, 부르지 않음) —'];
-  wins.forEach(([w, lb], i) => {
-    if (wins.findIndex(x => x[0] === w) !== i) return;
+  for (const [w, lb] of wins()) {
     let ks = [];
     try { ks = Object.keys(w).filter(k => /^(SE|__se|[Ss]mart[Ee]ditor|se[A-Z_])/.test(k) && !NAMES.includes(k)).slice(0, 6); } catch (e) {}
     for (const k of NAMES.concat(ks)) {
@@ -228,36 +274,109 @@ const dump = () => {
       const v = d.get || d.set ? undefined : d.value;
       if (v && (typeof v === 'object' || typeof v === 'function')) {
         if (seen.has(v)) out.push(' (앞에 나옴)');
-        else { seen.add(v); out.push(...shape(v, 1, seen, ' ')); }
+        else { seen.add(v); out.push(...shape(v, 1, seen, ' ', 3, 40)); }
       }
     }
-  });
+  }
   if (out.length < 2) out.push('없음');
-  const t = out.join('\n');
-  return t.length > 6000 ? t.slice(0, 6000) + '\n…(6,000자에서 자름)' : t;
+  return cap(out.join('\n'), 6000);
+};
+// 에디터 속 (읽기만): 네 겹 · 객체마다 60키 · prototype 세 층 메서드 이름/인자 수 · 9,000자
+const edDump = E => cap(['— 에디터 속 ' + E.path + ' (이름·종류만, 부르지 않음) —', ...protoLines(E.ed, '', 80), ...shape(E.ed, 1, new Set([E.ed]), ' ', 4, 60)].join('\n'), 9000);
+const cmdDump = (E, acc) => {
+  const out = ['— 명령 표 (상수 값까지) —'];
+  for (const [o, p] of [[val(E.cmd, 'COMMON'), 'COMMAND.COMMON'], [val(E.cmd, 'IMAGE'), 'COMMAND.IMAGE'], [val(E.opt, 'REGION_TYPE'), 'OPTION.REGION_TYPE']]) {
+    if (!o || typeof o !== 'object') { out.push(p + ': 없음'); continue; }
+    out.push(p + ':');
+    table(o, 1, ' ', out, p === 'COMMAND.COMMON' ? acc : [], '');
+  }
+  return cap(out.join('\n'), 5000);
+};
+// 부르는 이름: 허용 목록과 정확히 같을 때만 (대소문자 무시) · 금지 낱말이 든 이름은 적기만 하고 절대 부르지 않음
+const NO = /save|publish|submit|temp|autosave|post|upload|delete|destroy|remove|clear|reset|setdocument(?!title)|load/i;
+const TITLE_OK = /^(setTitle|setDocumentTitle)$/i, EXEC_OK = /^(execCommand|executeCommand|execute|exec|runCommand)$/i, READ_OK = /^(getDocumentTitle|getContentText|isEmptyDocumentContent)$/i;
+const methods = ed => {
+  const m = [];
+  for (const [o, at] of [[ed, '자기'], ...protos(ed).map((r, i) => [r, 'proto' + (i + 1)])]) for (const k of names(o)) {
+    if (k === 'constructor' || m.some(x => x.k === k)) continue;
+    const f = val(o, k);
+    if (typeof f === 'function') m.push({k, f, at, n: (own(f, 'length') || {}).value});
+  }
+  return m;
+};
+const pickM = (ms, re) => ms.find(x => re.test(x.k) && !NO.test(x.k));
+const uid = () => 'SE-' + (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
+const para = v => ({id: uid(), nodes: [{id: uid(), value: v, '@ctype': 'textNode'}], '@ctype': 'paragraph'});
+// 부르기 한 번 (실패는 throw) · 돌려준 Promise 는 3초까지 기다림
+const call = async (E, x, args) => {
+  if (val(E.eds, E.id) !== E.ed) throw '에디터가 바뀌었어요 (' + E.id + ') — 부르지 않음';
+  if (NO.test(x.k)) throw '금지 이름 ' + x.k + ' — 부르지 않음';
+  log.push('부름: ' + x.k + '(' + args.map(a => typeof a === 'string' ? JSON.stringify(a.slice(0, 40)) : '{…}').join(', ') + ')');
+  calls.push(x.k);
+  const r = x.f.apply(E.ed, args);
+  if (r && typeof r === 'object' && tag(r) === 'Promise') await Promise.race([r.catch(e => log.push(x.k + ' 거절 ' + String(e).slice(0, 80))), S(3000)]);
+};
+const rd = (E, x) => { if (!x) return null; calls.push(x.k); try { return x.f.call(E.ed); } catch (e) { return '오류'; } };
+const calls = [];
+// 에디터 속 길: 제목 = setDocumentTitle · 본문 = execCommand(COMMON.APPEND_COMPONENTS, 글 한 칸) — 넣은 뒤 화면·모형 모두 보고 1.5초 뒤 다시
+const api = async (E, acc) => {
+  const ms = methods(E.ed), bad = ms.filter(x => NO.test(x.k)).map(x => x.k);
+  log.push('에디터 ' + E.path + ' · 메서드 ' + ms.length + '개 · 부르지 않는 이름 ' + (bad.length ? bad.slice(0, 40).join(',') : '없음'));
+  const mt = pickM(ms, TITLE_OK), mx = pickM(ms, EXEC_OK), rt = pickM(ms, /^getDocumentTitle$/i), rc = pickM(ms, /^getContentText$/i), re = pickM(ms, /^isEmptyDocumentContent$/i);
+  const ap = acc.find(([k, v]) => k === 'APPEND_COMPONENTS' && typeof v === 'string' && !NO.test(v));
+  log.push('제목 길 ' + (mt ? mt.k + '(' + mt.at + '/' + mt.n + ')' : '없음') + ' · 본문 길 ' + (mx && ap ? mx.k + '(' + mx.at + ') + COMMON.APPEND_COMPONENTS="' + ap[1] + '"' : (mx ? mx.k : '실행 함수 없음') + (ap ? '' : ' · APPEND_COMPONENTS 없음')));
+  if (!mt) return '';
+  if (E.cont && /Element/.test(tag(E.cont)) && !E.cont.contains(tP())) throw '에디터 ' + E.id + ' 의 칸 안에 제목이 없어요 — 부르지 않음';
+  const t0 = rd(E, rt), e0 = rd(E, re);
+  log.push('넣기 전 모형: 제목 ' + JSON.stringify(t0) + ' · 본문 빔 ' + e0);
+  if ((rt && t0) || (re && e0 === false) || tT() || bT()) throw '빈 새 글쓰기 화면에서 눌러 주세요 — 쓰던 글은 건드리지 않아요';
+  await call(E, mt, [TITLE]);
+  await wait(() => tT() === nz(TITLE), 2500);
+  await S(1500);
+  const tm = rd(E, rt), tok = tT() === nz(TITLE) && !bT() && cnt('(지울') === 1 && (!rt || tm === TITLE);
+  log.push('제목 뒤: 화면 ' + (tT() === nz(TITLE) ? '맞음' : '다름') + ' · 모형 ' + JSON.stringify(tm) + ' · 나온 곳 ' + (where('(지울') || '없음'));
+  if (!tok) throw '제목: ' + mt.k + ' 를 불렀는데 ' + (where('(지울') || '아무 데도 안 나타남') + (tT() === nz(TITLE) ? ' (모형 ' + JSON.stringify(tm) + ')' : '') + ' — 멈춤 (지운 것 없음)';
+  if (!mx || !ap) return mt.k + '·모형';
+  await call(E, mx, [ap[1], {data: {components: [{id: uid(), layout: 'default', value: [para(L1), para(L2)], '@ctype': 'text'}]}}]);
+  await wait(() => bT().includes(nz(L1)), 2500);
+  await S(1500);
+  const bm = rd(E, rc), bok = bT().includes(nz(L1)) && bT().includes(nz(L2)) && tT() === nz(TITLE) && cnt('줄이에요') === 1 && (!rc || (typeof bm === 'string' && bm.includes(L1) && bm.includes(L2)));
+  log.push('본문 뒤: 화면 ' + (bT().includes(nz(L1)) ? '맞음' : '다름') + ' · 모형 ' + JSON.stringify(typeof bm === 'string' ? bm.slice(0, 80) : bm) + ' · 나온 곳 ' + (where('줄이에요') || '없음'));
+  if (!bok) throw '제목은 됐는데(' + mt.k + ') 본문: ' + mx.k + ' 를 불렀는데 ' + (where('줄이에요') || '아무 데도 안 나타남') + ' — 멈춤 (지운 것 없음)';
+  return [mt.k + '·모형', mx.k + ' ' + ap[1] + '·모형'];
 };
 const WALL = /자동입력|보안문자|보호조치|보호하고|이용이제한|captcha/i;
-let res = '';
+let res = '', ed = '-', shp = '', eds = '', cds = '';
+const acc = [];
 try {
   if (WALL.test(nz(D.body.innerText))) throw '네이버 안내가 보여요 — 아무것도 하지 않았어요';
+  const E = findEd();
+  ed = E ? E.path + ' (' + E.lb + ')' : '못 찾음';
+  try { eds = E ? edDump(E) : '— 에디터 속 — 못 찾음'; } catch (e) { eds = '에디터 속 적기 오류 ' + e; }
+  try { cds = E ? cmdDump(E, acc) : ''; } catch (e) { cds = '명령 표 적기 오류 ' + e; }
   if (qa(D, '.se-popup').some(x => x.offsetParent !== null)) throw '에디터 안내 창(이어 쓰기 등)을 먼저 닫고 다시 눌러 주세요';
   if (!tP()) throw '제목 칸을 못 찾았어요';
   if (tT() || bT()) throw '빈 새 글쓰기 화면에서 눌러 주세요 — 쓰던 글은 건드리지 않아요';
-  note('제목 넣는 중 — 손대지 마세요');
-  log.push('제목 칸: ' + desc(comp(tP())) + ' · 겨눌 곳 ' + desc(aimEl(tP())));
-  const a = await fill('제목', tP, () => tT() === nz(TITLE) && !bT(), TITLE, '', '(지울');
-  if (!a) throw picked ? '제목이 어느 길로도 안 들어갔어요 (이 기기는 손으로 눌러야 해요)' : '제목 칸을 고르지 못했어요 (칸·좌표·터치 모두) — 아무것도 넣지 않았어요';
-  note('본문 넣는 중 — 손대지 마세요');
-  const b = await fill('본문', () => bPs().find(p => !real(p)) || bPs().pop(), () => bT().includes(nz(L1)) && tT() === nz(TITLE), L1 + '\n' + L2, '<p>' + L1 + '</p><p>' + L2 + '</p>', '줄이에요');
-  if (!b) throw '제목은 됐는데(' + a + ') 본문이 어느 길로도 안 들어갔어요';
-  res = '✓ 제목(' + a + ') · 본문(' + b + ') 모두 손 없이 들어갔어요';
+  note('에디터 속 길로 넣는 중 — 손대지 마세요');
+  const r = E ? await api(E, acc) : '';
+  if (Array.isArray(r)) res = '✓ 제목(' + r[0] + ') · 본문(' + r[1] + ') 모두 손 없이 들어갔어요';
+  else if (r) res = '✗ 제목은 됐는데(' + r + ') 본문 길(실행 함수 + COMMON.APPEND_COMPONENTS)이 없어요';
+  else if (OLD) {
+// 옛 누르기 시험 (v1·v2 — 아이패드에선 안 됨 · OLD 가 1일 때만)
+    note('제목 넣는 중 — 손대지 마세요');
+    log.push('제목 칸: ' + desc(comp(tP())) + ' · 겨눌 곳 ' + desc(aimEl(tP())));
+    const a = await fill('제목', tP, () => tT() === nz(TITLE) && !bT(), TITLE, '', '(지울');
+    if (!a) throw picked ? '제목이 어느 길로도 안 들어갔어요 (이 기기는 손으로 눌러야 해요)' : '제목 칸을 고르지 못했어요 (칸·좌표·터치 모두) — 아무것도 넣지 않았어요';
+    note('본문 넣는 중 — 손대지 마세요');
+    const b = await fill('본문', () => bPs().find(p => !real(p)) || bPs().pop(), () => bT().includes(nz(L1)) && tT() === nz(TITLE), L1 + '\n' + L2, '<p>' + L1 + '</p><p>' + L2 + '</p>', '줄이에요');
+    if (!b) throw '제목은 됐는데(' + a + ') 본문이 어느 길로도 안 들어갔어요';
+    res = '✓ 제목(' + a + ') · 본문(' + b + ') 모두 손 없이 들어갔어요';
+  } else res = '○ 아무것도 부르거나 넣지 않았어요 — 에디터 속 허용 이름(setDocumentTitle·setTitle)이 없어 모양만 적었어요';
 } catch (e) { res = '✗ ' + (typeof e === 'string' ? e : '오류 ' + e); }
-let shp = '';
 try { shp = dump(); } catch (e) { shp = '모양 적기 오류 ' + e; }
 const ua = navigator.userAgent, dev = /iPad|Macintosh/.test(ua) && 'ontouchend' in document ? 'iPad' : /iPhone/.test(ua) ? 'iPhone' : /Android/.test(ua) ? 'Android' : 'PC';
-const gl = Object.keys(W).filter(k => /^(se[A-Z_]|SE|__se|smart|Smart|editor|Editor)/.test(k)).slice(0, 12).join(',');
 const fr = W === window ? '같은 창' : '프레임 안(' + ((W.frameElement && (W.frameElement.id || W.frameElement.name)) || '-') + ')';
-const diag = [res, 'v' + V + ' · ' + dev + ' · ' + D.location.pathname + ' · 에디터 ' + fr + ' · 편집 칸 ' + (host() ? '있음' : '없음') + ' · 에디터 iframe ' + qa(D, 'iframe').length + ' · 누른 손 ' + UA0 + ' · 전역 ' + (gl || '-'), ...log, shp].join('\n');
+const diag = [res, 'v' + V + ' · ' + dev + ' · ' + D.location.pathname + ' · 에디터 ' + fr + ' · ' + ed + ' · 부른 것 ' + (calls.length ? calls.join(',') : '없음') + ' · 옛 누르기 ' + (OLD ? '켬' : '끔') + ' · 누른 손 ' + UA0, ...log, eds, cds, shp].filter(x => x).join('\n');
 W.__tapfreeReport = diag;
 say(res + ' — 발행·저장은 누르지 않았어요. 이 글은 지워 주세요 · v' + V);
 cp.style.display = 'block';

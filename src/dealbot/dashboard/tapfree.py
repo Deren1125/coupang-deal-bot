@@ -3,6 +3,9 @@
 static/tapfree.js 를 꾸미기와 같은 식으로 줄여(kkumi.minify · encode_short) "javascript:" 주소로 만든다. 시험판이라 하루치 한 번에(autopub)·꾸미기는 그대로.
   - v2 (12/22 아이패드 v1 진단 뒤): 전역 SE·SmartEditor·__se_editor_jsonp 모양(이름·종류만) 적기 · 제목 진짜 가운데 좌표로 칸 → elementFromPoint → 터치 차례로 겨누고
     고름 신호가 있을 때만 넣기 · 제목 아닌 곳에 들어가면 그 자리를 적고 바로 멈춤.
+  - v3 (12/22 아이패드 v2 진단 — 화면 신호로는 제목을 못 고름): 에디터 객체 SE.launcher._editors.blogpc001 을 읽기만으로 적고(네 겹 · prototype 메서드 · 명령 표 값),
+    이름이 정확히 같을 때만 에디터 속 길 — 제목 setDocumentTitle · 본문 execCommand(COMMON.APPEND_COMPONENTS, 글 칸 하나). 공개 SE ONE 2.21.0 을 모의 환경에 띄워
+    두 길 모두 화면·모형에 들어가는 것을 확인함 (tests/test_dash_tapfree.py 진짜 에디터 시험 — TAPFREE_SE1_CACHE 가 있을 때만). 옛 누르기 시험은 꺼 둠 (OLD = 0).
   - 빈 새 글쓰기 화면에서 시험 제목 한 줄 · 본문 두 줄만 넣어 보고 어느 길로 들어갔는지 적고 멈춤 (발행·저장 단추 없음 · 바깥 요청 없음 · 원격 코드 없음).
   - 대시보드 단축어 화면(/dashboard/shortcut/) '탭 없이 넣기 시험' 칸이 view() 를 받아 '코드 복사'.
   - 시험이 통과하면(✓ 제목·본문) 그 길을 하루치 한 번에 pre() 의 손 기다리기 앞에 넣는다 — 그때도 안 되면 지금처럼 주인 손 (다음 커밋 · 주인 확인 뒤).
@@ -19,9 +22,9 @@ from typing import Any
 from dealbot.dashboard import kkumi
 
 SRC = Path(__file__).resolve().parent / "static" / "tapfree.js"
-LEN_MAX = 24_000  # 시험판은 작게 (v1 약 9KB · v2 모양 적기·겨누기로 약 19KB — 하루치 50KB 와 견주면 작음)
+LEN_MAX = 32_000  # 시험판은 작게 (v1 약 9KB · v2 약 19KB · v3 에디터 속 적기·길로 약 29KB — 하루치 50KB 와 견주면 작음)
 STEPS = (
-    "아래 '시험 코드 복사'를 눌러요. (v1 책갈피가 있으면 새 코드로 바꿔야 해요 — 판 번호가 바뀌었어요)",
+    "아래 '시험 코드 복사'를 눌러요. (v2 책갈피가 있으면 새 코드로 바꿔야 해요 — 판 번호가 v3 으로 바뀌었어요)",
     "사파리 공유 단추 → '책갈피 추가' → 이름 '탭 없이 시험'으로 저장 → 책갈피 '편집'에서 주소 칸을 모두 지우고 복사한 코드를 붙여 넣어 저장해요.",
     "블로그 PC 글쓰기 화면(blog.naver.com/GoBlogWrite.naver)을 새로 열어요. '작성 중인 글' 창이 뜨면 '취소'로 닫아요. 제목 칸·본문은 누르지 말아요.",
     "책갈피 '탭 없이 시험'을 한 번 눌러요 → 15~40초 동안 손대지 말아요 → 화면 아래 줄에 ✓ 또는 ✗ 가 떠요.",
