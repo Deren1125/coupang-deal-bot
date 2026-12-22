@@ -238,6 +238,28 @@
     return card;
   }
 
+  // 12/22 시험판 (주인 '글마다 제목 칸·본문을 누르지 않게'): 탭 없이 넣기 시험 책갈피 — 빈 새 글에 시험 글만 넣고 멈춤 (발행·저장 없음)
+  function renderTapfreeCard(tf) {
+    const card = el('section', 's-card');
+    const head = el('div', 's-head');
+    head.appendChild(el('h2', '', '6. (시험) 탭 없이 제목·본문 넣기'));
+    if (tf) head.appendChild(el('span', 's-badge', 'v' + tf.version + ' · 시험'));
+    card.appendChild(head);
+    card.appendChild(el('p', 's-sub', '아이패드에서 글마다 제목 칸·본문을 누르지 않아도 되는지 한 번만 시험해요. 빈 새 글쓰기 화면에 시험 글을 넣어 보고 결과만 적어요 — 발행·저장은 하지 않아요. 하루치 한 번에는 그대로예요.'));
+    if (!tf) return card;
+    const row = el('div', 's-row');
+    const cp = el('button', 's-btn pri', '시험 코드 복사');
+    cp.type = 'button';
+    cp.addEventListener('click', () => copyText(tf.code, '탭 없이 넣기 시험 코드를 복사했어요'));
+    row.appendChild(cp);
+    card.appendChild(row);
+    card.appendChild(el('p', 's-meta', '판 v' + tf.version + ' · 크기 ' + (tf.len / 1024).toFixed(1) + ' KB · 검증 ' + tf.sha256));
+    const ol = el('ol', 's-steps');
+    for (const s of (tf.steps || [])) ol.appendChild(el('li', '', s));
+    card.appendChild(ol);
+    return card;
+  }
+
   function render() {
     if (!MAIN || !DATA) return;
     MAIN.replaceChildren(
@@ -245,7 +267,8 @@
       renderShortcutCard(DATA.bundle, DATA.bundle_error),
       renderGalaxyCard(DATA.userscript, DATA.bundle_error),
       renderSnapshotsCard(DATA.snapshots),
-      renderChromeCard(DATA.bundle)
+      renderChromeCard(DATA.bundle),
+      renderTapfreeCard(DATA.tapfree)
     );
   }
 

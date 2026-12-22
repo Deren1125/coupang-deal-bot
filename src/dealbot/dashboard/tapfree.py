@@ -1,0 +1,46 @@
+"""'탭 없이 넣기 시험' 책갈피 (주인 12/22 — 하루치 한 번에서 글마다 제목 칸·본문을 손으로 누르는 일을 없앨 수 있는지 한 번 시험).
+
+static/tapfree.js 를 꾸미기와 같은 식으로 줄여(kkumi.minify · encode_short) "javascript:" 주소로 만든다. 시험판이라 하루치 한 번에(autopub)·꾸미기는 그대로.
+  - 빈 새 글쓰기 화면에서 시험 제목 한 줄 · 본문 두 줄만 넣어 보고 어느 길로 들어갔는지 적고 멈춤 (발행·저장 단추 없음 · 바깥 요청 없음 · 원격 코드 없음).
+  - 대시보드 단축어 화면(/dashboard/shortcut/) '탭 없이 넣기 시험' 칸이 view() 를 받아 '코드 복사'.
+  - 시험이 통과하면(✓ 제목·본문) 그 길을 하루치 한 번에 pre() 의 손 기다리기 앞에 넣는다 — 그때도 안 되면 지금처럼 주인 손 (다음 커밋 · 주인 확인 뒤).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
+
+from dealbot.dashboard import kkumi
+
+SRC = Path(__file__).resolve().parent / "static" / "tapfree.js"
+LEN_MAX = 12_000  # 시험판은 작게 (사파리 책갈피 · 하루치 50KB 와 견주면 아주 작음)
+STEPS = (
+    "아래 '시험 코드 복사'를 눌러요.",
+    "사파리 공유 단추 → '책갈피 추가' → 이름 '탭 없이 시험'으로 저장 → 책갈피 '편집'에서 주소 칸을 모두 지우고 복사한 코드를 붙여 넣어 저장해요.",
+    "블로그 PC 글쓰기 화면(blog.naver.com/GoBlogWrite.naver)을 새로 열어요. '작성 중인 글' 창이 뜨면 '취소'로 닫아요. 제목 칸·본문은 누르지 말아요.",
+    "책갈피 '탭 없이 시험'을 한 번 눌러요 → 15~40초 동안 손대지 말아요 → 화면 아래 줄에 ✓ 또는 ✗ 가 떠요.",
+    "'진단 복사'를 눌러 Claude 대화창에 붙여 주세요. 시험 글은 발행·저장하지 않아요 — 글쓰기 창을 닫고 '임시저장' 목록에 시험 글이 남았으면 지워 주세요.",
+)
+
+
+@lru_cache(maxsize=1)
+def bookmarklet() -> str:
+    code = "javascript:" + kkumi.encode_short(kkumi.minify(SRC.read_text(encoding="utf-8"), let=True))
+    if len(code) > LEN_MAX:
+        raise ValueError(f"탭 없이 넣기 시험 책갈피가 너무 길어요 ({len(code)})")
+    return code
+
+
+@lru_cache(maxsize=1)
+def version() -> int:
+    m = re.search(r"^const V = (\d+);", SRC.read_text(encoding="utf-8"), re.M)
+    return int(m.group(1)) if m else 0
+
+
+def view() -> dict[str, Any]:
+    code = bookmarklet()
+    return {"code": code, "len": len(code), "version": version(), "sha256": hashlib.sha256(code.encode("utf-8")).hexdigest()[:12], "steps": list(STEPS)}

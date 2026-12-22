@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from dealbot.dashboard import autopub, cmtcap, kkumi, one, seoi, statscap
+from dealbot.dashboard import autopub, cmtcap, kkumi, one, seoi, statscap, tapfree
 from dealbot.dashboard.actions import RateWindow
 
 log = logging.getLogger(__name__)
@@ -1091,6 +1091,7 @@ class Shortcut:
             "userscript": us,
             "bundle_error": bundle_error,
             "snapshots": snaps,
+            "tapfree": tapfree.view(),  # 12/22 시험판 — 탭 없이 제목·본문 넣기 (발행·저장 없음)
         }
 
     async def root(self, query: dict[str, str]) -> Any:
