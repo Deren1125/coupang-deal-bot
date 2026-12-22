@@ -355,7 +355,7 @@ async function unstop(k) {
 }
 const seoiRow = (k, sv, v) => el('div', {class: 'it mi', 'data-id': 'seoi:' + k}, el('span', {class: 'cb', style: 'opacity:.35'}),
   el('div', {class: 'grow'}, el('span', {class: 't'}, sv.line), el('span', {class: 's'}, v.how), el('div', {class: 'bt'},
-    sv.rest ? el('button', {class: 'sm', type: 'button', onclick: () => unstop(k)}, '쉼 풀기') : null,
+    sv.rest || sv.gfull ? el('button', {class: 'sm', type: 'button', onclick: () => unstop(k)}, '쉼 풀기') : null,
     v.feed ? el('a', {class: 'sm', href: sf(v.feed), target: '_blank', rel: 'noopener noreferrer'}, '이웃새글 열기 ↗') : null, el('a', {class: 'sm', href: '#/connect'}, '책갈피 설치'))));
 const apRow = (k, t) => el('div', {class: 'it mi', 'data-id': 'autopub:' + k}, el('span', {class: 'cb', style: 'opacity:.35'}),
   el('div', {class: 'grow'}, el('span', {class: 't'}, t), el('div', {class: 'bt'}, el('a', {class: 'sm', href: '#/connect'}, '책갈피 설치'))));

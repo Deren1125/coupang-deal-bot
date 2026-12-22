@@ -167,7 +167,7 @@ async def test_api_comments_capture(bot: DealBot) -> None:
 def test_one_bookmarklet_holds_the_comment_hop_with_the_stats_key() -> None:
     db = FakeDb()
     js = unquote(one.view(db, DASH)["code"][len("javascript:"):])
-    assert f"U='{DASH}{cmtcap.PATH}',K='{statscap.key(db)}'" in js and one.version() == 6
+    assert f"U='{DASH}{cmtcap.PATH}',K='{statscap.key(db)}'" in js and one.version() == 7
     assert js.index("__sbc1") < js.index("U='" + DASH + seoi.PATH)  # 댓글이 이웃 관리 앞
 
 

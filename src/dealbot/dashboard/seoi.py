@@ -13,7 +13,7 @@ act(): a=add(서이추 한 단계) · a=visit(이웃 글 — 제목·본문 → 
   같은 대상(블로그 아이디 · 글 주소)을 10분 안에 다시 누르면 이어 하기 (서이추 ①→② 두 번 누름 · 댓글 칸이 안 열려 다시) — 다시 세지 않고 초안도 그대로
   (이어 하기는 본문·읽은 시간을 다시 보지 않음 — 댓글 단추가 본문 없는 댓글 화면으로 옮겨 가도 거기서 그 초안을 넣게).
   글 화면은 연 지 20초(가운데까지 내려 봤으면 8초) 뒤부터 (책갈피도 보고 여기서도 봄).
-kv: "seoi:day:<날 KST>" = {add: {블로그: n}, visit: {블로그: n}, stop: {add|visit: [블로그]}} (30일) · "seoi:pace:<add|visit>" = {next, recent, tickets} ·
+kv: "seoi:day:<날 KST>" = {add: {블로그: n}, visit: {블로그: n}, stop: {add|visit: [블로그]}, gfull: [블로그] (12/22 이웃 그룹 다 꽉 참 — 그날 서이추 뺌)} (30일) · "seoi:pace:<add|visit>" = {next, recent, tickets} ·
   "seoi:cool" = {add|visit: {블로그: {until, at}}} (11/18 — 네이버 한도·제한 안내 뒤 24시간 · a=stop w=add|visit · 그동안 그 종류는 차례·허락 모두 없음) ·
   "seoi:recent:<블로그>" = 최근 초안 12개 (비슷한 댓글 막기). 남의 글 본문은 저장·기록하지 않는다 (기록엔 글 주소 해시·글자 수뿐).
 댓글 초안: 서버 claude CLI (llm_json.JsonAsker — 한줄평과 같은 길). 올라가는 글이라 주인 11/14 '글 쓰는 AI 는 Opus 5.5 가 최대 · Fable 은 안 씀':
@@ -145,12 +145,13 @@ STEPS = (
 )
 HOW = f"이웃새글에서 글을 열어 읽고 책갈피 '이웃 관리' → 공감 + 댓글 초안 (등록은 직접) · 사이는 {GAP['visit'][0]}~{GAP['visit'][1]}초쯤"
 HOW_AUTO = "자동: '이웃새글 열기' 화면에서 책갈피 '이웃 관리' → 시작 · 탭 켜 두기"
-NEW = "'이웃 관리' 책갈피가 바뀌었어요 (v{v} · 서이추·들르기 자동) — 연결 탭에서 코드를 다시 복사해 깔아 주세요"
+NEW = "'이웃 관리'·'한 번에' 책갈피가 바뀌었어요 (v{v} · 서이추·들르기 자동) — 연결 탭에서 코드를 다시 복사해 깔아 주세요"  # 12/22: '한 번에'도 같은 판 번호를 실어 보냄
 FEED_URL = "https://m.blog.naver.com/FeedList.naver"  # 이웃새글 (주인 브라우저에서 엶 — 서버는 열지 않음)
 
 _BLOG_ID = re.compile(r"[a-z0-9_-]{3,30}")
 _POST_URL = re.compile(r"https://blog\.naver\.com/([a-z0-9_-]{3,30})/(\d{6,20})")
 # 네이버 내 이웃 그룹 500명 초과 안내 — 한도·제한 아님 (주인 12/04)
+GFULL_TEXT = "이웃 그룹이 꽉 찼어요 — 블로그 관리 › 이웃 관리에서 새 그룹을 하나 만들어 주세요"  # 12/22 (만든 뒤 할 일 칸 '쉼 풀기')
 GRP_RE = re.compile(r"선택\s*그룹의?\s*이웃수?가?\s*초과|다른\s*그룹을?\s*선택|그룹의?\s*이웃수?가?\s*초과")
 # 공감·댓글을 권하지 않는 글 (부고·투병·사과문) — Blog-Auto neighbor_engage.SAD_RE 와 같게
 SAD_RE = re.compile(r"부고|별세|명복|빈소|장례|발인|투병|소천|영면|사과\s*드립니다|사과문")
@@ -371,6 +372,8 @@ def _counts(db: Any, day: str) -> dict[str, Any]:
     out["stop"] = {kind: [b for b in (st.get(kind) or []) if b in NAMES] for kind in KINDS}
     tr = v.get("tried") if isinstance(v.get("tried"), list) else []
     out["tried"] = [x for x in tr if isinstance(x, str)][-TRIED_MAX:]  # 자동이 오늘 해 본 것 ('블로그:아이디' · '블로그:아이디/글 번호')
+    gf = v.get("gfull") if isinstance(v.get("gfull"), list) else []
+    out["gfull"] = [b for b in gf if b in NAMES]  # 12/22 — 이웃 그룹이 하나뿐·다 꽉 참 (그날 그 블로그 서이추를 빼 둠 · 한도 쉼 아님)
     return out
 
 
@@ -388,11 +391,13 @@ def today(db: Any, now: float, tz: ZoneInfo, *, rows: Any = None, done: Any = No
         stop = [w for w, kind in (("서이추", "add"), ("들르기", "visit")) if b in c["stop"][kind] and b not in cl[kind]]
         cools = [cool_text(kind, b) for kind in KINDS if b in cl[kind]]  # 11/18 — 한도 안내 24시간 (할 일 칸·연결 탭에 그대로)
         warn += cools
-        by[b] = {"name": name, "add": c["add"][b], "add_cap": cap, "visit": c["visit"][b],
+        gfull = b in c["gfull"]
+        by[b] = {"name": name, "add": c["add"][b], "add_cap": cap, "visit": c["visit"][b], "gfull": gfull,
                  "cool": {kind: datetime.fromtimestamp(cl[kind][b], tz).strftime("%m/%d %H:%M") for kind in KINDS if b in cl[kind]},
                  "rest": bool(stop or cools),
                  "line": f"오늘 이웃 들르기 {c['visit'][b]} (세 블로그 합쳐 {total}/{VISIT_DAY_CAP}) · 서이추 {c['add'][b]}/{cap}"
-                         + (f" · 네이버 제한 안내로 오늘 {'·'.join(stop)} 쉼" if stop else "") + "".join(f" · {t}" for t in cools)}
+                         + (f" · 네이버 제한 안내로 오늘 {'·'.join(stop)} 쉼" if stop else "") + "".join(f" · {t}" for t in cools)
+                         + (f" · {GFULL_TEXT} (만든 뒤 '쉼 풀기' · 오늘 서이추 뺌)" if gfull else "")}
         by[b]["res"] = res[b]  # 오늘 자동 결과 표 (주인 11/15 — static/seoires.js)
         if rows is not None:
             a, v = _left(c, b, rows, done or (), held=held, cap=cap)
@@ -633,7 +638,8 @@ def queue(db: Any, blog: str, *, now: float, tz: ZoneInfo, rows: Any, done: Any,
             raise CaptureError(429, "cool", " · ".join(cools))
         raise CaptureError(429, "stopped", f"오늘은 네이버가 제한 안내를 보여서 {name} 서이추·들르기를 쉬어요 — 내일 다시")
     adds, visits = _left(c, blog, rows if fresh else [], done or (), held=held, cap=cap)
-    if no_add:
+    gfull = blog in c["gfull"]  # 12/22 — 이웃 그룹이 다 꽉 참: 오늘 서이추는 빼고 들르기만 (한도 쉼이 아니라 쉬는 글·429 없음)
+    if no_add or gfull:
         adds = []
     nxt: dict[str, str] | None = None
     if adds and visits:
@@ -650,17 +656,21 @@ def queue(db: Any, blog: str, *, now: float, tz: ZoneInfo, rows: Any, done: Any,
         text = f"오늘 할 일 목록이 아직 없어요 — {name} 자동은 목록이 온 뒤에 (아침 7시쯤)"
     else:
         text = f"오늘 {name} 자동으로 할 것은 다 했어요 (서이추 {c['add'][blog]}/{cap} · 들르기 {c['visit'][blog]})"
+    if gfull:
+        text = f"{GFULL_TEXT} ({name} 오늘 서이추는 건너뜀 · 네이버 제한 아님) · " + text
     if cools and not nxt:  # 쉬는 것 말고는 할 것이 없음 → 칸도 띄우지 않고 그 글만 (다시 눌러도 신청은 하지 않음)
         raise CaptureError(429, "cool", " · ".join(cools))
     if cools:
         text = " · ".join(cools) + " · " + text
     return {"ok": True, "blog": blog, "name": name, "next": nxt, "wait": wait if nxt else 0, "add": len(adds), "visit": len(visits),
-            "min": _minutes(n, len(adds)), "text": text}
+            "min": _minutes(n, len(adds)), "text": text, **({"gfull": True} if gfull else {})}
 
 
 def finish(db: Any, blog: str, kind: str, target: str, no: str, result: str, *, now: float, tz: ZoneInfo, rows: Any, day: str | None,
-           rng: Any = random, like: str | None = None, cmt: str | None = None, grp: Any = None, gfull: Any = None) -> dict[str, Any]:
-    """자동이 한 명·한 편을 끝냄 (a=done). 서이추 ok·skip = 오늘 할 일 줄 체크 + 블로그 프로그램에 '신청했어요'(nb_requested — 손으로 체크할 때와 같은 길) ·
+           rng: Any = random, like: str | None = None, cmt: str | None = None, grp: Any = None, gfull: Any = None,
+           gall: bool = False) -> dict[str, Any]:
+    """12/22: gall(ga=1 — 그룹이 하나뿐이거나 다 꽉 참)이면 그날 그 블로그 서이추를 빼 둠 (한도 쉼 아님 · '쉼 풀기'로 풂).
+    자동이 한 명·한 편을 끝냄 (a=done). 서이추 ok·skip = 오늘 할 일 줄 체크 + 블로그 프로그램에 '신청했어요'(nb_requested — 손으로 체크할 때와 같은 길) ·
     skip·grp 은 센 것을 되돌림 (grp = 내 이웃 그룹 500명 초과, 줄은 체크하지 않음) · 무엇이든 오늘은 다시 주지 않게 적음."""
     key = f"{blog}:{target}" + (f"/{no}" if kind == "visit" else "")
     d = _day(now, tz)
@@ -672,6 +682,12 @@ def finish(db: Any, blog: str, kind: str, target: str, no: str, result: str, *, 
         record(db, blog, kind, target, no, result, like, cmt, now=now, tz=tz, grp=grp, gfull=gfull)
     except Exception as e:  # noqa: BLE001
         log.warning("seoi auto: 결과 적기 실패 %s", type(e).__name__)
+    if kind == "add" and result == "grp" and gall:
+        c = _counts(db, d)
+        if blog not in c["gfull"]:
+            c["gfull"] = [*c["gfull"], blog]
+            _put(db, f"seoi:day:{d}", c)
+            log.info("seoi auto: 이웃 그룹 다 꽉 참 — 오늘 %s 서이추 뺌 (한도 쉼 아님)", blog)
     ticked = False
     if result != "ok" and not (kind == "add" and result in ("skip", "grp") and refund(db, blog, target, now=now, tz=tz, rng=rng)):
         # 세지 않고 끝난 것(세기 전에 건너뜀·화면이 달라 못 함)도 화면은 열어 봤으니 다음까지 조금은 쉼 — 이미 더 긴 간격이 있으면 그대로
@@ -713,6 +729,10 @@ def resume(db: Any, blog: str, *, now: float, tz: ZoneInfo) -> list[str]:
             c["stop"][kind] = [b for b in c["stop"][kind] if b != blog]
             day_chg = True
             cleared.append(label)
+    if blog in c["gfull"]:  # 12/22 — 새 그룹을 만든 뒤 그날 다시
+        c["gfull"] = [b for b in c["gfull"] if b != blog]
+        day_chg = True
+        cleared.append("그룹 꽉 참")
     if day_chg:
         _put(db, f"seoi:day:{day}", c)
     v = _json(db, KV_COOL)
@@ -871,7 +891,7 @@ async def act(db: Any, form: dict[str, str], *, tz: ZoneInfo, now: float | None 
         if kind not in KINDS or result not in RESULTS or not _BLOG_ID.fullmatch(target) or (kind == "visit" and not re.fullmatch(r"\d{6,20}", no)):
             raise CaptureError(400, "bad", "모르는 요청이에요")
         return finish(db, blog, kind, target, no, result, now=now, tz=tz, rows=rows, day=day, rng=rng, like=form.get("l"), cmt=form.get("c"),
-                      grp=form.get("g"), gfull=form.get("gf"))
+                      grp=form.get("g"), gfull=form.get("gf"), gall=str(form.get("ga") or "") == "1")
     if a == "add":
         blog = _blog(form)
         target = str(form.get("t") or "").strip().lower()

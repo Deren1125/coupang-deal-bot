@@ -3,7 +3,7 @@
 '통계 보내기'(statscap.js)와 '이웃 관리'(seoi.js) 두 책갈피를 하나로 묶는다 — 두 파일의 코드를 다시 쓰지 않고 껍데기(static/one.js) 안에 통째로 넣는다:
   one.js 의 '@@STAT@@'; 자리 ← 줄인 statday.js (주소·열쇠는 통계 것 · 11/25 v4: 지난 7일 + 오늘 · 조회수 순위 주간·월간 · 11/18 v3: 옛 statscap.js 대신 세 화면 — 조회수 순위·유입분석·검색 유입 + 블로그 이름)
   one.js 의 '@@SEOI@@'; 자리 ← 줄인 seoi.js (주소·열쇠·블로그 표는 이웃 관리 것) + 아래 PATCHES 네 군데 (사람이 누를 것을 없애는 것만):
-    ① 블로그 고르기 창을 띄우지 않음 ② 한 명·한 편이 끝날 때마다 껍데기에 알림 ③ [시작]·[멈춤]을 숨기고 바로 돌고 끝나면 껍데기에 알림
+    ① 블로그 고르기 창을 띄우지 않음 (12/22 v7: 대신 같은 출처에서 내 블로그를 찾아봄 — one.js ONE.mine · 우리 블로그 표 안만 · 못 찾으면 내블로그 화면으로 옮기고 '한 번 더') ② 한 명·한 편이 끝날 때마다 껍데기에 알림 ③ [시작]·[멈춤]을 숨기고 바로 돌고 끝나면 껍데기에 알림
     ④ 화면이 무엇이든 자동으로 (한 단계 모드 없음 — 한 단계는 마지막 단추를 주인이 눌러야 하므로)
   one.js 의 '@@CMT@@'; 자리 ← 줄인 cmtcap.js (11/27 v5 독자 댓글 — 이웃새글 화면에서 이웃 관리 앞 · 하루 한 번 · 주소는 통계 주소의 옆 길
     /dashboard/api/comments_capture · 열쇠는 통계 것 · cmtcap.py · 11/27 v6 같은 POST 에 블로그 AI 브리핑 인용 수 qn·qt·qg)
@@ -31,13 +31,20 @@ LEN_MAX = 47000  # (11/18 v3: 통계 자리가 statday.js 라 약 30KB) · 통�
 # seoi.js 의 옛 줄 → 한 번에 책갈피 안에서만 바뀌는 줄 (줄 통째로 · 딱 한 번씩 나와야 함)
 PATCHES: tuple[tuple[str, str], ...] = (
     ("  if (!BL.some(x => x[1] === b)) b = await choose();\n",
-     "  if (!BL.some(x => x[1] === b)) { A('어느 블로그 계정인지 못 알아봤어요 — 네이버에 로그인한 뒤 내 블로그 화면에서 눌러 주세요'); return {b: ''}; }\n"),
+     "  if (!BL.some(x => x[1] === b)) { const m = await ONE.mine(ours, MYL), h = BL.find(x => x[0] === m); if (!h) { if (!P.id && !out()) ONE.go = ONE.to; "
+     "A('어느 블로그 계정인지 못 알아봤어요 — 네이버에 로그인한 뒤 내 블로그 화면에서 눌러 주세요'); return {b: ''}; } b = h[1]; }\n"),
     ("        say(said);\n",
      "        say(said);\n        ONE.item(cur, res, said);\n"),
     ("  say('시작을 누르면 차례로 해요 · 멈춘 뒤 멈춤을 한 번 더 누르면 닫혀요');\n  await new Promise(r => { end = r; });\n",
-     "  b1.style.display = b1.nextSibling.style.display = 'none';\n  await run();\n  ONE.end(q, ln.textContent);\n"),
+     "  b1.style.display = b1.nextSibling.style.display = 'none';\n  await run();\n  ONE.end(q, ln.textContent, (BL.find(x => x[1] === fx) || [])[0]);\n"),
     ("if (FM || radios().length) await form();\nelse if (!P.id || ours(P.id)) await auto();\nelse if (P.no && !H.get('bmmsg')) await visit();\nelse await blogpage();\n",
      "await auto();\n"),
+)
+# 12/22 v7: 이 책갈피 안에서는 부르지 않는 seoi.js 덩어리를 뺌 (길이 — 내 블로그 찾기·통계 화면 링크 자리) · (시작 줄, 다음 덩어리 시작 줄) 사이를 지움 ·
+# ①번 한 단계(블로그 화면 → 이웃추가)는 PATCHES ④ 로 안 부르고, 고르기 창(choose)은 PATCHES ① 로 안 부름. 줄이 사라지면 ValueError.
+CUTS: tuple[tuple[str, str], ...] = (
+    ("const choose = () => new Promise(done => {\n", "// 어느 블로그로 하는지."),
+    ("// ---------------------------------------------------------------- ① 블로그 화면 → 이웃추가\n", "// ---------------------------------------------------------------- ③ 이웃 글"),
 )
 STEPS = (
     "아래 '코드 복사'를 눌러요.",
@@ -54,7 +61,11 @@ STEPS = (
     f"한 시간 {seoi.HOUR_CAP}개, 하루 서이추 블로그마다 @cap@개·들르기 합쳐 {seoi.VISIT_DAY_CAP}개).",
     "네이버가 한도·제한 안내·자동입력 방지·로그인 화면을 보이면 바로 멈춰요 (돌아가지 않아요) — 한도 안내면 그 블로그의 서이추(또는 들르기)는 24시간 쉬고, "
     "그동안 다시 눌러도 그것은 하지 않아요 ('오늘은 이웃 신청 한도 — 내일 다시'). 요약의 '폰에서 직접'에 남은 것만 폰에서 하면 돼요. "
-    "블로그 계정이 여럿이면 계정마다 로그인해서 같은 식으로.",
+    "블로그 계정이 여럿이면 계정마다 로그인해서 같은 식으로. "
+    "'이웃 그룹이 꽉 찼다'는 안내는 한도가 아니에요 — 다른 그룹이 있으면 그 그룹으로 한 번 더, 다 차 있으면 그날 서이추만 빼요 "
+    "(블로그 관리 › 이웃 관리에서 새 그룹을 만든 뒤 할 일 칸 '쉼 풀기').",
+    "어느 블로그인지 화면에 안 보이면 같은 네이버 블로그 주소 안에서 내 블로그를 찾아봐요 (우리 블로그만) — 못 찾으면 내 블로그 화면으로 옮기니 거기서 한 번 더. "
+    "끝 칸에 '통계 화면 열기'가 보이면 최근 통계가 안 온 것 — 눌러서 열린 통계 화면에서 책갈피를 한 번 더 누르면 돼요.",
 )
 
 
@@ -64,6 +75,14 @@ def _patched_seoi() -> str:
         if src.count(old) != 1:
             raise ValueError(f"seoi.js 에 없는 줄: {old.strip()[:40]}")
         src = src.replace(old, new)
+    for a, b in CUTS:
+        i = src.find(a)
+        j = src.find(b, i + 1) if i >= 0 else -1
+        if src.count(a) != 1 or j < 0:
+            raise ValueError(f"seoi.js 에 없는 덩어리: {a.strip()[:40]}")
+        src = src[:i] + src[j:]
+    if re.search(r"\b(choose|blogpage)\(", src):
+        raise ValueError("뺀 덩어리를 아직 부름")
     return src
 
 

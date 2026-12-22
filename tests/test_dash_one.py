@@ -45,7 +45,7 @@ def built(db: Any, base: str = DASH) -> str:
 def test_one_holds_both_bookmarklets_with_their_own_endpoints_and_keys() -> None:
     db = FakeDb()
     v = one.view(db, DASH)
-    assert v["code"].startswith("javascript:") and v["len"] == len(v["code"]) <= one.LEN_MAX and v["steps"] == seoi.steps(one.STEPS) and v["version"] == 6
+    assert v["code"].startswith("javascript:") and v["len"] == len(v["code"]) <= one.LEN_MAX and v["steps"] == seoi.steps(one.STEPS) and v["version"] == 7
     js = built(db)
     assert f"U='{DASH}{seoi.PATH}',K='{seoi.key(db)}'" in js and f"U='{DASH}{statscap.PATH}',K='{statscap.key(db)}'" in js
     assert seoi.key(db) != statscap.key(db) and "@@" not in js and '["derenpick","issue","데런픽"]' in js
@@ -56,6 +56,9 @@ def test_one_holds_both_bookmarklets_with_their_own_endpoints_and_keys() -> None
     for old in (unquote(seoi.view(db, DASH)["code"]), unquote(statscap.view(db, DASH)["code"])):
         assert "ONE." not in old and "__sb1" not in old
     assert "await choose()" in unquote(seoi.view(db, DASH)["code"]) and "await choose()" not in js
+    # 12/22 v7: 이 책갈피에서 안 부르는 덩어리(고르기 창 · ① 한 단계 블로그 화면)는 빠짐 — 옛 이웃 관리 책갈피에는 그대로
+    assert "choose" not in js and "blogpage" not in js and "await ONE.mine(ours,MYL)" in js
+    assert "const blogpage" in unquote(seoi.view(db, DASH)["code"]) and "const choose" in unquote(seoi.view(db, DASH)["code"])
     with pytest.raises(ValueError):
         one.bookmarklet("http://dash.example/x", "k", DASH + "/y", "k")
     with pytest.raises(ValueError):
@@ -71,8 +74,13 @@ def test_one_parses_and_never_opens_a_dialog_or_adds_a_number_of_its_own(tmp_pat
     src = one.SRC.read_text(encoding="utf-8").split("*/", 1)[1]
     # 껍데기: 창을 띄우는 것·누르는 것·바깥 요청이 없음 (알림·묻기·적기는 같은 이름 함수로 받아 칸에 적음)
     assert not re.search(r"\b(alert|confirm|prompt)\(", src) and "const alert = note;" in src and "const confirm = t =>" in src and "const prompt = t =>" in src
-    for bad in (".click(", "fetch(", "XMLHttpRequest", "dispatchEvent", "createElement('button')", "createElement('a')", "document.cookie", "innerHTML", "eval(", "Function("):
+    for bad in (".click(", "XMLHttpRequest", "dispatchEvent", "createElement('button')", "document.cookie", "innerHTML", "eval(", "Function(", "window.open", "W.open"):
         assert bad not in src, bad
+    # 12/22 v7: 바깥 요청은 내 블로그 찾기의 같은 출처 fetch 하나뿐 (후보 = 같은 출처 '내블로그' 링크 + 같은 출처 /MyBlog.naver · 쿠키를 다른 곳에 보내지 않음)
+    # · 만드는 링크는 '통계 화면 열기' 하나 (주인이 누를 때만 옮김 — 스스로 창을 띄우지 않음)
+    assert src.count("fetch(") == 1 and "const r = await fetch(u);" in src and "for (const u of us) {" in src
+    assert "filter(a => my.test(a.textContent) && id(a))" in src and "concat(L.origin + '/MyBlog.naver')" in src and "return u.origin == L.origin ?" in src
+    assert src.count("createElement('a')") == 1 and "a.href = SAPP + (ONE.me ? '?blogId=' + ONE.me : '');" in src and "SAPP = 'https://blog.stat.naver.com/" in src
     # 간격·상한 숫자는 껍데기에 없음 — 기다리는 것은 화면 옮기기 전 잠깐뿐
     assert sorted(set(re.findall(r"sl\(([^)]*)\)", src))) == ["1500", "5000", "nv ? 1500 : 6000"]
     # 한 줄 규칙 (kkumi.minify · seoi.pack): 주석은 줄 맨 앞에만 · 한글 글 안에 역슬래시 없음
@@ -90,6 +98,12 @@ def test_patches_fail_loudly_when_seoi_js_changes(monkeypatch: pytest.MonkeyPatc
     gone.write_text(src.replace("b = await choose();", "b = await pick();"), encoding="utf-8")
     monkeypatch.setattr(seoi, "SRC", gone)
     with pytest.raises(ValueError, match="seoi.js 에 없는 줄"):
+        one._patched_seoi()
+    # 12/22 v7: 빼는 덩어리(CUTS)의 시작 줄이 사라져도 크게 알림
+    for a, b in one.CUTS:
+        assert src.count(a) == 1 and src.find(b, src.find(a)) > 0, a
+    gone.write_text(src.replace("const choose = () => new Promise(done => {", "const choose = () => new Promise(ok => {"), encoding="utf-8")
+    with pytest.raises(ValueError, match="seoi.js 에 없는 덩어리"):
         one._patched_seoi()
 
 
@@ -157,6 +171,7 @@ setTimeout(() => { console.error('harness timeout'); process.exit(4); }, S.real_
       if (u.hostname === 'nid.naver.com') return await route.fulfill({contentType: 'text/html', body: S.login});
       if (u.hostname !== 'm.blog.naver.com') return await route.fulfill({contentType: 'text/html', body: html(S.home, '')});
       if (u.pathname === '/__ev') { out.ev.push(Object.fromEntries(u.searchParams)); return await route.fulfill({status: 204, body: ''}); }
+      if (u.pathname === '/MyBlog.naver') { (out.myk = out.myk || []).push(route.request().resourceType() + '@' + round + ':' + (T - S.base)); if (S.myblog) return await route.fulfill({status: 302, headers: {location: 'https://m.blog.naver.com/' + S.myblog}}); }
       if (route.request().resourceType() === 'document') out.docs.push({u: u.pathname + u.search, t: T});
       if (u.pathname === '/BuddyAddForm.naver') {
         const kinds = (S.rounds && S.rounds[round]) || S.buddies || {};
@@ -172,7 +187,7 @@ setTimeout(() => { console.error('harness timeout'); process.exit(4); }, S.real_
   const look = () => p.evaluate(() => {
     const cd = document.getElementById('sb1card'), vis = n => { const s = getComputedStyle(n); return s.display !== 'none' && s.visibility !== 'hidden' && n.getClientRects().length > 0; };
     return {card: cd ? cd.textContent : null, busy: window.__sb1 || 0, ask: Array.from(document.querySelectorAll('button,a[href],input,select,textarea')).filter(vis).map(n => n.textContent || n.type),
-      frames: document.querySelectorAll('iframe').length, url: location.href};
+      frames: document.querySelectorAll('iframe').length, url: location.href, links: Array.from(document.querySelectorAll('#sb1card a')).map(a => a.href)};
   });
   await p.goto(S.start);
   for (; round < (S.presses || 1); round++) {
@@ -283,7 +298,7 @@ async def test_limit_notice_stops_at_once_and_goes_to_by_hand_and_a_second_press
     rows = [nb_row("issue", f"nb{i}", "멘트") for i in range(4)]
     got = await drive1(bot, monkeypatch, tmp_path, rows, {"buddies": {"nb1": "limit"}, "presses": 2, "reload": 1})
     a, b = got["runs"]
-    assert got["dialogs"] == [] and a["asked"] == [] and b["asked"] == []
+    assert got["dialogs"] == [] and a["asked"] == ["통계 화면 열기"] and b["asked"] == []  # 12/22: 끝 칸의 통계 링크만 (통계가 밀림 · 누를 때만) — 둘째는 쉬는 글만이라 끝 요약 없음
     assert [s["id"] for s in ev(got, "submit")] == ["nb0"] and [e["id"] for e in ev(got, "tried")] == ["nb1"]  # 한도 안내 뒤로는 한 명도 더 안 함
     assert [r["form"]["w"] for r in got["reqs"] if r["form"].get("a") == "stop"] != []
     card = a["last"]["card"].split("\n")
@@ -303,7 +318,7 @@ async def test_second_press_after_a_reload_goes_on_with_the_rest_and_one_bad_pag
     rows = [nb_row("issue", f"nb{i}", "멘트") for i in range(4)]
     got = await drive1(bot, monkeypatch, tmp_path, rows, {"buddies": {"nb1": "weird", "nb2": "already"}, "presses": 2, "reload": 1})
     a, b = got["runs"]
-    assert got["dialogs"] == [] and a["asked"] == [] and b["asked"] == []
+    assert got["dialogs"] == [] and a["asked"] == ["통계 화면 열기"] and b["asked"] == ["통계 화면 열기"]
     assert [s["id"] for s in ev(got, "submit")] == ["nb0", "nb3"]  # 두 번 누르는 동안 같은 사람에게 두 번 신청하지 않음
     card = a["last"]["card"].split("\n")
     assert card[0] == "한 번에 끝 ✓ · 오늘 여기서 서이추 2 · 들르기 0 · 건너뜀 1 · 안 된 것 1"
@@ -319,12 +334,101 @@ async def test_pc_blog_page_moves_itself_to_the_mobile_feed_without_asking(bot: 
     assert got["card"][0] == "한 번에: 모바일 이웃새글 화면으로 옮겨요 — 열리면 이 책갈피를 한 번 더" and run["last"]["url"] == seoi.FEED_URL
 
 
-async def test_unknown_account_ends_with_a_line_instead_of_a_chooser(bot: DealBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    got = await drive1(bot, monkeypatch, tmp_path, [nb_row("issue", "nb0", "멘트")], {"me": "someoneelse", "max_s": 90})  # v6: 댓글 자리 인용 수가 블로그마다 홈을 15초까지 기다림
+async def test_unknown_account_moves_to_my_blog_once_then_ends_with_a_line_instead_of_a_chooser(bot: DealBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """12/22 v7: 우리 블로그가 아닌 계정 — 같은 출처 내블로그 화면(/MyBlog.naver)을 받아 봐도 모르면 고르기 창 없이 그 화면으로 옮기고 '한 번 더' ·
+    거기서 다시 눌러도 모르면 더 옮기지 않고(돌고 돌지 않음) 한 줄로 끝. 창·대시보드 요청 0."""
+    got = await drive1(bot, monkeypatch, tmp_path, [nb_row("issue", "nb0", "멘트")], {"me": "someoneelse", "max_s": 90, "presses": 2})  # v6: 댓글 자리 인용 수가 블로그마다 홈을 15초까지 기다림
+    a, b = got["runs"]
+    assert got["dialogs"] == [] and a["asked"] == [] and b["asked"] == [] and got["reqs"] == [] and ev(got, "submit") == []
+    assert "한 번에: 내 블로그 화면으로 옮겨요 — 열리면 이 책갈피를 한 번 더" in got["card"] and a["last"]["url"] == "https://m.blog.naver.com/MyBlog.naver"
+    card = b["last"]["card"].split("\n")
+    assert card[0].startswith("한 번에 끝 — 다 하지는 못했어요") and "어느 블로그 계정인지 못 알아봤어요" in card[1] and b["last"]["url"] == "https://m.blog.naver.com/MyBlog.naver"
+    # /MyBlog.naver: 누를 때마다 받아 보기 2번까지(댓글 자리 cmtcap 의 계정 확인 + 내 블로그 찾기) + 옮겨 감 1번 — 더 없음
+    assert [k.split(":")[0] for k in got["myk"]] == ["fetch@0", "fetch@0", "document@0", "fetch@1", "fetch@1"]
+
+
+async def test_feed_without_login_id_finds_my_blog_from_the_my_blog_page_and_goes_on(bot: DealBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """12/22 주인 ('블로그 홈에서 누르면 어느 블로그 계정인지 못 알아봤어요'): 화면에 로그인 아이디가 없어도 같은 출처 화면 데이터(__REACT_QUERY_STATE__ 의 my 칸)로
+    알아보고(우리 블로그 표 안만) 묻지 않고 서이추까지 · 끝 칸: 통계가 밀렸으면 '통계 화면 열기' 링크 하나(누를 때만)."""
+    # 새 홈: 전역 userId 없음 · 화면 데이터 깊은 곳의 my 칸에만 (글로는 안 보여 댓글 자리의 /MyBlog.naver 글 찾기로는 못 알아봄 — 내 블로그 찾기가 알아봄)
+    home = ("<!doctype html><meta charset='utf-8'><body><script>window.__REACT_QUERY_STATE__ = {queries: [{state: {data: {result: "
+            "{profile: {myBlogId: 'deren' + 'pick'}, feed: [{blogId: 'nb9'}]}}}}]};</script><h1>블로그 홈</h1><p>이웃 새 글</p></body>")
+    got = await drive1(bot, monkeypatch, tmp_path, [nb_row("issue", "nb0", "멘트")], {"home": home, "max_s": 400})
     run = got["runs"][0]
-    assert got["dialogs"] == [] and run["asked"] == [] and got["reqs"] == [] and ev(got, "submit") == []
+    assert got["dialogs"] == [] and [s["id"] for s in ev(got, "submit")] == ["nb0"] and [k.split(":")[0] for k in got["myk"]] == ["fetch@0"]  # 댓글 자리 계정 확인(cmtcap)의 받아 보기 하나뿐 — 화면 데이터로 알아봐 더 안 받음
+    assert all(r["form"]["b"] == "issue" for r in got["reqs"] if r["form"].get("a") in ("queue", "add", "done"))
     card = run["last"]["card"].split("\n")
-    assert card[0].startswith("한 번에 끝 — 다 하지는 못했어요") and "어느 블로그 계정인지 못 알아봤어요" in card[1]
+    assert card[0] == "한 번에 끝 ✓ · 오늘 여기서 서이추 1 · 들르기 0 · 건너뜀 0 · 안 된 것 0"
+    assert card[-2] == "결과표는 대시보드 할 일 탭 · 이 칸은 누르면 닫혀요" and card[-1] == "통계 화면 열기"
+    assert "통계가 밀렸어요 — 아래를 눌러 통계 화면을 연 뒤 거기서 책갈피 한 번 더" in card and any(ln.startswith("통계: 최근 7일 받은 통계 0개") for ln in card)
+    assert run["last"]["links"] == ["https://blog.stat.naver.com/m/blog/user/referer/total?blogId=derenpick"] and run["last"]["url"].startswith(seoi.FEED_URL)  # 스스로 옮기지 않음
+
+
+async def test_full_neighbour_group_is_not_the_daily_limit_and_is_kept_for_the_day(bot: DealBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """12/22 주인: '선택 그룹의 이웃수가 초과되어 …' 를 '오늘은 이웃 신청 한도'로 여기던 것 — 그룹이 하나뿐이면 다른 그룹이 없어 그 사람만 멈추고
+    '이웃 그룹이 꽉 찼어요 — 블로그 관리 › 이웃 관리에서 새 그룹을 …' · 한도 쉼(stop·24시간) 없음 · 들르기는 계속 · 그날은 기억(다시 눌러도 이웃추가 화면을 안 엶) · 그룹은 만들지 않음."""
+    rows = [nb_row("issue", f"nb{i}", "멘트") for i in range(3)] + [visit_row("issue", "vv1", POST_NO)]
+    got = await drive1(bot, monkeypatch, tmp_path, rows, {"buddies": {f"nb{i}": "grpfull" for i in range(3)}, "presses": 2, "reload": 1})
+    a, b = got["runs"]
+    assert got["dialogs"] == [] and [r for r in got["reqs"] if r["form"].get("a") == "stop"] == []
+    assert [e["id"] for e in ev(got, "tried")] == ["nb0"] and ev(got, "submit") == [] and [e["id"] for e in ev(got, "comment")] == [f"vv1/{POST_NO}"]
+    assert [d["u"] for d in got["docs"] if d["u"].startswith("/BuddyAddForm")] == ["/BuddyAddForm.naver?blogId=nb0"]  # 둘째 누름도 이웃추가 화면을 안 엶
+    done = [r["form"] for r in got["reqs"] if r["form"].get("a") == "done"]
+    assert [(d["w"], d["r"], d.get("ga")) for d in done] == [("add", "grp", "1"), ("visit", "ok", "0")]
+    card = a["last"]["card"].split("\n")
+    assert card[0].startswith("한 번에 끝 ✓ · 오늘 여기서 서이추 0 · 들르기 1") and not any("한도" in ln for ln in card)
+    assert any(seoi.GFULL_TEXT in ln for ln in card)
+    card2 = b["last"]["card"].split("\n")
+    assert card2[1].startswith(seoi.GFULL_TEXT) and not any("한도" in ln for ln in card2)
+    t = seoi.today(bot.db, got["base"] + 3000, ZoneInfo(bot.settings.app.timezone))["by"]["issue"]
+    assert t["gfull"] is True and t["rest"] is False and t["cool"] == {} and t["add"] == 0
+
+
+# ---------------------------------------------------------------- 3-1) 내 블로그 찾기 (one.js ONE.mine · 가짜 화면 없이 node 로)
+MINE = r"""
+const [fn, cases] = [process.argv[1], JSON.parse(process.argv[2])];
+(async () => {
+  const out = [];
+  for (const c of cases) {
+    const L = {href: c.href, origin: new URL(c.href).origin}, D = {links: c.links.map(([href, t]) => ({href: new URL(href, c.href).href, textContent: t, toString() { return this.href; }}))};
+    const W = {__REACT_QUERY_STATE__: c.state}, got = [];
+    const fetch = async u => { got.push(u); const r = (c.pages || {})[u]; if (!r) throw new Error('blocked'); return {url: r.url || u, text: async () => r.text || ''}; };
+    const ONE = {};
+    eval(fn);   // 시험 안에서만 (책갈피 코드에는 eval 없음 — test_one_parses_and_never_opens_a_dialog… 가 지킴)
+    const v = await ONE.mine(id => ['derenpick', 'derenlog', 'demiyum'].includes(id), /내\s*블로그/);
+    out.push([v, ONE.to, got]);
+  }
+  console.log(JSON.stringify(out));
+})();
+"""
+
+
+@needs_node
+def test_find_my_blog_reads_same_origin_only_and_accepts_only_our_blogs() -> None:
+    src = one.SRC.read_text(encoding="utf-8")
+    fn = src[src.index("ONE.mine = async (ok, my) => {"):src.index("\n};", src.index("ONE.mine = async")) + 3]
+    F, M = "https://m.blog.naver.com/FeedList.naver", "https://m.blog.naver.com/MyBlog.naver"
+    cases = [
+        {"href": F, "links": [["/derenlog", "내블로그"]], "state": None},  # ① 내블로그 링크
+        {"href": F, "links": [["https://blog.naver.com/derenpick", "내 블로그"], ["/someone", "내블로그"]], "state": None,
+         "pages": {"https://m.blog.naver.com/someone": {"text": "blogId = 'someone'"}}},  # 다른 출처 링크는 안 봄 · 남의 블로그는 안 받음
+        {"href": F, "links": [], "state": {"queries": [{"state": {"data": {"result": {"profile": {"myBlogId": "DemiYum"}, "feed": [{"blogId": "derenpick"}]}}}}]}},  # ② 화면 데이터 (깊은 곳 · my 칸만)
+        {"href": F, "links": [], "state": None, "pages": {M: {"url": "https://m.blog.naver.com/derenpick"}}},  # ③ 내블로그 화면이 넘겨 준 주소
+        {"href": F, "links": [], "state": None, "pages": {M: {"text": "var blogId = 'derenlog'; …"}}},  # ③ 그 글의 blogId
+        {"href": F, "links": [], "state": None, "pages": {M: {"text": "blogId='derenlog' … blogId='demiyum'"}}},  # 우리 블로그가 둘 보이면 안 받음
+        {"href": M, "links": [], "state": None},  # 이미 내블로그 화면 — 옮길 곳 없음 (돌고 돌지 않게)
+    ]
+    res = subprocess.run([NODE, "-e", MINE, fn, json.dumps(cases)], capture_output=True, text=True, timeout=30)
+    assert res.returncode == 0, res.stderr
+    out = json.loads(res.stdout)
+    assert out[0][0] == "derenlog" and out[0][2] == []  # 링크로 알면 받지 않음
+    assert out[1][0] == "" and out[1][1] == "https://m.blog.naver.com/someone" and "https://blog.naver.com/derenpick" not in out[1][2]
+    assert all(u.startswith("https://m.blog.naver.com/") for o in out for u in o[2])  # 받는 곳은 늘 같은 출처
+    assert out[2][0] == "demiyum" and out[2][2] == []
+    assert out[3][0] == "derenpick" and out[3][2] == [M]
+    assert out[4][0] == "derenlog"
+    assert out[5][0] == "" and out[5][1] == M
+    assert out[6] == ["", "", [M]]
 
 
 # ---------------------------------------------------------------- 4) 가짜 통계 화면

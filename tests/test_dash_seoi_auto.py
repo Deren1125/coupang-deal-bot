@@ -221,9 +221,9 @@ async def test_stop_all_rests_both_kinds_and_queue_says_so() -> None:
 
 async def test_new_version_note_goes_away_once_the_new_bookmarklet_asks() -> None:
     db = FakeDb()
-    assert seoi.is_new(db) and seoi.view(db, "https://dash.example", tz=TZ)["note"].startswith("'이웃 관리' 책갈피가 바뀌었어요 (v6")
+    assert seoi.is_new(db) and seoi.view(db, "https://dash.example", tz=TZ)["note"].startswith("'이웃 관리'·'한 번에' 책갈피가 바뀌었어요 (v7")
     await seoi.act(db, add_form(db, "issue", "nb1"), tz=TZ, now=NOW)  # 예전 책갈피 (v 없음) — 되긴 하지만 안내는 그대로
-    assert seoi.is_new(db) and seoi.today(db, NOW, TZ)["how"].startswith("'이웃 관리' 책갈피가 바뀌었어요")
+    assert seoi.is_new(db) and seoi.today(db, NOW, TZ)["how"].startswith("'이웃 관리'·'한 번에' 책갈피가 바뀌었어요")
     await seoi.act(db, q(db), tz=TZ, now=NOW, rows=[], done=set(), day=DAY)
     v = seoi.view(db, "https://dash.example", tz=TZ)
     assert not seoi.is_new(db) and v["new"] is False and v["note"].startswith("오늘 이웃 들르기")
@@ -612,7 +612,7 @@ async def test_auto_sends_thirty_mutual_requests_slowly_and_ticks_every_row(bot:
     assert routine.done_ids(bot.db, got["day"]) == {f"nb-add:issue:nb{i:02d}" for i in range(cap)}
     assert sorted(r["rid"] for r in routine.relay_rows(bot.db)) == sorted(f"nb-add:issue:nb{i:02d}" for i in range(cap))
     assert [r["form"]["r"] for r in acts(got, "done")] == ["ok"] * cap and acts(got, "stop") == []
-    assert all(r["form"].get("au") == "1" and r["form"]["v"] == "6" for r in acts(got, "add")) and len(acts(got, "add")) == cap
+    assert all(r["form"].get("au") == "1" and r["form"]["v"] == str(seoi.version()) == "7" for r in acts(got, "add")) and len(acts(got, "add")) == cap
     assert max_per_window([r["t"] for r in got["reqs"]], 600) <= api_mod.SEOI_RATE_N  # 대시보드의 손님마다 10분 SEOI_RATE_N 번 안
     assert got["last"]["line"] == "오늘 할 것을 다 했어요 ✓" and got["last"]["title"] == f"오늘 데런픽 자동으로 할 것은 다 했어요 (서이추 {cap}/{cap} · 들르기 0)"
     assert "서로이웃을 신청하였습니다" in got["frame"] and got["closed"] is True and got["busy"] == 0
@@ -1029,10 +1029,10 @@ async def test_all_groups_full_retries_once_then_skips_adds(bot: DealBot, tmp_pa
     assert [(e["id"], e["grp"]) for e in ev(got, "tried")] == [("nb0", "1"), ("nb0", "2")]  # 한 사람에 두 번까지만
     assert ev(got, "submit") == []
     first = acts(got, "done")[0]["form"]
-    assert first["g"] == "새 그룹 2" and first["gf"] == "2"
-    assert "500명 꽉 차서" in got["last"]["line"]
+    assert first["g"] == "새 그룹 2" and first["gf"] == "2" and first["ga"] == "1"  # 12/22: 다 꽉 참 → 그날 서이추 뺌
+    assert seoi.GFULL_TEXT in got["last"]["line"] and "제한 아님" in got["last"]["line"]
     t = seoi.today(bot.db, got["base"] + 3000, TZ)["by"]["finance"]
-    assert t["add"] == 0 and t["visit"] == 1 and t["rest"] is False and t["cool"] == {}
+    assert t["add"] == 0 and t["visit"] == 1 and t["rest"] is False and t["cool"] == {} and t["gfull"] is True
     assert "(꽉 찬 그룹 2개)" in {r["who"]: r["res"] for r in t["res"]["rows"]}["nb0"]
 
 
@@ -1068,13 +1068,17 @@ async def test_group_full_with_single_group_skips_add_continues_visit_and_sets_n
     assert acts(got, "stop") == []
     assert [r["form"]["r"] for r in acts(got, "done")] == ["grp", "ok"]
     assert [e["id"] for e in ev(got, "comment")] == [f"vv1/{POST_NO}"]
-    assert "들르기는 다 했어요 ✓" in got["last"]["line"] and "500명 꽉 차서" in got["last"]["line"] and "제한 아님" in got["last"]["line"]
+    assert "들르기는 다 했어요 ✓" in got["last"]["line"] and seoi.GFULL_TEXT in got["last"]["line"] and "제한 아님" in got["last"]["line"]
+    assert acts(got, "done")[0]["form"]["ga"] == "1"
     t = seoi.today(bot.db, got["base"] + 3000, TZ)["by"]["finance"]
-    assert t["add"] == 0 and t["visit"] == 1 and t["rest"] is False and t["cool"] == {}
+    assert t["add"] == 0 and t["visit"] == 1 and t["rest"] is False and t["cool"] == {} and t["gfull"] is True and seoi.GFULL_TEXT in t["line"]
     assert routine.done_ids(bot.db, got["day"]) == {f"nb-visit:finance:vv1:{POST_NO}"}  # 서이추 줄은 체크되지 않음
-    # 제한 쉼이 걸리지 않았으므로 새 그룹을 만든 뒤 같은 날 다시 실행 가능
+    # 12/22: 그날은 기억 — 다시 눌러도 서이추는 빼고(그룹 꽉 참 글) 한도 쉼(429)은 아님 · 새 그룹을 만든 뒤 '쉼 풀기'(seoi.resume)면 같은 날 다시
     q_again = await seoi.act(bot.db, q(bot.db, "finance"), tz=TZ, now=got["base"] + 4000, rows=rows, done=routine.done_ids(bot.db, got["day"]), day=got["day"])
-    assert q_again["ok"] is True and q_again["next"]["id"] == "nb1"
+    assert q_again["ok"] is True and q_again["next"] is None and q_again["gfull"] is True and q_again["text"].startswith(seoi.GFULL_TEXT)
+    assert seoi.resume(bot.db, "finance", now=got["base"] + 4100, tz=TZ) == ["그룹 꽉 참"]
+    q_again = await seoi.act(bot.db, q(bot.db, "finance"), tz=TZ, now=got["base"] + 4200, rows=rows, done=routine.done_ids(bot.db, got["day"]), day=got["day"])
+    assert q_again["ok"] is True and q_again["next"]["id"] == "nb1" and "gfull" not in q_again
 
 
 async def test_stop_with_group_full_message_never_rests_and_seoi_resume_clears_stop_and_cool(bot: DealBot, tmp_path: Path) -> None:
@@ -1137,14 +1141,15 @@ console.log(JSON.stringify([
   kind('상대방의 이웃 수가 초과되어 더 이상 이웃을 추가할 수 없습니다.'),
   kind('이미 추가한 이웃입니다.'),
   kind('잠시 후 다시 시도해 주세요'),
+  kind('선택\u200b 그룹의 이웃수가\u00a0초과되어 이웃을 추가할 수 없습니다\n다른 그룹을 선택해주세요'),
 ]));
 """
     out = subprocess.run([NODE, "-e", js], capture_output=True, text=True, timeout=30)
     assert out.returncode == 0, out.stderr
-    assert json.loads(out.stdout) == ["grp", "grp", "full", "have", "have", "full"]
+    assert json.loads(out.stdout) == ["grp", "grp", "full", "have", "have", "full", "grp"]
     # routine.js '쉼 풀기' 단추 연결 확인
     rt = (Path(seoi.__file__).parent / "static" / "routine.js").read_text(encoding="utf-8")
-    assert "action: 'seoi.resume'" in rt and "sv.rest ? el('button'" in rt and "'쉼 풀기'" in rt
+    assert "action: 'seoi.resume'" in rt and "sv.rest || sv.gfull ? el('button'" in rt and "'쉼 풀기'" in rt
 
 
 @needs_node
