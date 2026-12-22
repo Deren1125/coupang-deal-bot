@@ -209,7 +209,7 @@ function paste(it) {
   const p = it.paste, g = it.gate;
   // 못 쓰는 묶음은 누를 수 없는 단추 하나 (본문 복사 없음) · 제목 복사는 그대로
   if (nr(it)) return [el('div', {class: 'bt pp'}, big('제목 복사', () => copy(p.title)), el('button', {class: 'sm', type: 'button', disabled: true},
-    p.stale && p.why !== 'failed' ? '새 원고 만드는 중 — 잠시 뒤' : '고치는 중 · ' + (p.stale ? p.reason : g.text))),
+    p.stale && p.why === 'review' ? p.reason : p.stale && p.why !== 'failed' ? '새 원고 만드는 중 — 잠시 뒤' : '고치는 중 · ' + (p.stale ? p.reason : g.text))),
   el('span', {class: 's'}, '다 되면 본문 복사 단추가 다시 떠요 — 그때까지 이 글은 올리지 않아도 돼요')];
   // 태그는 '꾸미기'가 발행 설정창에 넣어 줘서 따로 복사 단추 없음 (주인 11/06 '태그 복사 안 해도 들어가는데')
   return [el('div', {class: 'bt pp'}, big('제목 복사', () => copy(p.title)), big('본문 복사', () => body(p))),

@@ -479,6 +479,11 @@ class StateBuilder:
             status = self._fail_text(status, post["fail"])
         if first == "publish" and post and post.get("popular"):
             status = "발행 대기 · 인기 예상"
+        held = str((post or {}).get("held") or "") if first == "paste" else ""
+        if held:  # 검수 중 (주인 12/22 #1430): 올리기 전 검사에 막혀 책갈피에 아직 안 나옴 — '붙여넣기 대기' 대신 진짜 상태, 붙여넣기 단추 없음
+            status = held
+            if (primary or {}).get("goto") == "#/todo":
+                primary = None
         if first in ("photos", "answers") and (sc := score_chip(post)):  # 할 일 카드에도 점수 (주인 11/10 '글 옆에 점수') — '사진 N장 필요' 맨 앞·마감 시각 맨 끝은 그대로
             status = f"{status} · {sc}"
         # 끝나는 시간 (질문 마감·사진 부탁 마감) → 줄에 '· 18:00까지' + 정렬·경고색 (딜 줄과 같은 기준으로 앞에)
@@ -518,6 +523,7 @@ class StateBuilder:
                 "links": list((pr or {}).get("links") or [])[:LINKS_MAX] if "photos" in needs else [],
                 # 인기 예상 점수 (주인 11/04 '기다리는 글 옆에도 뜨게') — 블로그 화면 기다리는 글 줄에 '🔥 88점' · '62점'
                 "score": (post or {}).get("score"), "popular": bool((post or {}).get("popular")),
+                **({"held": True} if held else {}),
                 "sc": score_chip(post),  # 칩 글자 ('🔥 88점' · '62점' · 점수 모르면 '') — app.js 크기 한도라 글자는 여기서
                 "_hot": rank.post_hot(post), "_hot_rank": (post or {}).get("hot_rank")}
 
@@ -1089,7 +1095,7 @@ class StateBuilder:
                 acts.append(act("blog.topic_seed", "소재 넣기", {"blog": blog}, input="text",
                                 placeholder="카페 인기글 주제나 아이디어 한두 줄 — 사실은 뉴스·공식 자료로만 확인해요"))
             scan = v2.get("scan") if blog == "finance" and not chan else None
-            n_paste = sum(1 for w in waiting if w.get("kind") == "paste")
+            n_paste = sum(1 for w in waiting if w.get("kind") == "paste" and not w.get("held"))  # 검수 중 글은 '붙여넣기 대기'로 세지 않음 (12/22)
             # 블로그 탭은 붙여넣기 글을 한 줄로만 (주인 11/09 '좋다' — 대시보드 줄이기 ③): '붙여넣기 N편 → 할 일' · 글은 할 일 탭에서
             hide = [w["iid"] for w in waiting if w.get("kind") == "paste"]
             if hide:

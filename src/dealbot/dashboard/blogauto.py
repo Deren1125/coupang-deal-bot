@@ -545,6 +545,9 @@ def _export_post(v: Any) -> dict[str, Any] | None:
         **({"fail": fl} if (fl := _fail(v.get("fail"))) is not None else {}),
         # 붙여넣기 기다림 (주인 10/29 — 서버가 네이버에 안 올림) → 할 일 줄은 '발행·다시 올리기' 대신 '오늘 할 일'로
         **({"paste": True} if v.get("paste") is True else {}),
+        # 검수 중 (주인 12/22 라커룸 #1430 — Blog-Auto ready_alert.held_text, 선택 칸: 올리기 전 검사에 막혀 책갈피에 안 나오는 글만)
+        # → 할 일 줄은 '붙여넣기 대기' 대신 이 말 ('검수 중 — 사진 확인 중 (책갈피에 아직 안 나옴)')
+        **({"held": hd} if isinstance(v.get("held"), str) and (hd := _one_line(safe_text(v["held"], 120), 80)) else {}),
         # 비슷한 아이템 (주인 10/20 — Blog-Auto issue_similar, 선택 칸: Pick 패션 글만) → '비슷한 아이템 링크 넣기'
         **({"similar": sim} if (sim := _similar(v.get("similar"))) is not None else {}),
         # 예상 조회 한 줄 (주인 11/17 23:5x — Blog-Auto trend_forecast, 선택 칸: 점수를 낸 글만) → 글 자세히 보기 note
@@ -1392,7 +1395,7 @@ def _paste_tag(v: Any) -> str | None:
 
 
 PASTE_STALE_NOTE = "꾸밈 새 원고 만드는 중"  # Blog-Auto routine.PASTE_STALE_NOTE 의 앞머리 (11/08 판 — 옛 묶음 html 을 그대로 싣고 note 로만 알림)
-PASTE_WHYS = ("building", "failed")
+PASTE_WHYS = ("building", "failed", "review")  # review: Blog-Auto 검수 중 (G15·G16 — 주인 12/22 · reason 에 진짜 상태)
 PASTE_REASON_MAX = 80
 PASTE_BUILDING = "새 원고로 다시 만드는 중"
 PASTE_FAILED = "묶음을 못 만들어 다시 하는 중"
