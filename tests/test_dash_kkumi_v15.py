@@ -106,7 +106,7 @@ def test_v15_card_code_never_pastes_bare_url_or_mutates_dom() -> None:
     c = src[src.index("const card = async u => {"):src.index("const LINE_OPENERS")]
     for word in ("execCommand", ".remove(", "innerHTML", "textContent =", "deleteContents"):  # 스크립트로 글을 지우지 않음
         assert word not in c, word
-    assert kkumi.version() == 19 and autopub.version() == 13 and len(kkumi.bookmarklet()) < 31000
+    assert kkumi.version() == 20 and autopub.version() == 13 and len(kkumi.bookmarklet()) < 31000
 
 
 # ---------------------------------------------------------------- 하루치 (점검·발행)

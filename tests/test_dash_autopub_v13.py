@@ -186,7 +186,7 @@ def test_routine_view_overlays_live_autopub_plan_time(settings: Settings, tmp_pa
 # ---------------------------------------------------------------- 3) 꾸미기 v18 · 하루치 v13 코드·크기 점검
 @needs_node
 def test_v18_kkumi_and_v13_autopub_sizes_and_recheck_tolerance() -> None:
-    assert kkumi.version() == 19 and autopub.version() == 14
+    assert kkumi.version() == 20 and autopub.version() == 15
     assert len(kkumi.bookmarklet()) < 31000
     assert len(autopub.view(FakeDb(), "https://52-79-136-64.sslip.io")["code"]) <= autopub.LEN_MAX
     shell = (STATIC / "autopub.js").read_text(encoding="utf-8")

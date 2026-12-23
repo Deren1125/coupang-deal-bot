@@ -1,0 +1,251 @@
+"""꾸미기 v20 · 하루치 v15 (주인 12/23 — '글이 AI 같고 읽기 힘들다, 드라마·스포츠 팬 블로그처럼' + 탭 없이 넣기 v3 가 진짜 아이패드에서 됨).
+
+1) 조각: Blog-Auto 묶음의 큰 따옴표 소제목(인용구 첫 줄 앞 \\u2061) · 긴 선(표시 줄 \\u2063\\u2061)을 알아봄 (에디터 속 길이 꺼져 있어도 — 그때는 포스트잇·짧은 선).
+2) 설정 kkumi_api (봇 DB kv "1" · 환경 변수 KKUMI_API=1 — 기본 꺼짐): 켜면 static/kkumi_api.js 를 'const API = null;' 자리에 넣어
+   글·인용구·선을 execCommand('appendComponentsCommand') 로 SE ONE 부품 JSON 으로 넣음 (글자 꾸밈 → nodeStyle · 가운데 → align).
+   꺼져 있으면 책갈피 코드에 에디터 속 길이 없음 (예전 길 그대로 · 하루치 한 번에 50.5KB 안).
+3) 하루치 한 번에: 에디터 속 길이 있으면 빈 글에 setDocumentTitle → 제목 칸·본문 누름을 건너뜀 · 안 되면 예전 두 번 누름.
+   에디터 속 길을 켠 판은 책갈피 한도(50.5KB)를 넘음 → 연결 탭 책갈피는 옛 길 판 + 안내 · 아이패드 단축어 판(길이 한도 없음)에만 에디터 속 길.
+4) 진짜 SE ONE 2.21.0 (TAPFREE_SE1_CACHE 가 있을 때만 — tests/test_dash_tapfree.py 와 같은 모의 화면): 크롬 · 아이패드 흉내 · 웹킷 아이패드 흉내에서
+   큰 따옴표 인용구(default)·긴 선(line1)·첫 낱말 fs24 굵게·손글씨 fontFamily·가운데가 모형과 화면에 들어감."""
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+from pathlib import Path
+from urllib.parse import unquote
+
+import pytest
+
+from dealbot.dashboard import autopub, kkumi, shortcut
+from tests.test_dash_kkumi import INNER, NODE, RUN, STATIC, _playwright_env
+
+needs_node = pytest.mark.skipif(NODE is None, reason="node 없음")
+API_JS = STATIC / "kkumi_api.js"
+
+
+class KV:
+    def __init__(self, v: dict | None = None) -> None:
+        self.v = dict(v or {})
+
+    def kv_get(self, k):  # noqa: ANN001, ANN201
+        return self.v.get(k)
+
+    def kv_set(self, k, v) -> None:  # noqa: ANN001
+        self.v[k] = v
+
+
+def test_off_by_default_no_editor_path_in_the_bookmarklet(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("KKUMI_API", raising=False)
+    assert not kkumi.api_on(None) and not kkumi.api_on(KV()) and not kkumi.api_on(KV({"kkumi_api": "0"}))
+    off = unquote(kkumi.bookmarklet())
+    assert "API=null" in off and "appendComponentsCommand" not in off and "setDocumentTitle" not in off
+    on = unquote(kkumi.bookmarklet(True))
+    assert "API=null" not in on and "appendComponentsCommand" in on and "quotation_postit" in on and "'line1'" in on
+    assert kkumi.api_on(KV({"kkumi_api": "1"}))
+    monkeypatch.setenv("KKUMI_API", "1")
+    assert kkumi.api_on(None)
+    assert kkumi.version() == 20 and autopub.version() == 15
+
+
+def test_view_and_ack_follow_the_flag(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("KKUMI_API", raising=False)
+    db = KV()
+    assert kkumi.view(db)["code"] == kkumi.bookmarklet() and kkumi.view(db)["ver"] == kkumi.ver()
+    db.v["kkumi_api"] = "1"
+    v = kkumi.view(db)
+    assert v["code"] == kkumi.bookmarklet(True) and v["ver"] == kkumi.ver(True) != kkumi.ver() and v["ack"] is False
+    assert kkumi.ack(db, kkumi.ver(True)) and not kkumi.is_new(db) and not kkumi.ack(db, kkumi.ver())
+
+
+def test_editor_path_never_calls_save_publish_or_set_document() -> None:
+    src = API_JS.read_text(encoding="utf-8")
+    body = re.sub(r"\A\s*/\*.*?\*/", "", src, count=1, flags=re.S)
+    assert not re.search(r"\b(eval|Function)\s*\(|import\(|fetch\(|XMLHttpRequest|\.src\s*=", body)
+    calls = set(re.findall(r"\bE\.(\w+)\(", body))
+    assert calls == {"execCommand", "focusComponentById", "getDocumentData", "getDocumentTitle", "isEmptyDocumentContent", "setDocumentTitle"}, calls
+    assert re.findall(r"execCommand\((\w+)", body) == ["AP"] and "const AP = 'appendComponentsCommand';" in body
+    assert not re.search(r"setDocument(Data)?\(|save|publish|submit|delete|remove", body.replace("setDocumentTitle", "")), "금지 이름"
+    assert kkumi.source().count(kkumi.API_SLOT) == 1
+
+
+@needs_node
+def test_both_builds_parse() -> None:
+    for api in (False, True):
+        c = unquote(kkumi.bookmarklet(api)[len("javascript:"):])
+        out = subprocess.run([NODE, "-e", "new Function(process.argv[1]);", c], capture_output=True, text=True, timeout=30)
+        assert out.returncode == 0, (api, out.stderr[:300])
+    assert subprocess.run([NODE, "--check", str(API_JS)], capture_output=True).returncode == 0
+    r = autopub.runner(True)
+    out = subprocess.run([NODE, "-e", "new Function('return (' + process.argv[1] + ')');", r], capture_output=True, text=True, timeout=30)
+    assert out.returncode == 0, out.stderr[:300]
+
+
+def test_autopub_length_and_fallback_to_shortcut(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("KKUMI_API", raising=False)
+    off = autopub.bookmarklet("https://x.example/dashboard/api/autopub", "k")
+    on = autopub.bookmarklet("https://x.example/dashboard/api/autopub", "k", True)
+    assert len(off) <= autopub.LEN_MAX < len(on)  # 에디터 속 길 판은 책갈피 한도를 넘음
+    assert "appendComponentsCommand" not in unquote(off) and "appendComponentsCommand" in unquote(on)
+    db = KV({"kkumi_api": "1", autopub.KV_SECRET: "ab" * 32})
+    v = autopub.view(db, "https://x.example")
+    assert v["len"] <= autopub.LEN_MAX and "appendComponentsCommand" not in unquote(v["code"]) and "단축어 판에만" in v["note"]
+    b = shortcut.build_shortcut_script("https://x.example", autopub_key="a", seoi_key="b", stat_key="c", post_audit_key="d", api=True)
+    s = json.dumps(b, ensure_ascii=False)
+    assert "appendComponentsCommand" in s and "setDocumentTitle" in s
+    b0 = shortcut.build_shortcut_script("https://x.example", autopub_key="a", seoi_key="b", stat_key="c", post_audit_key="d")
+    assert "appendComponentsCommand" not in json.dumps(b0, ensure_ascii=False)
+    js = autopub.runner(True)
+    assert "const A = k.API && body0 && !tt() && await k.API.t(it.title);" in js and "if (!A) await settle(name, 1);" in js
+
+
+# ---------------------------------------------------------------- 가짜 에디터 객체 (SE.launcher._editors.blogpc001)
+# 진짜 SE ONE 처럼: appendComponentsCommand 는 맨 끝에 붙이고(빈 첫 글 칸은 바꿔 끼움) 부품 id 는 새로 매김 · 화면에 se-component 를 그림.
+FAKE_SE = r"""<script>
+window.__model = []; window.__calls = [];
+const ed = {
+  execCommand(n, pl) { __calls.push(n); if (window.__broken) throw new Error('x'); if (n !== 'appendComponentsCommand') return;
+    for (const c0 of pl.data.components) { const c = JSON.parse(JSON.stringify(c0)); c.id = 'SE-n' + __model.length; __model.push(c);
+      const first = C.querySelector('.se-component.se-text'); if (first && C.children.length === 1 && first.querySelector('.se-placeholder')) first.remove();
+      const t = c['@ctype'], ps = (c.value || []).map(p => '<p class="se-text-paragraph">' + p.nodes.map(x => '<span>\ufeff' + x.value + '</span>').join('') + '</p>').join('');
+      const al = (c.value || []).some(p => p.style.align === 'center') ? 'center' : 'left';
+      add(comp(t === 'text' ? 'se-text' : t === 'quotation' ? 'se-quotation se-l-' + c.layout : 'se-horizontalLine se-l-' + c.layout,
+        '<div class="se-section se-section-align-' + al + '">' + (t === 'horizontalLine' ? '<hr>' : ps) + '</div>')); } },
+  getDocumentData() { return {document: {components: [{'@ctype': 'documentTitle', id: 'SE-t'}, ...__model]}}; },
+  getDocumentTitle() { return window.__title || ''; },
+  setDocumentTitle(t) { window.__title = t; document.querySelector('.se-documentTitle p').textContent = t; },
+  isEmptyDocumentContent() { return !__model.length; },
+  focusComponentById(i) { __calls.push('focus'); if (typeof wbFocus !== 'undefined') wbFocus = 'body'; },
+  setDocumentData() { __calls.push('setDocumentData'); }, };
+window.SE = {launcher: {_editors: {blogpc001: ed}}};
+</script></body></html>"""
+INNER_API = INNER.replace("</script></body></html>", "</script>" + FAKE_SE.replace("</body></html>", "") + "</body></html>")
+API_RUN = RUN.replace("out.tags =", "out.model = await frame.evaluate(() => window.__model); out.calls = await frame.evaluate(() => window.__calls); out.tags =")
+RICH = ('<p style="text-align:center;font-size:16px">첫 문단이에요.</p>'
+        '<blockquote><p style="text-align:center">\u2061<span style="font-size:19px"><b>「100일의 거짓말」 정보</b></span></p></blockquote><p>\u2063\u2061</p>'
+        '<p style="text-align:center;font-size:16px"><span style="font-size:24px"><b>하…</b></span> 이번 화는 <b>진짜 길었다</b>.</p>'
+        '<p style="text-align:center;font-size:13px;font-family:se-nanumuriddalsongeulssi,우리딸손글씨,cursive"><span class="se-ff-nanumuriddalsongeulssi">(플리스가 이렇게 쓰이기 있나요 하..)</span></p>'
+        '<p style="text-align:center;font-size:13px"><span style="color:#999999">"그리웠어. 정말 많이."</span>&nbsp;</p>'
+        '<p>\u2063</p><blockquote><p>포스트잇 글이에요.</p></blockquote>'
+        '<p style="text-align:center">끝 문단 <span style="background-color:#ffe3c8">형광</span>이에요.</p>')
+
+
+def _run(inner: str, pasted: str, api: bool = True) -> dict:
+    env = _playwright_env()
+    if env is None:
+        pytest.skip("node playwright·크롬 없음")
+    out = subprocess.run([NODE, "-e", API_RUN, inner, unquote(kkumi.bookmarklet(api)[len("javascript:"):]), pasted],
+                         capture_output=True, text=True, timeout=120, env=env)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout)
+
+
+def test_editor_path_builds_se_one_components() -> None:
+    got = _run(INNER_API, RICH)
+    assert got["alert"].startswith("모두 됐어요") and "구분선 2/2 · 포스트잇 2/2" in got["alert"], got["alert"]
+    assert "차례: 글 인용구 선 글 선 포스트잇 글" in got["alert"], got["alert"]
+    m = got["model"]
+    assert [c["@ctype"] + ":" + c["layout"] for c in m] == ["text:default", "quotation:default", "horizontalLine:line1", "text:default",
+                                                            "horizontalLine:default", "quotation:quotation_postit", "text:default"]
+    head = m[1]["value"][0]
+    assert head["nodes"][0]["value"] == "「100일의 거짓말」 정보" and head["nodes"][0]["style"] == {"@ctype": "nodeStyle", "bold": True, "fontSizeCode": "fs19"}
+    ps = m[3]["value"]
+    assert [(n["value"], {k: v for k, v in n["style"].items() if k != "@ctype"}) for n in ps[0]["nodes"]] == [
+        ("하…", {"bold": True, "fontSizeCode": "fs24"}), (" 이번 화는 ", {"fontSizeCode": "fs16"}), ("진짜 길었다", {"bold": True, "fontSizeCode": "fs16"}), (".", {"fontSizeCode": "fs16"})]
+    assert ps[1]["nodes"][0]["style"] == {"@ctype": "nodeStyle", "fontSizeCode": "fs13", "fontFamily": "nanumuriddalsongeulssi"}
+    assert ps[2]["nodes"][0] | {"id": ""} == {"id": "", "value": "\"그리웠어. 정말 많이.\"", "style": {"@ctype": "nodeStyle", "fontColor": "#999999", "fontSizeCode": "fs13"}, "@ctype": "textNode"}
+    assert all(p["style"].get("align") == "center" for p in ps)
+    assert m[6]["value"][0]["nodes"][1]["style"]["backgroundColor"] == "#ffe3c8"
+    assert set(got["calls"]) == {"appendComponentsCommand"}  # setDocumentData 등은 부르지 않음 (사진·카드가 없으면 커서 옮김도 없음)
+    assert "\u2061" not in json.dumps(m, ensure_ascii=False)
+
+
+def test_editor_path_falls_back_to_paste_when_the_editor_refuses() -> None:
+    got = _run(INNER_API.replace("window.__model = [];", "window.__model = []; window.__broken = 1;"), RICH)
+    assert got["model"] == [] and got["alert"].startswith("모두 됐어요"), got["alert"]  # 예전 붙여넣기·툴바 길로 끝까지
+    assert "차례: 글 포스트잇 선 글 선 포스트잇 글" in got["alert"], got["alert"]  # 큰 따옴표 소제목은 포스트잇으로 (옛 길)
+
+
+def test_without_the_flag_markers_still_mean_quote_and_line() -> None:
+    got = _run(INNER_API, RICH, api=False)
+    assert got["model"] == [] and got["calls"] == [] and got["alert"].startswith("모두 됐어요"), got["alert"]
+    assert "구분선 2/2 · 포스트잇 2/2" in got["alert"] and "차례: 글 포스트잇 선 글 선 포스트잇 글" in got["alert"], got["alert"]
+
+
+# ---------------------------------------------------------------- 진짜 SE ONE 2.21.0 (손으로 켤 때만)
+REAL = (Path(__file__).with_name("test_dash_tapfree.py").read_text(encoding="utf-8").split('REAL = r"""', 1)[1].split('"""', 1)[0])
+REAL_KK = (REAL.replace("const [js, CACHE, engine] = process.argv.slice(1)", "const [js, CACHE, engine, pasted] = process.argv.slice(1)")
+           .replace("  await top.evaluate(js);\n",
+                    "  await top.evaluate(c => { setTimeout(() => (0, eval)(c), 0); }, js);\n"
+                    "  await f.waitForSelector('[aria-label=\"여기에 붙여넣기\"]');\n"
+                    "  await f.evaluate(h => { const b = document.querySelector('[aria-label=\"여기에 붙여넣기\"]'), dt = new DataTransfer(); dt.setData('text/html', h); dt.setData('text/plain', '');"
+                    " b.dispatchEvent(new ClipboardEvent('paste', {bubbles: true, cancelable: true, clipboardData: dt})); }, pasted);\n")
+           .replace("!(await f.evaluate(() => window.__tapfreeReport))", "!(await f.evaluate(() => window.__kkumiReport && window.__kkumiReport.done >= window.__kkumiReport.pieces))")
+           .replace("return {report: window.__tapfreeReport || '',",
+                    "const R = window.__kkumiReport, cs = ed.getDocumentData().document.components; return {R: {done: R.done, pieces: R.pieces, want: R.want, bad: R.bad, api: R.api, lines: R.lines, quotes: R.quotes},"
+                    " comps: cs.map(c => [c['@ctype'], c.layout || '', (c.value || []).map(p => [p.style.align || '', p.nodes.map(n => [n.value, n.style])])]),"
+                    " dom: [...document.querySelectorAll('.se-component')].filter(c => !c.closest('.se-documentTitle')).map(c => (c.className.match(/se-(text|quotation|horizontalLine)\\b/) || ['', ''])[1] + ':' + (c.className.match(/se-l-\\S+/) || [''])[0]),"
+                    " spans: [...document.querySelectorAll('.se-component.se-text span.__se-node')].map(s => s.className.replace('__se-node ', '') + '|' + getComputedStyle(s).fontSize + '|' + (s.querySelector('b') ? 'b' : '')).filter(x => /fs24|uriddal/.test(x)),"))
+
+
+@needs_node
+@pytest.mark.parametrize("engine", ["chromium", "ipad", "webkit"])
+def test_real_smarteditor_one_takes_the_rich_blocks_through_append_components(engine: str) -> None:
+    cache = os.environ.get("TAPFREE_SE1_CACHE")
+    if not cache:
+        pytest.skip("TAPFREE_SE1_CACHE 없음 — 진짜 SE ONE 시험은 손으로 켤 때만")
+    env = _playwright_env()
+    if env is None:
+        pytest.skip("node playwright·크롬 없음")
+    if engine == "webkit" and subprocess.run([NODE, "-e", "require('playwright').webkit.launch().then(b=>b.close()).then(()=>process.exit(0),()=>process.exit(3))"], env=env, capture_output=True, timeout=60).returncode:
+        pytest.skip("웹킷 없음")
+    Path(cache).mkdir(parents=True, exist_ok=True)
+    code = unquote(kkumi.bookmarklet(True)[len("javascript:"):])
+    out = subprocess.run([NODE, "-e", REAL_KK, code, cache, engine, RICH], capture_output=True, text=True, timeout=300, env=env)
+    assert out.returncode == 0, out.stderr[-2000:]
+    r = json.loads(out.stdout)
+    assert not r["boot"] and set(r["outside"]) <= {"ssl.pstatic.net"} and r["bad"] == [], r
+    R = r["R"]
+    assert R["done"] == R["pieces"] and R["api"] == R["pieces"] and not R["bad"] and R["quotes"] == [2, 2] and R["lines"] == [2, 2], R
+    kinds = [(c[0], c[1]) for c in r["comps"]]
+    assert kinds == [("documentTitle", "default"), ("text", "default"), ("quotation", "default"), ("horizontalLine", "line1"), ("text", "default"),
+                     ("horizontalLine", "default"), ("quotation", "quotation_postit"), ("text", "default")], kinds
+    assert r["dom"] == ["text:se-l-default", "quotation:se-l-default", "horizontalLine:se-l-line1", "text:se-l-default", "horizontalLine:se-l-default",
+                        "quotation:se-l-quotation_postit", "text:se-l-default"], r["dom"]
+    styles = {n[0]: n[1] for c in r["comps"] for p in c[2] for n in p[1]}
+    assert styles["하…"] == {"@ctype": "nodeStyle", "bold": True, "fontSizeCode": "fs24"} and styles["「100일의 거짓말」 정보"]["bold"] is True
+    assert styles["(플리스가 이렇게 쓰이기 있나요 하..)"]["fontFamily"] == "nanumuriddalsongeulssi"
+    assert any(s.startswith("se-fs24") and s.endswith("|24px|b") for s in r["spans"]) and any("se-ff-nanumuriddalsongeulssi" in s and "|13px|" in s for s in r["spans"]), r["spans"]
+    assert all(p[0] == "center" for c in r["comps"] if c[0] == "text" for p in c[2])
+
+
+# ---------------------------------------------------------------- 하루치 한 번에 + 에디터 속 길 (가짜 글쓰기 화면 + 가짜 에디터 객체)
+def _flow_api(posts: list[dict], **opt) -> dict:  # noqa: ANN003
+    from tests import test_dash_autopub as ta
+    env = _playwright_env()
+    if env is None:
+        pytest.skip("node playwright·크롬 없음")
+    loader = unquote(autopub.bookmarklet("https://dash.test/dashboard/api/autopub_act", "KEY", True)[len("javascript:"):])
+    editor = ta._editor().replace("</body></html>", FAKE_SE)
+    out = subprocess.run([NODE, "-e", ta.FLOW, editor, loader, json.dumps(posts, ensure_ascii=False), json.dumps({"mode": "xhr", **opt})],
+                         capture_output=True, text=True, timeout=300, env=env)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout)
+
+
+@needs_node
+def test_autopub_with_the_editor_path_needs_no_title_or_body_tap_and_keeps_every_check() -> None:
+    from tests import test_dash_autopub as ta
+    when = ta._tomorrow()
+    posts = ta._posts(when)
+    posts[1]["html"] = RICH + posts[1]["html"]
+    got = _flow_api(posts)
+    assert got["dialogs"] == [], got
+    assert [(d["id"], d["r"]) for d in got["done"]] == [("pub:issue:11", "hold"), ("pub:issue:11", "ok"), ("rsv:issue:12", "hold"), ("rsv:issue:12", "ok")], (got["done"], got["bars"][-6:])
+    a, b = got["pub"]
+    assert a["title"] == "첫 글 제목이에요" and a["imgs"] == 1 and "첫 글 끝 문단." in a["text"] and "첫 글 제목" not in a["text"]
+    assert a["tags"].split() == ["#아일릿", "#키링"] and a["cat"] == "셀럽 소식" and "수수료를 받을 수" in a["text"]
+    assert b["title"] == "둘째 글 제목" and "「100일의 거짓말」 정보" in b["text"] and "둘째 글 끝 문단." in b["text"] and b["book"] is True
+    assert not any("제목 칸을 한 번 눌러" in x or "본문을 한 번 눌러" in x for x in got["bars"]), [x for x in got["bars"] if "눌러" in x]  # 누름 부탁 없음

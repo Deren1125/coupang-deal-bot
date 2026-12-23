@@ -1,4 +1,4 @@
-/* 꾸미기 책갈피 v17 (v17: 12/03 실제 네이버 달력 진단 — `<button class="ui-state-default">4</button>`·다음달 버튼에 type 속성이 없어 HTML 기본값 b.type==='submit' 으로 tap() 이 차단하던 오류 근본 수정 + focus 후 600ms 대기 + fire() 문서별 창 보정 · v16: 대표 한 장 · v15: 11/27 링크 카드 · v14: 11/26 실제 발행창 · v12: 11/25 가운데 글 제목 가운데 · v11: 11/24 사진·태그 · v10: 11/18 카테고리 · v9: 11/18 다음 날 예약 · v8: 11/17 포스트잇 · v4: 10/29 차례로 쌓기 · v6: 11/14 예약 시각 채움). 네이버 블로그 글쓰기(아이패드 사파리)에서 본문을 한 번 누른 뒤 누르면:
+/* 꾸미기 책갈피 v20 (v20: 12/23 주인 팬 블로그 꾸밈 — 큰 따옴표 소제목(인용구 첫 줄 앞 \u2061)·긴 선(표시 줄 \u2063\u2061) 조각을 알아봄 · 설정 kkumi_api 가 켜지면 에디터 속 길(execCommand appendComponents — static/kkumi_api.js)로 글·인용구·선을 SE ONE 부품으로 넣음 · 글자 비교에서 \ufeff 지움 · v17: 12/03 실제 네이버 달력 진단 — `<button class="ui-state-default">4</button>`·다음달 버튼에 type 속성이 없어 HTML 기본값 b.type==='submit' 으로 tap() 이 차단하던 오류 근본 수정 + focus 후 600ms 대기 + fire() 문서별 창 보정 · v16: 대표 한 장 · v15: 11/27 링크 카드 · v14: 11/26 실제 발행창 · v12: 11/25 가운데 글 제목 가운데 · v11: 11/24 사진·태그 · v10: 11/18 카테고리 · v9: 11/18 다음 날 예약 · v8: 11/17 포스트잇 · v4: 10/29 차례로 쌓기 · v6: 11/14 예약 시각 채움). 네이버 블로그 글쓰기(아이패드 사파리)에서 본문을 한 번 누른 뒤 누르면:
    작은 칸이 뜨고 → 주인이 대시보드에서 복사한 본문을 그 칸에 붙여 넣으면 → 글을 위에서부터 조각마다 에디터에 붙여 넣으며
    구분선 자리(\u2063 만 든 빈 줄)에는 짧은 가운데 구분선 · 주소만 있는 줄 다음엔 링크 카드 · 인용구는 포스트잇 · 끝의 태그 줄(\u2064)은 발행 설정창 태그 칸에.
    아이패드 시험(10/29): 스크립트로 커서를 옮기는 방법 6가지 모두 안 됨 (넣은 것은 늘 글 맨 끝) · 스크립트 붙여넣기 신호는 됨 (맨 끝에).
@@ -20,7 +20,7 @@ if (!D) { alert('꾸미기: 글쓰기 화면이 아니에요'); return; }
 const W = D.defaultView;
 if (W.__kkumi) { alert('꾸미기: 도는 중'); return; }
 // 판 번호 (11/14 — 끝 알림에 'v6' · 대시보드가 '책갈피가 바뀌었어요'를 알릴 때 같이 보임 · 고칠 때마다 올림)
-const V = 19;
+const V = 20;
 const ZL = '\u2063', ZT = '\u2064';
 // v19 12/15 youtube=oembed
 const CARD = '.se-oglink,.se-module-oglink,[class*="se-component-oglink"],.se-oembed,.se-module-oembed,.se-video';
@@ -75,7 +75,8 @@ const setSel = p => {
   g.addRange(r);
 };
 // 글자 비교는 빈칸을 하나로 (11/14 라커룸 '글 안 들어감' — 에디터가 꾸민 숫자 앞 빈칸을 &nbsp; 로 바꿔 '타율 0.322' 를 못 찾음)
-const sp=t=>(t||'').replace(/\s+/g,' ');
+// v20 (12/23): SE ONE 이 글자 조각마다 붙이는 \ufeff 는 빈칸이 아님 — 지움 (굵은 말 바로 뒤 '…였습니다' 를 못 찾던 것)
+const sp=t=>(t||'').replace(/\ufeff/g,'').replace(/\s+/g,' ');
 // v8: 포스트잇 안 확인은 빈칸·&nbsp;·안 보이는 글자를 모두 빼고 비교
 const tz=t=>(t||'').replace(/[\s\u200b-\u200d\u2060-\u2064]/g,'');
 const count = s_ => { const a=sp(content().textContent),s=sp(s_); let n = 0, i = 0; if (!s.trim()) return 0; while ((i = a.indexOf(s, i)) >= 0) { n++; i += s.length; } return n; };
@@ -475,8 +476,10 @@ const pieces = (html, plain) => {
       flush();
       const qp = qa(n.el, 'p').filter(p => p.textContent.trim());
       const lines_ = qp.length ? qp.map(p => p.textContent.trim()) : [t];
-      out.push({k: 'quote', html: qp.length ? qp.map(qline).join('') : '<p>' + esc(t) + '</p>', lines: lines_});
-    } else if (n.tagName === 'HR' || t === ZL) { flush(); out.push({k: 'rule'}); }
+// v20 (주인 12/23 팬 블로그 꾸밈): 첫 줄 앞 \u2061 = 큰 따옴표 소제목 (에디터 속 길이면 인용구 'default' · 아니면 포스트잇)
+      out.push({k: 'quote', html: qp.length ? qp.map(qline).join('') : '<p>' + esc(t) + '</p>', lines: lines_, h: t[0] == '\u2061'});
+// v20: 표시 줄 \u2063 뒤 \u2061 = 긴 선 (에디터 속 길이면 line1 · 아니면 짧은 선)
+    } else if (n.tagName === 'HR' || t[0] === ZL) { flush(); out.push({k: 'rule', L: t[1]}); }
     else if (t.startsWith(ZT)) { flush(); out.push({k: 'tags', ...tagsOf(t)}); }
     else if (!t && n.el && (n.el.tagName === 'IMG' || n.el.querySelector('img'))) { flush(); out.push({k: 'img', u: G(n.el.tagName === 'IMG' ? n.el : n.el.querySelector('img'), 'src')}); }
     else if (isUrl(t)) { flush(); out.push({k: 'card', u: t}); }
@@ -512,10 +515,13 @@ const ask = () => new Promise(res => {
 const kind = c => /se-horizontalLine/.test(c.className) ? '선' : /se-quotation/.test(c.className) ? (postit(c) ? '포스트잇' : '인용구') : c.matches(CARD) || c.querySelector(CARD) ? '카드' : /se-image/.test(c.className) ? '사진' : txt(c) ? '글' : '';
 // 사진은 글 조각 안에 같이 붙어 들어가 원래 차례(want)에 없음 — 비교에서 빼고 셈 (11/08 '원래: 글'인데 '확인해 주세요'로 뜨던 것)
 const shape = () => comps().map(kind).filter(k => k && k !== '사진').filter((k, i, a) => !(k === '글' && a[i - 1] === '글')).join(' ');
-const want = ps => ps.map(p => ({text: '글', rule: '선', card: '카드', quote: '포스트잇'})[p.k]).filter(Boolean).filter((k, i, a) => !(k === '글' && a[i - 1] === '글')).join(' ');
+const want = ps => ps.map(p => p.h && API ? '인용구' : ({text: '글', rule: '선', card: '카드', quote: '포스트잇'})[p.k]).filter(Boolean).filter((k, i, a) => !(k === '글' && a[i - 1] === '글')).join(' ');
 // 글자 꾸밈 세기 (주인 11/06 '형광펜·색이 하나도 안 됨'): 받은 글과 에디터에 들어간 글에서 형광펜·글자 색·굵게 수 — 어디서 빠지는지 알림에 보임
 const fx = h => [/background-color/gi, /[^-]color\s*:/gi, /<(b|strong)[\s>]|font-weight:\s*(bold|[6-9]00)|class="[^"]*bold/gi].map(x => (h.match(x) || []).length);
-const R = {pieces: 0, done: 0, pics: [0, 0], cards: [0, 0], lines: [0, 0], quotes: [0, 0], tags: [0, 0], q: [], bad: [], notes: []};
+const R = {pieces: 0, done: 0, pics: [0, 0], cards: [0, 0], lines: [0, 0], quotes: [0, 0], tags: [0, 0], q: [], bad: [], notes: [], tagMiss: []};
+// v20: tagMiss 처음 값 [] — 발행 단추가 없어 태그를 못 넣은 채 끝나면 끝 알림에서 오류나던 것
+// v20 (주인 12/23): 에디터 속 길 (딜봇 설정 kkumi_api 가 켜졌을 때만 kkumi.py 가 이 자리에 static/kkumi_api.js 를 넣음 — 꺼져 있으면 null · 예전 길 그대로)
+const API = null;
 W.__kkumiReport = R;
 try { window.__kkumiReport = R; } catch (e) {}
 if (!empty() && !confirm('꾸미기: 아래에 이을까요?')) return;
@@ -529,6 +535,7 @@ if (!ps.length) { alert('꾸미기: 빈 글'); return; }
 W.__kkumi = 1;
 try {
   for (const p of ps) {
+    if (API && await API(p)) { R.done++; continue; }
     if (p.k === 'text') {
       const probe = (p.lines[p.lines.length - 1] || '').slice(0, 20);
       if (!await pasteIn(p.html, p.lines.join('\n'), probe)) { R.bad.push('글 안 들어감: ' + (probe || '사진')); if (!R.done) break; }

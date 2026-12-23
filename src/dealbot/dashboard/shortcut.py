@@ -449,6 +449,7 @@ def build_shortcut_script(
     stat_key: str,
     post_audit_key: str,
     include_autopub: bool = True,
+    api: bool = False,
 ) -> dict[str, Any]:
     """iOS Apple 단축어 '웹페이지에서 JavaScript 실행' 용 자급형 통합 스크립트 v3.
     원격 코드 실행(eval/new Function) 0건 · 5중 보호조치 방어선(24시간 잠금) · 다음 화면 원탭 안내 · 즉시 completion() 보장."""
@@ -469,7 +470,7 @@ def build_shortcut_script(
 
     if include_autopub:
         ap_expr = (
-            autopub._code()
+            autopub._code(api)  # api: 에디터 속 길 (kkumi_api — 주인 12/23 · 단축어는 길이 한도 없음)
             .replace("@@URL@@", ap_url)
             .replace("@@KEY@@", autopub_key)
             .replace("@@BLOGS@@", blogs_js)
@@ -1071,6 +1072,7 @@ class Shortcut:
                 stat_key=stk,
                 post_audit_key=ak,
                 include_autopub=bool(self.api.bot.settings.dashboard.auto_pub),
+                api=kkumi.api_on(db),
             )
             us = build_userscript(public_url, seoi_key=sk, stat_key=stk, post_audit_key=ak)
             return bundle, us, ""

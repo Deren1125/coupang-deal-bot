@@ -174,15 +174,43 @@ def encode_short(code: str) -> str:
     return quote(code, safe="-_.!~*'();/?:@&=+$,")
 
 
-@lru_cache(maxsize=1)
-def bookmarklet() -> str:
-    return "javascript:" + encode_short(minify(SRC.read_text(encoding="utf-8"), let=True))
+API_SRC = Path(__file__).resolve().parent / "static" / "kkumi_api.js"
+API_SLOT = "const API = null;\n"  # kkumi.js 의 자리 (딱 한 번)
+KV_API = "kkumi_api"  # 주인 12/23 팬 블로그 꾸밈 — 에디터 속 길(appendComponents) 켜기 · 기본 꺼짐 ("1" 일 때만 · 환경 변수 KKUMI_API=1 도)
 
 
-@lru_cache(maxsize=1)
-def ver() -> str:
-    """지금 책갈피 코드의 지문 (sha256 앞 10자) — 코드가 한 글자라도 바뀌면 달라짐."""
-    return hashlib.sha256(bookmarklet().encode("utf-8")).hexdigest()[:10]
+def api_on(db: Any = None) -> bool:
+    """에디터 속 길(static/kkumi_api.js)을 책갈피에 넣나 — 봇 DB kv kkumi_api="1" 또는 환경 변수 KKUMI_API=1. 기본 꺼짐."""
+    import os
+
+    if os.environ.get("KKUMI_API") == "1":
+        return True
+    try:
+        return db is not None and str(db.kv_get(KV_API) or "") == "1"
+    except Exception:  # noqa: BLE001 — DB 를 못 읽으면 꺼짐
+        return False
+
+
+def source(api: bool = False) -> str:
+    """kkumi.js 원본 (api=True 면 'const API = null;' 자리에 kkumi_api.js 식 — 머리 주석 뺌). autopub·writebm 도 이것을 읽는다."""
+    src = SRC.read_text(encoding="utf-8")
+    if src.count(API_SLOT) != 1:
+        raise ValueError("kkumi.js 에 API 자리가 없음")
+    if not api:
+        return src
+    expr = re.sub(r"\A\s*/\*.*?\*/\s*", "", API_SRC.read_text(encoding="utf-8"), count=1, flags=re.S).rstrip().rstrip(";")
+    return src.replace(API_SLOT, "const API = " + expr + ";\n")
+
+
+@lru_cache(maxsize=2)
+def bookmarklet(api: bool = False) -> str:
+    return "javascript:" + encode_short(minify(source(api), let=True))
+
+
+@lru_cache(maxsize=2)
+def ver(api: bool = False) -> str:
+    """지금 책갈피 코드의 지문 (sha256 앞 10자) — 코드가 한 글자라도 바뀌면 달라짐 (에디터 속 길을 켠 판은 따로)."""
+    return hashlib.sha256(bookmarklet(api).encode("utf-8")).hexdigest()[:10]
 
 
 @lru_cache(maxsize=1)
@@ -198,7 +226,7 @@ def acked(db: Any) -> str:
 
 def ack(db: Any, given: str) -> bool:
     """'설치했어요' — 지금 판의 지문일 때만 적는다 (옛 화면에서 누른 옛 지문은 받지 않음)."""
-    if given != ver():
+    if given != ver(api_on(db)):
         return False
     db.kv_set(KV_ACK, given)
     return True
@@ -206,14 +234,15 @@ def ack(db: Any, given: str) -> bool:
 
 def is_new(db: Any) -> bool:
     """설치했다고 한 판과 지금 판이 다름 (한 번도 안 눌렀어도 참 — 그때는 '다시 설치'가 곧 첫 확인)."""
-    return acked(db) != ver()
+    return acked(db) != ver(api_on(db))
 
 
 def view(db: Any = None) -> dict[str, Any]:
-    code = bookmarklet()
-    out: dict[str, Any] = {"code": code, "len": len(code), "steps": list(STEPS), "check": check_line(), "use": USE, "ver": ver(), "version": version()}
+    code = bookmarklet(api_on(db))
+    v = ver(api_on(db))
+    out: dict[str, Any] = {"code": code, "len": len(code), "steps": list(STEPS), "check": check_line(), "use": USE, "ver": v, "version": version()}
     if db is not None:
-        out["ack"] = acked(db) == ver()
+        out["ack"] = acked(db) == v
     return out
 
 

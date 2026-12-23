@@ -94,7 +94,7 @@ _TAG = re.compile(r"<[^>]+>")
 U_RE = re.compile(r"\d{6,20}")
 # kkumi.js 의 옛 줄 → 진행기 안에서만 바뀌는 줄 (딱 한 번씩 나와야 함)
 # v10: 껍데기가 쓰지 않는 도구(S·tap·tagIn·pubBtn)는 넘기지 않음 — 주소를 짧게 (BOTTOM·setSel 은 옛 껍데기 시험 tests/fixtures/autopub_v3.js 가 씀)
-TOOLS = "D, W, R, vis, press, wait, real, comps, body_, host, setSel, count, BOTTOM, any, nImg, quotes, cards, shape, centered, titleMid, MAIN_CENTER, tagsIn, catIn, bookIn"
+TOOLS = "API, D, W, R, vis, press, wait, real, comps, body_, host, setSel, count, BOTTOM, any, nImg, quotes, cards, shape, centered, titleMid, MAIN_CENTER, tagsIn, catIn, bookIn"
 PATCHES: tuple[tuple[str, str], ...] = (
     ("(async () => {\n", "async (document, alert, confirm, GOT, PRE) => {\n"),
     ("const got = await ask();\n", "const got = GOT;\n"),
@@ -182,9 +182,9 @@ def version() -> int:
     return int(m.group(1)) if m else 0
 
 
-def _core() -> str:
-    """꾸미기 책갈피 코드 → 진행기가 부르는 함수 (머리 주석 뺌 · PATCHES · 붙여넣기 칸 뺌)."""
-    src = re.sub(r"\A\s*/\*.*?\*/\s*", "", kkumi.SRC.read_text(encoding="utf-8"), count=1, flags=re.S)
+def _core(api: bool = False) -> str:
+    """꾸미기 책갈피 코드 → 진행기가 부르는 함수 (머리 주석 뺌 · PATCHES · 붙여넣기 칸 뺌). api: 에디터 속 길(kkumi_api.js — 주인 12/23, 설정 kkumi_api)."""
+    src = re.sub(r"\A\s*/\*.*?\*/\s*", "", kkumi.source(api), count=1, flags=re.S)
     for old, new in PATCHES:
         if src.count(old) != 1:
             raise ValueError(f"kkumi.js 에 없는 줄: {old.strip()[:40]}")
@@ -203,19 +203,19 @@ def _shell() -> str:
     return shell.rstrip().rstrip(";")
 
 
-@lru_cache(maxsize=1)
-def runner() -> str:
+@lru_cache(maxsize=2)
+def runner(api: bool = False) -> str:
     """진행기 코드 (함수 식 하나 — 'async CFG => {…}' · 줄이기 전 · 시험·읽기용)."""
-    return _shell().replace(SLOT, _core())
+    return _shell().replace(SLOT, _core(api))
 
 
-@lru_cache(maxsize=1)
-def _code() -> str:
+@lru_cache(maxsize=2)
+def _code(api: bool = False) -> str:
     """줄인 진행기: 껍데기는 한글 글을 Z('…') 로 (seoi.pack — 주소에서 한글 한 자가 9자 → 3자) · 꾸미기 코드는 줄이기만 (정규식 안에 따옴표가 있어 pack 하지 않음)."""
     shell = seoi.pack(kkumi.minify(_shell(), let=True))  # v8: 'const' → 'let' (꾸미기 책갈피와 같게 · 한 번 도는 함수라 뜻이 같음 — 제목 가운데 멈춤을 넣을 자리 ~600자)
     if shell.count(SLOT) != 1:
         raise ValueError("autopub.js 에 꾸미기 자리가 없음")
-    return HEAD + _join(shell.replace(SLOT, _zcore(kkumi.minify(_core(), let=True)))) + TAIL
+    return HEAD + _join(shell.replace(SLOT, _zcore(kkumi.minify(_core(api), let=True)))) + TAIL
 
 
 def _join(code: str) -> str:
@@ -237,11 +237,11 @@ def _zcore(core: str) -> str:
     return _ZLIT.sub(sub, core)
 
 
-def bookmarklet(endpoint: str, k: str) -> str:
+def bookmarklet(endpoint: str, k: str, api: bool = False) -> str:
     """javascript: 주소 — 진행기 통째 + 주소·열쇠·블로그 표 (따옴표·역슬래시 없는 글자만)."""
     if not re.fullmatch(r"https://[A-Za-z0-9.\-:]+/[A-Za-z0-9_/\-]+", endpoint) or not re.fullmatch(r"[A-Za-z0-9_\-]+", k):
         raise ValueError("bad endpoint or key")
-    return "javascript:" + kkumi.encode_short(_code().replace("@@URL@@", endpoint).replace("@@KEY@@", k).replace("@@BLOGS@@", seoi.blogs_json()))
+    return "javascript:" + kkumi.encode_short(_code(api).replace("@@URL@@", endpoint).replace("@@KEY@@", k).replace("@@BLOGS@@", seoi.blogs_json()))
 
 
 # ── 그날 기록
@@ -1005,11 +1005,16 @@ def today(db: Any, now: float, tz: ZoneInfo, rv: Any = None) -> dict[str, Any]:
 
 def view(db: Any, public_url: str, *, now: float | None = None, tz: ZoneInfo | None = None) -> dict[str, Any]:
     """연결 탭 설치 칸 (로그인 아래에서만 — 열쇠가 든 코드)."""
-    code = bookmarklet(public_url.rstrip("/") + PATH, key(db))
+    api = kkumi.api_on(db)
+    code = bookmarklet(public_url.rstrip("/") + PATH, key(db), api)
+    long_api = api and len(code) > LEN_MAX  # 에디터 속 길을 켠 판이 책갈피 한도를 넘으면 책갈피는 옛 길 판 · 에디터 속 길은 아이패드 단축어로 (주인 12/23)
+    if long_api:
+        code = bookmarklet(public_url.rstrip("/") + PATH, key(db))
     if len(code) > LEN_MAX:
         raise ValueError("bookmarklet too long")
     out: dict[str, Any] = {"code": code, "len": len(code), "steps": list(STEPS), "version": version(),
-                           "note": f"지금 판 v{version()} — 끝 요약 맨 끝이 v{version()} 이면 새 판이에요"}
+                           "note": f"지금 판 v{version()} — 끝 요약 맨 끝이 v{version()} 이면 새 판이에요"
+                           + (" · 에디터 속 길(탭 없이)은 책갈피에 다 안 들어가 단축어 판에만 있어요" if long_api else "")}
     if tz is not None:
         t = today(db, now or time.time(), tz)
         cools = [cool_text(b, u, tz) for b, u in cooled(db, now or time.time()).items()]
