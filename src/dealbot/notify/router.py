@@ -61,7 +61,8 @@ LOCAL_DIGEST = ("soldout", "publish_failed", "sns_failed")
 # 딜봇만 여는 급한 종류 (두 저장소 표에는 없음 — Blog-Auto 는 이 알림을 내지 않는다): 블로그 프로그램 신호가 끊김
 # x_big: X '큰 사건 바로 알림' (주인 11/15 — dashboard/xtoday.py). 푸시 + 할 일 줄만 — KAKAO_KINDS 에 넣지 않는다 (카톡 예비 없음)
 # reel_takedown: 신고된 딜 릴스를 인스타 API 로 못 지움 → 주인이 앱에서 바로 지워야 함 (주인 12/23 — dashboard/dealreel.py · 게시물 링크 붙음)
-# reel_unconfirmed: 릴스 발행 뒤 인스타 게시물 번호를 못 받음(올라갔는지 확인 · DM 안 켜짐) — 둘 다 푸시가 안 가면 카톡 예비까지 (KAKAO_KINDS)
+# reel_unconfirmed: 릴스 발행 뒤 인스타 게시물 번호를 못 받음(올라갔는지 확인 · DM 안 켜짐) — 푸시 + 할 일 줄만 · 카톡 예비 없음
+#   (주인 10/19 '카톡은 진짜 급한 것만' — KAKAO_KINDS 에는 reel_takedown 만)
 LOCAL_URGENT = ("blogauto_down", "x_big", "reel_takedown", "reel_unconfirmed")
 LINK_LABEL_KINDS = ("reel_takedown", "reel_unconfirmed")  # 푸시 버튼 이름을 링크 이름 그대로 ('인스타에서 열기')
 X_BIG_ROUTE = "/dashboard/#/sns/xt/"  # x_big 알림을 누르면 바로 그 사건 초안 화면 (iid 'x-big-<번호>' 의 번호)
@@ -73,7 +74,7 @@ REMOTE_LOGIN_GRACE_S = 5 * 60
 # 로그인·연결 끊김, 딜봇·블로그 프로그램 멈춤, 발행 실패·멈춤만. 링크·사진·확인 부탁은 푸시와 대시보드 할 일에만 (카톡 아님 —
 # 링크 요청이 곧 만료된다고 급함을 따로 표시하는 곳이 없어서). Blog-Auto 의 notify.KAKAO_URGENT 와 같은 뜻. 설정 notify.kakao_kinds
 KAKAO_KINDS = ("sns_auth", "claude_login", "selfcheck", "publisher_stuck", "publish_broken", "autolink_stop", "update_bad",
-               "blogauto_down", "reel_takedown", "reel_unconfirmed",
+               "blogauto_down", "reel_takedown",
                "login", "keyzard_login", "kakao_expiring", "upload_fail", "sched_blocked", "batch_fail", "job_error", "loop_error")
 NO_KAKAO = 0.0  # kakao_at 에 이 값 = 카톡 정책으로 넘기지 않음 (다시 보지 않게 표시만 — 취소 파일도 없음)
 SEVS = ("stop", "hot", "todo", "info")

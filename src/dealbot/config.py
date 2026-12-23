@@ -595,8 +595,8 @@ class InstagramReelsConfig(BaseModel):
 class DealReelConfig(BaseModel):
     """딜 릴스(@oneul_hot_deal · 대시보드 딜 탭) 주인 결정 12/23 스위치. 모두 기본 켬."""
 
-    # (2) '서버로 받기'·저장 영상 올리기·공유가 끝나면 바로 올리지 않고 미리보기에 둔다 — 주인이 '발행'을 눌러야 올라감
-    preview_before_publish: bool = True
+    # (2) 미리보기 뒤 발행은 설정이 없다 — 코드 상수 dealreel.PREVIEW_BEFORE_PUBLISH=True 로 잠김 (주인 12/23 · 설정으로 못 끔.
+    #     옛 설정 파일에 preview_before_publish 줄이 남아 있어도 읽지 않는다)
     # (3) 신고·삭제 처리 때 인스타 API 로 지우기를 한 번 시도 (인스타 로그인 토큰은 지원 안 됨 → 큰 알림 + 바로 가기)
     takedown_api_delete: bool = True
     # (4) 인스타 공개 릴스도 후보로 (로그인·쿠키 없음 · 공식 검색 API 결과의 공개 주소만)

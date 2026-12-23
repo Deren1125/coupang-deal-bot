@@ -250,8 +250,10 @@ async def test_preview_discard_and_qc_still_blocks_at_publish(bot: DealBot) -> N
     assert st == 409 and d3["code"] == "preview_stale" and pub_log == []
 
 
-async def test_preview_setting_off_publishes_at_once(bot: DealBot) -> None:
-    bot.settings.deal_reel.preview_before_publish = False
+async def test_preview_cannot_be_turned_off_by_setting(bot: DealBot) -> None:
+    # 12/23 3차 검수: 미리보기 뒤 발행은 코드 상수 — 설정 칸이 없고, 억지로 붙여도 바로 발행되지 않는다
+    assert dealreel.PREVIEW_BEFORE_PUBLISH is True
+    object.__setattr__(bot.settings.deal_reel, "__dict__", {**bot.settings.deal_reel.__dict__, "preview_before_publish": False})
     desk = bot.dashboard.api.dealreel  # type: ignore[union-attr]
     h = session_headers(bot)
     reel_finder.save_candidates(bot.db, [_cand()])
@@ -259,7 +261,7 @@ async def test_preview_setting_off_publishes_at_once(bot: DealBot) -> None:
     desk.shorts_call_fn = _ok_shorts([])
     desk.publish_fn = _publisher(pub_log)
     st, d, _ = await post_json(bot, f"{API}/candidate_fetch", {"candidate_id": "rc_yt1", "auto_publish": True}, h)
-    assert st == 200 and d["published"] is True and len(pub_log) == 1
+    assert st == 200 and d["published"] is False and d["preview"] is True and pub_log == []
 
 
 # ---------------------------------------------------------------- (c) 신고 → 인스타에서도 지우기 · 영구 제외

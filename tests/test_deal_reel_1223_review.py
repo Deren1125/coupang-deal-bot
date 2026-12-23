@@ -190,6 +190,7 @@ async def test_discard_after_manual_upload_keeps_instagram_phone_save_flag(bot: 
 async def test_takedown_alert_is_urgent_with_post_link_through_real_notifier(bot: DealBot) -> None:
     assert nrouter.urgency("reel_takedown") == "URGENT" and nrouter.urgency("reel_unconfirmed") == "URGENT"
     assert "reel_takedown" in nrouter.LOCAL_URGENT and "reel_takedown" in nrouter.KAKAO_KINDS
+    assert "reel_unconfirmed" not in nrouter.KAKAO_KINDS  # 주인 10/19 '카톡은 진짜 급한 것만' — 번호 못 받음은 푸시·할 일까지만
     assert "reel_takedown" not in nrouter.URGENCY  # 두 저장소가 같이 쓰는 표(계약)는 그대로
 
     desk = bot.dashboard.api.dealreel  # type: ignore[union-attr]

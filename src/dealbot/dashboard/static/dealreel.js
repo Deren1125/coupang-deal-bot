@@ -758,6 +758,8 @@ function draw() {
       el('p', {class: 'dr-sub', text: '영상만 올림 · 레퍼럴 없는 물건 자동 차단 · 받기·편집이 끝나면 미리보기 → "발행"을 눌러야 올라갑니다 · 원본 저장 뒤 "공유 → Deren" 하면 해당 후보에 자동 연결돼요'}),
       previews.length ? el('div', {class: 'dr-lbl'}, `미리보기 — 확인 뒤 발행 (${previews.length})`) : null,
       capTxt ? el('div', {class: (cap.used >= cap.cap ? 'dr-warn' : 'dr-meta') + ' dr-cap', text: capTxt}) : null,
+      // 12/23: 오늘 인스타 받기가 한 번 막힘 → 내일까지 인스타 영상은 서버로 안 받음 (서버 글 그대로 한 줄)
+      (data && data.ig_day_stop && data.ig_day_stop.on) ? el('div', {class: 'dr-warn dr-igstop', text: String(data.ig_day_stop.text || '')}) : null,
       previews.map(renderPreviewCard),
       candBar,
       lastFindTxt ? el('div', {class: 'dr-meta dr-find-res', text: lastFindTxt}) : null,

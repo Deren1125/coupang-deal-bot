@@ -122,6 +122,15 @@ KV_IG_FAILED_URLS = "dealreel:ig_failed_urls"  # 한 번이라도 받기에 실�
 IG_FAILED_URLS_MAX = 500
 IG_ANY_FAIL_TAIL = " — 인스타 영상은 다시 받지 않아요 (폰에서 저장해 직접 올리기)"
 IG_DISCARD_NOTE = "미리보기를 버렸어요 — 인스타 영상은 서버로 다시 받지 않아요 (폰에 저장한 영상으로 다시 올리기)"
+# 주인 12/23 (3차 검수): 미리보기 뒤 발행은 코드 상수 — 설정으로 끌 수 없다 (STOCK_AUTO_ENABLED 와 같은 방식)
+PREVIEW_BEFORE_PUBLISH = True
+# 인스타 주소는 릴스 코드로 맞춘다 (/reel/·/reels/·/p/·/tv/ · 앞에 /계정/ · www·m·instagr.am · 쿼리·# 무시) — 모양만 바꾼 같은 릴스가 '다시 받지 않음'을 못 지나가게
+_IG_CODE_PATH_RE = re.compile(r"(?:^|/)(?:reel|reels|p|tv)/([A-Za-z0-9_-]{5,40})(?:/|$)", re.IGNORECASE)
+KV_IG_FETCHING = "dealreel:ig_fetching"  # 지금 쇼츠 서버로 보내 받는 중인 인스타 주소 {열쇠: 시작 시각} — 보내기 전에 적는다 (동시에 두 번 안 보냄 · 중간에 죽으면 실패로)
+KV_IG_STOP_DAY = "dealreel:ig_stop_day"  # 인스타 받기가 실패한 날(앱 시간대 날짜) — 그날은 어떤 인스타 후보도 받지 않는다
+IG_FETCHING_NOTE = "이 인스타 영상은 지금 받는 중이에요 — 잠시 뒤 미리보기를 봐 주세요"
+IG_DAY_STOP_NOTE = "오늘 인스타 받기가 한 번 막혀서 내일까지 인스타 영상은 서버로 받지 않아요 — 폰에서 저장해 직접 올려 주세요"
+IG_DIED_NOTE = "받는 중에 프로그램이 꺼졌어요"
 UNCONFIRMED = "published_unconfirmed"  # 발행은 됐다는데 인스타 게시물 번호를 못 받음 — DM 안 켬 · 다시 발행 안 됨
 PUBLISHED_STATES = ("published", UNCONFIRMED)
 _FAKE_MEDIA_ID_RE = re.compile(r"^(?:reel_\d+|dry-run|none|null|0)$", re.IGNORECASE)
@@ -172,6 +181,14 @@ def _norm_source_url(url: str) -> str:
     if host == "m.youtube.com":
         host = "youtube.com"
     path = (pr.path or "").rstrip("/")
+    if host.startswith("m.") and is_instagram_url(u):
+        host = host[2:]
+    if is_instagram_url(u):
+        m = _IG_CODE_PATH_RE.search(pr.path or "")
+        if m:
+            return f"instagram.com/reel/{m.group(1).lower()}"
+        if host.endswith("instagr.am"):
+            host = "instagram.com"
     if host in ("youtube.com", "youtu.be"):
         vid = ""
         if host == "youtu.be":
@@ -245,9 +262,9 @@ def is_instagram_url(url: str) -> bool:
 
 
 def real_media_id(raw: Any) -> str:
-    """인스타가 돌려준 진짜 게시물 번호만 (없으면 ''). 예전 코드가 지어낸 'reel_<시각>' 은 진짜가 아니다."""
+    """인스타가 돌려준 진짜 게시물 번호만 — 숫자로만 된 것 (없거나 다른 모양이면 ''). 예전 코드가 지어낸 'reel_<시각>' 은 진짜가 아니다."""
     mid = str(raw if raw is not None else "").strip()
-    if not mid or _FAKE_MEDIA_ID_RE.fullmatch(mid) or len(mid) > 64:
+    if _FAKE_MEDIA_ID_RE.fullmatch(mid) or not re.fullmatch(r"[0-9]{1,64}", mid):  # 숫자만 — 지우기 길(_takedown_instagram)과 같은 기준
         return ""
     return mid
 
@@ -736,6 +753,7 @@ class DealReelDesk:
         self.media_fetch_fn = media_fetch_fn  # (mp4_url) → bytes — 미리보기 영상 받기 (시험)
         self.previews_dir = self.base_dir / "previews"
         self._pub_lock = asyncio.Lock()  # 발행은 한 번에 하나 (하루 상한·두 번 발행을 동시에 눌러도 지키게)
+        self._ig_inflight: set[str] = set()  # 이 프로세스가 지금 받는 중인 인스타 열쇠 (KV 표시는 있는데 여기 없으면 = 받다가 죽은 것)
 
     def _opt(self, name: str, default: Any = True) -> Any:
         return getattr(getattr(self.bot.settings, "deal_reel", None), name, default)
@@ -754,11 +772,102 @@ class DealReelDesk:
             return []
         return [str(x) for x in raw if isinstance(x, str)] if isinstance(raw, list) else []
 
-    def _note_ig_failed(self, url: str) -> None:
-        """인스타 주소가 한 번 실패함 — 다시는 쇼츠 서버로 보내지 않게 적어 둔다 (주인 12/23: 막히면 재시도 없음)."""
+    def _today_local(self, at: datetime | None = None) -> str:
+        try:
+            tz = ZoneInfo(str(self.bot.settings.app.timezone or "Asia/Seoul"))
+        except Exception:  # noqa: BLE001
+            tz = ZoneInfo("Asia/Seoul")
+        return (at or datetime.now(UTC)).astimezone(tz).date().isoformat()
+
+    def _ig_stop_day(self, day: str = "") -> None:
+        """인스타 받기가 막힌 날을 적는다 — 그날은 어떤 인스타 후보도 받지 않는다 (주인 12/23: 막히면 재시도 없음 · 막힌 IP 로 더 안 보냄)."""
+        day = day or self._today_local()
+        try:
+            if day > str(self.bot.db.kv_get(KV_IG_STOP_DAY) or ""):
+                self.bot.db.kv_set(KV_IG_STOP_DAY, day)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("dealreel: ig stop day 기록 실패: %s", type(exc).__name__)
+
+    def _ig_stopped_today(self) -> bool:
+        try:
+            return str(self.bot.db.kv_get(KV_IG_STOP_DAY) or "") >= self._today_local()
+        except Exception:  # noqa: BLE001
+            return True  # 못 읽으면 받지 않는 쪽
+
+    def _ig_fetching(self) -> dict[str, str]:
+        try:
+            raw = json.loads(self.bot.db.kv_get(KV_IG_FETCHING) or "{}")
+        except Exception:  # noqa: BLE001
+            return {}
+        return {str(k): str(v) for k, v in raw.items()} if isinstance(raw, dict) else {}
+
+    def _ig_fetch_begin(self, url: str) -> bool:
+        """쇼츠 서버로 보내기 **전에** '받는 중' 표시를 적는다. 못 적으면 False (보내지 않음)."""
+        nu = _norm_source_url(url)
+        if not nu:
+            return False
+        cur = self._ig_fetching()
+        cur[nu] = datetime.now(UTC).isoformat(timespec="seconds")
+        try:
+            self.bot.db.kv_set(KV_IG_FETCHING, json.dumps(cur, ensure_ascii=False))
+        except Exception as exc:  # noqa: BLE001
+            log.warning("dealreel: ig fetching 표시 실패: %s", type(exc).__name__)
+            return False
+        self._ig_inflight.add(nu)
+        return True
+
+    def _ig_fetch_end(self, url: str) -> None:
+        nu = _norm_source_url(url)
+        self._ig_inflight.discard(nu)
+        cur = self._ig_fetching()
+        if nu in cur:
+            del cur[nu]
+            try:
+                self.bot.db.kv_set(KV_IG_FETCHING, json.dumps(cur, ensure_ascii=False))
+            except Exception as exc:  # noqa: BLE001
+                log.warning("dealreel: ig fetching 표시 지우기 실패: %s", type(exc).__name__)
+
+    def _sweep_ig_stale(self) -> None:
+        """'받는 중' 표시가 남았는데 이 프로세스가 받고 있지 않다 = 받다가 죽은 것 → 실패로 (그 주소는 다시 안 보냄 · 그날 인스타 쉼)."""
+        cur = self._ig_fetching()
+        stale = {k: v for k, v in cur.items() if k not in self._ig_inflight}
+        if not stale:
+            return
+        failed = self._ig_failed_urls()
+        for k, started in stale.items():
+            if k not in failed:
+                failed.append(k)
+            try:
+                self._ig_stop_day(self._today_local(datetime.fromisoformat(started.replace("Z", "+00:00"))))
+            except (ValueError, TypeError):
+                self._ig_stop_day()
+        try:
+            self.bot.db.kv_set(KV_IG_FAILED_URLS, json.dumps(failed[-IG_FAILED_URLS_MAX:], ensure_ascii=False))
+            self.bot.db.kv_set(KV_IG_FETCHING, json.dumps({k: v for k, v in cur.items() if k not in stale}, ensure_ascii=False))
+        except Exception as exc:  # noqa: BLE001
+            log.warning("dealreel: ig stale 정리 실패: %s", type(exc).__name__)
+            return
+        cands = reel_finder.load_candidates(self.bot.db)
+        changed = False
+        for c in cands:
+            if not is_ig_candidate(c) or c.get("status") not in ("pending", "waiting"):
+                continue
+            if stale.keys() & {_norm_source_url(str(c.get("source_url") or "")), _norm_source_url(str(c.get("video_url") or ""))}:
+                c["status"] = "failed"
+                c["note"] = (IG_DIED_NOTE + IG_ANY_FAIL_TAIL)[:160]
+                c["manual_upload_needed"] = True
+                changed = True
+        if changed:
+            reel_finder.save_candidates(self.bot.db, cands)
+
+    def _note_ig_failed(self, url: str, *, stop_day: bool = False) -> None:
+        """인스타 주소가 한 번 실패함 — 다시는 쇼츠 서버로 보내지 않게 적어 둔다 (주인 12/23: 막히면 재시도 없음).
+        stop_day: 실제로 받기를 시도해 실패한 것 → 그날 인스타 받기를 모두 쉰다."""
         nu = _norm_source_url(url)
         if not nu or not is_instagram_url(url):
             return
+        if stop_day:
+            self._ig_stop_day()
         cur = self._ig_failed_urls()
         if nu in cur:
             return
@@ -772,6 +881,7 @@ class DealReelDesk:
         """이 인스타 주소를 서버로 (다시) 받으면 안 되는가 — 실패 기록이 있거나, 같은 주소 후보가 실패·'폰에서 저장' 표시."""
         if not is_instagram_url(url):
             return False
+        self._sweep_ig_stale()
         nu = _norm_source_url(url)
         if nu and nu in self._ig_failed_urls():
             return True
@@ -961,6 +1071,10 @@ class DealReelDesk:
         ig_src = video_file is None and is_instagram_url(video_url)
         if ig_src and self._ig_fetch_blocked(video_url, candidate_id):
             return None, (409, "ig_no_retry", IG_NO_RETRY_NOTE)
+        if ig_src and self._ig_stopped_today():  # 오늘 인스타 받기가 한 번 막힘 → 내일까지 어떤 인스타 주소도 안 보냄
+            return None, (409, "ig_day_stop", IG_DAY_STOP_NOTE)
+        if ig_src and _norm_source_url(video_url) in self._ig_inflight:  # 같은 릴스를 동시에 두 번 받지 않는다
+            return None, (409, "ig_fetching", IG_FETCHING_NOTE)
 
         # 5) 가격 카드 '평소가' 기준(price_history 최근 30일 vs '쿠팡 표시가') + 내림 후크 허용 여부
         price_basis = resolve_price_card_basis(self.bot.db, deal)
@@ -1002,12 +1116,22 @@ class DealReelDesk:
 
         shorts_base = _shorts_base_url()
         token = _shorts_api_token()
+        # 인스타 주소는 보내기 **전에** '받는 중' 표시 (여기까지 4-1 검사부터 await 가 없어 두 요청이 같이 지나가지 못한다).
+        # 표시는 KV 에 남는다 — 받다가 프로세스가 죽으면 다음에 실패로 처리되어 그 주소는 다시 안 나간다.
+        if ig_src and not self._ig_fetch_begin(video_url):
+            return None, (409, "ig_fetching", IG_FETCHING_NOTE)
         try:
             res = await asyncio.to_thread(self.shorts_call_fn, shorts_base, token, payload, video_file)
+        except asyncio.CancelledError:
+            if ig_src:  # 끊긴 요청 — 쇼츠 서버로는 이미 나갔을 수 있다 → 실패로 (다시 안 보냄)
+                self._note_ig_failed(video_url, stop_day=True)
+                self._ig_fetch_end(video_url)
+            raise
         except Exception as exc:  # noqa: BLE001
             err_txt = str(exc)[:240]
             if ig_src:  # 인스타 주소는 실패 까닭이 무엇이든(시간 초과 포함) 한 번으로 끝 — 다시 받지 않음
-                self._note_ig_failed(video_url)
+                self._note_ig_failed(video_url, stop_day=True)
+                self._ig_fetch_end(video_url)
             if is_ig_download_failure(err_txt, video_url=video_url):
                 if candidate_id:
                     self._mark_candidate_status(candidate_id, "failed", IG_FETCH_FAIL_NOTE, manual_upload_needed=True)
@@ -1020,7 +1144,8 @@ class DealReelDesk:
             res_code = str((res or {}).get("code") or "")
             msg = str((res or {}).get("error") or (res or {}).get("detail") or "딜 릴스 만들기에 실패했어요")
             if ig_src:
-                self._note_ig_failed(video_url)
+                self._note_ig_failed(video_url, stop_day=True)
+                self._ig_fetch_end(video_url)
             if is_ig_download_failure(msg, code=res_code, video_url=video_url):
                 if candidate_id:
                     self._mark_candidate_status(candidate_id, "failed", IG_FETCH_FAIL_NOTE, manual_upload_needed=True)
@@ -1029,6 +1154,8 @@ class DealReelDesk:
                 self._mark_candidate_status(candidate_id, "failed", msg[:90] + IG_ANY_FAIL_TAIL, manual_upload_needed=True)
             return None, (422, "make_failed", msg[:240])
 
+        if ig_src:
+            self._ig_fetch_end(video_url)
         mp4_url = str(res.get("mp4_url") or "").strip()
         if mp4_url.startswith("/") and shorts_base:
             mp4_url = shorts_base.rstrip("/") + mp4_url
@@ -1267,11 +1394,17 @@ class DealReelDesk:
 
     @staticmethod
     def _preview_too_old(target: dict[str, Any]) -> bool:
+        """만든 때가 없거나 못 읽으면 오래된 것으로 본다 (언제 가격인지 모르는 미리보기는 올리지 않음)."""
+        raw = target.get("created_at")
+        if not isinstance(raw, str) or not raw.strip():
+            return True
         try:
-            made = datetime.fromisoformat(str(target.get("created_at") or "").replace("Z", "+00:00"))
-        except ValueError:
-            return False
-        return datetime.now(UTC) - made > timedelta(hours=PREVIEW_MAX_AGE_HOURS)
+            made = datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
+            if made.tzinfo is None:
+                made = made.replace(tzinfo=UTC)
+            return datetime.now(UTC) - made > timedelta(hours=PREVIEW_MAX_AGE_HOURS)
+        except (ValueError, TypeError, OverflowError):
+            return True
 
     def _hold_preview(self, reel_id: str) -> dict[str, Any] | None:
         """만든 릴스를 '미리보기'에 둔다 — 올리지 않음. 캡션과 7항목 검사 결과를 같이 적어 화면에 보여 준다."""
@@ -1316,7 +1449,7 @@ class DealReelDesk:
         auto_publish: bool | None = None,
     ) -> dict[str, Any]:
         """편집 → (주인 12/23) 미리보기에 두기. 주인이 '발행'을 눌러야 7항목 검사 → 발행 + 댓글→DM.
-        auto_publish=True 이거나 설정 deal_reel.preview_before_publish 를 끈 경우에만 예전처럼 바로 발행."""
+        PREVIEW_BEFORE_PUBLISH(코드 상수)가 켜져 있는 한 auto_publish 를 보내도 바로 발행하지 않는다 (설정으로 못 끔)."""
         rec, err_t = await self._render_record(
             deal=deal,
             source_credit=source_credit,
@@ -1333,7 +1466,7 @@ class DealReelDesk:
             st, code, msg = err_t or (500, "failed", "릴스 생성 실패")
             return {"ok": False, "published": False, "status_code": st, "code": code, "text": msg}
 
-        publish_now = bool(auto_publish) if auto_publish is not None else not bool(self._opt("preview_before_publish"))
+        publish_now = (not PREVIEW_BEFORE_PUBLISH) and auto_publish is not False
         if not publish_now:
             held = self._hold_preview(rec["id"]) or rec
             if candidate_id:
@@ -1581,6 +1714,7 @@ class DealReelDesk:
         return 200, data, ctype, headers
 
     async def state(self, query: dict[str, str]) -> Any:
+        self._sweep_ig_stale()
         doc = self._load()
         reels = list(doc.get("reels") or [])
         reported = dict(doc.get("reported_sources") or {})
@@ -1637,7 +1771,8 @@ class DealReelDesk:
                 for r in reels
                 if (r.get("takedown") or {}).get("state") == TAKEDOWN_MANUAL
             ],
-            "preview_before_publish": bool(self._opt("preview_before_publish")),
+            "preview_before_publish": bool(PREVIEW_BEFORE_PUBLISH),
+            "ig_day_stop": {"on": True, "text": IG_DAY_STOP_NOTE} if self._ig_stopped_today() else {"on": False, "text": ""},
             "daily_cap": {"cap": self._daily_cap(), "used": self._published_today(doc)},
             "stock_auto": bool(STOCK_AUTO_ENABLED),
             "counts": counts,
@@ -1713,14 +1848,18 @@ class DealReelDesk:
             # 인스타는 막히면 다시 시도하지 않는다 (주인 12/23 결정 4 — 쿠키·계정·프록시·재시도 없음)
             return _jresp(409, {"ok": False, "status": "error", "code": "ig_no_retry", "text": IG_NO_RETRY_NOTE,
                                 "manual_upload_needed": True, "candidate_id": cid})
+        if is_ig and self._ig_stopped_today():  # 오늘 인스타가 한 번 막힘 — 이 후보는 실패로 적지 않는다 (요청이 나가지 않았음)
+            return _jresp(409, {"ok": False, "status": "error", "code": "ig_day_stop", "text": IG_DAY_STOP_NOTE, "candidate_id": cid})
+        if is_ig and _norm_source_url(raw_src) in self._ig_inflight:
+            return _jresp(409, {"ok": False, "status": "error", "code": "ig_fetching", "text": IG_FETCHING_NOTE, "candidate_id": cid})
         try:
             video_url = check_video_url(raw_src)
         except ValueError as exc:
             self._mark_candidate_status(cid, "failed", str(exc))
             return _err(400, "bad_video_url", str(exc))
 
-        # 미리보기 설정이 켜져 있으면 요청이 auto_publish 를 보내도 바로 올리지 않는다 (옛 화면이 남아 있어도 안전)
-        publish_now = (not bool(self._opt("preview_before_publish"))) and bool(body.get("auto_publish", True))
+        # 미리보기 뒤 발행(코드 상수)이라 요청이 auto_publish 를 보내도 바로 올리지 않는다 (옛 화면이 남아 있어도 안전)
+        publish_now = (not PREVIEW_BEFORE_PUBLISH) and bool(body.get("auto_publish", True))
         res = await self.make_and_autopublish(
             deal=cand.get("deal") or {},
             source_credit=str(cand.get("source_credit") or cand.get("channel_title") or ""),
@@ -1734,6 +1873,8 @@ class DealReelDesk:
         if not res.get("ok"):
             code = str(res.get("code") or "failed")
             msg = str(res.get("text") or "자동 받기 실패")
+            if code in ("ig_day_stop", "ig_fetching"):  # 쇼츠 서버로 나가지 않은 거절 — 후보를 실패로 적지 않는다
+                return _jresp(409, {"ok": False, "status": "error", "code": code, "text": msg, "candidate_id": cid})
             ig_dl = code == "ig_download_failed" or is_ig_download_failure(msg, code=code, video_url=video_url)
             # 인스타 후보는 실패 까닭이 무엇이든 한 번 실패하면 '폰에서 저장' (주인 12/23 — 시간 초과·502 도 다시 받지 않음)
             manual_flag = ig_dl or is_ig
@@ -1980,14 +2121,14 @@ class DealReelDesk:
             action_id=None,
         )
 
-        # 주인 12/23: 미리보기 설정이 켜져 있으면 auto_publish 를 보내도 바로 올리지 않고 미리보기에 둔다
-        if bool(self._opt("preview_before_publish")):
+        # 주인 12/23: 미리보기 뒤 발행(코드 상수 — 설정으로 못 끔)이라 auto_publish 를 보내도 바로 올리지 않고 미리보기에 둔다
+        if PREVIEW_BEFORE_PUBLISH:
             held = self._hold_preview(rec["id"]) or rec
             if rec.get("candidate_id"):
                 self._mark_candidate_status(str(rec["candidate_id"]), "preview", PREVIEW_NOTE, manual_upload_needed=False)
             return _jresp(200, {"ok": True, "reel": self._reel_view(held), "published": False, "preview": True})
 
-        # (미리보기 설정을 끈 경우만) auto_publish=True 이면 바로 자동 검사 → 발행 + DM
+        # (PREVIEW_BEFORE_PUBLISH 상수를 코드에서 내린 경우만 — 지금은 닿지 않는 길) auto_publish=True 이면 바로 자동 검사 → 발행 + DM
         if bool(body.get("auto_publish")):
             pub_rec, pub_err = await self._publish_record(rec["id"])
             if pub_err is not None or pub_rec is None:
