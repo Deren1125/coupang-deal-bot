@@ -427,6 +427,13 @@ def view(bot: Any, now: float | None = None) -> dict[str, Any]:
         ex = {"rising": [], "rests": []}
     ex["stats"] = None  # '오늘 통계 보내기' 할 일 줄은 뺌 (주인 11/14 — 알림으로: notify/stats_remind)
     ex.update(meta(bot, now))
+    try:  # '대표 시안 보기 (n편)' 한 줄 (주인 12/23 — coverprev · 미리보기 글이 없으면 칸 없음)
+        from dealbot.dashboard import coverprev
+
+        if (cv := coverprev.link(bot)):
+            ex["cv"] = cv
+    except Exception as e:  # noqa: BLE001
+        log.warning("routine cover preview failed: %s", type(e).__name__)
     if not r:
         return {"day": None, "today": False, "slots": [], "overflow": 0, "done": 0, "total": 0, "ably": ably, "gate": None, "nb": None, **ex}
     hm = datetime.fromtimestamp(now, _tz(bot)).strftime("%H:%M")

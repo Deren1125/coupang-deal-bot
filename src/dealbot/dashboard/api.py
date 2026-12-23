@@ -376,6 +376,10 @@ class DashApi:
         from dealbot.dashboard import shortcut
 
         self.shortcut = shortcut.register(web, self)
+        # 대표 시안 미리보기 화면 (주인 12/23 — dashboard/coverprev.py · /dashboard/cover_preview/ · 로그인 아래 · app.js 무접촉)
+        from dealbot.dashboard import coverprev
+
+        self.coverprev = coverprev.register(web, self)
         # 딜 탭 '릴스 만들기' (주인 12/10 결정 — dashboard/dealreel.py · @oneul_hot_deal)
         from dealbot.dashboard import dealreel
 

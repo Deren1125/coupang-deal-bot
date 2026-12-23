@@ -397,12 +397,13 @@ function part(k, label, extra, hot) {
 function draw() {
   if (!box) return;
   const ok = !!(data && data.slots && data.total), ab = ably(), top = by() ? null : rising(), st = data && data.stats && el('p', {class: 'note'}, '📊 ' + data.stats),
-    sd = data && data.stale_dropped && el('p', {class: 'note'}, '🧹 ' + data.stale_dropped);
-  box.hidden = !ok && !ab.length && !top && !st && !sd;
+    sd = data && data.stale_dropped && el('p', {class: 'note'}, '🧹 ' + data.stale_dropped),
+    cv = data && data.cv && el('p', {class: 'note'}, '🎨 ', el('a', {class: 'lnk', href: data.cv.url}, data.cv.label));
+  box.hidden = !ok && !ab.length && !top && !st && !sd && !cv;
   if (box.hidden) { box.replaceChildren(); return; }
   const bar = el('i');
   if (ok) bar.style.width = Math.round(100 * data.done / data.total) + '%';
-  box.replaceChildren(...[top, st, ok ? [...(by() ? [] : pasteBox()), sd,
+  box.replaceChildren(...[top, st, cv, ok ? [...(by() ? [] : pasteBox()), sd,
     el('div', {class: 'top', style: 'margin:4px 0 6px'}, el('h2', {}, by() ? `오늘 손일 ${data.done}/${data.total} 끝냄` : `오늘 할 일 · ${data.done}/${data.total}`),
       el('button', {class: 'lnk', type: 'button', onclick: () => setBy(by() ? 'slot' : 'blog')}, by() ? '시간대별로' : '블로그별로'),
       el('button', {class: 'lnk', type: 'button', onclick: load}, '다시 보기')),

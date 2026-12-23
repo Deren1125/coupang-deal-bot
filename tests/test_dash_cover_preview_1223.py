@@ -72,5 +72,32 @@ async def test_post_sheet_shows_three_previews_through_thumb_route(cbot: DealBot
     assert status == 200 and raw.startswith(b"\xff\xd8")
     status, _, _ = await get_json(cbot, "/dashboard/thumb/" + CV["items"][0]["full"], {})
     assert status in (302, 401, 403)  # 로그인 없이는 안 보임
-    js = (webapp.STATIC_DIR / "app.js").read_text(encoding="utf-8")
-    assert "d.cv" in js and "tile(x)" in js  # 시트: 줄 제목 + 세 장 (누르면 big — 크게·새 창)
+    assert "cv" not in (webapp.STATIC_DIR / "app.js").read_text(encoding="utf-8").split("d.note")[1][:200]  # app.js 무접촉 (12/23 코디)
+
+
+async def test_cover_preview_page_and_routine_link(cbot: DealBot, settings: Settings, tmp_path: Path) -> None:
+    """/dashboard/cover_preview/ — 로그인 아래 HTML 한 장 (스크립트 없음) · 할 일 탭 '대표 시안 보기 (n편)' 한 줄 (routine.js)."""
+    write_export(tmp_path / "blogauto.json")
+    blogauto_status(settings)
+    status, body, _ = await get_json(cbot, "/dashboard/api/routine", session_headers(cbot))
+    assert status == 200 and "cv" not in body  # 미리보기 글이 없으면 줄 숨김
+    status, page, _ = await get_json(cbot, "/dashboard/cover_preview/", session_headers(cbot))
+    assert status == 200 and "아직 시안이 없어요" in page
+    posts = fixture("export_v2.json")["posts"]
+    posts["issue"][0]["cover_preview"] = dict(CV, phrase="<b>하... 이 결말</b>")
+    write_export(tmp_path / "blogauto.json", posts=posts)
+    status, body, _ = await get_json(cbot, "/dashboard/api/routine", session_headers(cbot))
+    assert status == 200 and body["cv"] == {"url": "/dashboard/cover_preview/", "label": "대표 시안 보기 (1편)", "n": 1}
+    status, page, head = await get_json(cbot, "/dashboard/cover_preview/", session_headers(cbot))
+    assert status == 200 and "대표 시안 (고르기 전 미리보기)" in page and "데런픽 #46" in page
+    for x in CV["items"]:
+        assert f'href="/dashboard/thumb/{x["full"]}" target="_blank"' in page and f'src="/dashboard/thumb/{x["thumb"]}"' in page
+    assert "손글씨" in page and "둥근 라벨" in page and "굵은 글꼴" in page
+    assert "<b>하" not in page and "&lt;b&gt;" in page  # 글자는 이스케이프
+    assert "<script>" not in page and "script-src 'self'" in head.get("Content-Security-Policy", "")  # 페이지 안 스크립트 없음
+    status, _, _ = await get_json(cbot, "/dashboard/cover_preview/", {})
+    assert status in (302, 303, 401)  # 로그인 없이는 안 보임 (로그인 화면으로)
+    status, _, head = await get_json(cbot, "/dashboard/cover_preview", session_headers(cbot))
+    assert status == 301
+    js = (webapp.STATIC_DIR / "routine.js").read_text(encoding="utf-8")
+    assert "data.cv.url" in js and "data.cv.label" in js
