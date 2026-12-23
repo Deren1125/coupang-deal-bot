@@ -152,6 +152,7 @@ STEPS = (
     "네이버가 자동입력 방지·보호조치·이용 제한·한도 안내를 보이면 풀지 않고 바로 멈추고, 그 블로그의 하루치 한 번에는 24시간 쉬어요 (그동안 다시 눌러도 하지 않아요). "
     "다른 블로그는 그 블로그 프로필에서 같은 식으로 (한 번에 로그인된 블로그 하나의 글만 해요).",
 )
+RICH_V = 15  # 큰 따옴표 소제목·긴 선 표시(kkumi.MARK_RICH)를 알아보는 첫 판 — 책갈피가 보낸 v 가 이보다 낮으면(없어도) 표시를 빼고 줌 (12/23 검수)
 LEN_MAX = 50500  # 11/28 꾸미기 v16 (대표 한 장) +0.2KB → 50.1KB · 49.9KB 가 아이패드에서 돎 — '글쓰기 한 번에'(writebm.LEN_MAX)와 같은 한도 — 꾸미기(29KB) + 껍데기 · 넘으면 ValueError (연결 탭이 503)
 HEAD = "(async()=>{const W=window;if(W.__apr){W.__apb&&W.__apb();return}W.__apr=1;try{await("
 TAIL = (")({u:'@@URL@@',k:'@@KEY@@',bl:JSON.parse('@@BLOGS@@')})}catch(e){const o=document.createElement('div');"
@@ -1089,13 +1090,15 @@ def act(db: Any, form: dict[str, str], *, tz: ZoneInfo, now: float | None = None
         i = min(fit, key=lambda x: slots[str(x["id"])] or "")  # 계획 시각이 이른 글부터 (지금 발행 '' 이 맨 앞)
         p, at = i["paste"], slots[str(i["id"])]
         label = _label(at, now, tz) if at else "지금"
-        html = _stamped(str(p["html"]), at)
+        html, text = _stamped(str(p["html"]), at), _stamped(str(p.get("text") or ""), at)
+        if int(ver(form) or 0) < RICH_V:  # 옛 판 책갈피(다시 안 깐 아이패드)에는 새 표시 없이 — 짧은 선·보통 포스트잇으로 (12/23 검수)
+            html, text = kkumi.plain_marks(html), kkumi.plain_marks(text)
         last, gap = c["last"].get(blog, 0.0), c["gap"].get(blog, 0.0)
         ids = {str(x["id"]) for x in fit}
         plan = " · ".join(x for x in (plan_text({k: t for k, t in slots.items() if k in ids}, now, tz), lt) if x)
         return {"ok": True, "left": len(fit), "n": n + 1, "plan": plan, "m": n + min(len(fit), RUN_MAX - n),
                 "wait": max(0, math.ceil(last + gap - now)) if last else 0, "text": f"{name}: 남은 글 {len(rows)}",
-                "next": {"id": i["id"], "title": p["title"], "html": html, "text": _stamped(str(p.get("text") or ""), at), "at": at, "label": label,
+                "next": {"id": i["id"], "title": p["title"], "html": html, "text": text, "at": at, "label": label,
                          "photos": html.count("<img"), "disc": bool(DISC_RE.search(_TAG.sub("", html)))}}
     if a == "done":
         rid, r = str(form.get("id") or ""), str(form.get("r") or "")

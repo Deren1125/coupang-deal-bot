@@ -225,11 +225,11 @@ def act(db: Any, form: dict[str, str], *, tz: ZoneInfo, now: float | None = None
             fresh = isinstance(rv, dict) and rv.get("today")
             return {"ok": True, "next": None, "left": 0, "wait": 0,
                     "text": f"{NAMES[blog]}: 오늘 붙여 넣을 글이 더 없어요" if fresh else "오늘 할 일 목록이 아직 없어요 — 잠시 뒤 다시 눌러 주세요"}
-        i, p = rows[0], rows[0]["paste"]
+        i, p = rows[0], rows[0]["paste"]  # 글쓰기 한 번에(접음 11/16 · 판 번호가 꾸미기 판을 못 가림)는 늘 새 표시 없이 — 짧은 선·보통 포스트잇 (12/23 검수)
         w = i.get("when") if isinstance(i.get("when"), dict) else None
         return {"ok": True, "left": len(rows), "wait": max(0, math.ceil(c["last"] + c["gap"] - now)) if c["last"] else 0,
                 "text": f"{NAMES[blog]}: 남은 글 {len(rows)}",
-                "next": {"id": i["id"], "title": p["title"], "html": p["html"], "text": p.get("text") or "", "group": i["group"],
+                "next": {"id": i["id"], "title": p["title"], "html": kkumi.plain_marks(str(p["html"])), "text": kkumi.plain_marks(str(p.get("text") or "")), "group": i["group"],
                          "when": str(w.get("label") or "") if w else "", "photos": int(p.get("photos") or 0)}}
     if a == "done":
         blog, rid, r = _blog(form), str(form.get("id") or ""), str(form.get("r") or "")

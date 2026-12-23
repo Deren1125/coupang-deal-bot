@@ -220,6 +220,29 @@ def version() -> int:
     return int(m.group(1)) if m else 0
 
 
+MARK_RICH = "\u2061"  # Blog-Auto 묶음(paste.py)의 큰 따옴표 소제목(인용구 첫 줄 앞)·긴 선(표시 줄 \u2063 뒤) 표시 — 꾸미기 v20 · 하루치 v15 부터 알아봄
+
+
+def plain_marks(s: str) -> str:
+    """옛 판 책갈피에 줄 글: 새 표시(\u2061)를 뺀다 → 긴 선 줄 '\u2063\u2061' 은 옛 판도 아는 '\u2063'(짧은 선), 큰 따옴표 소제목은 보통 포스트잇.
+    (12/23 검수 — 꾸미기 v19 · 하루치 v14 는 표시 줄을 글자가 정확히 '\u2063' 일 때만 선으로 봐서, 새 표시가 오면 선이 빠지고 안 보이는 문단이 남거나
+    '글 안 들어감'으로 그 글을 못 올림.) 끝 태그 줄(\u2064 + \u200c·\u200d)은 이 글자를 쓰지 않아 그대로."""
+    return s.replace(MARK_RICH, "") if MARK_RICH in s else s
+
+
+def plain_view(v: Any) -> Any:
+    """routine.view() 값에서 붙여넣기 글(paste.html·text)의 새 표시를 뺀 사본 (받은 값은 고치지 않음 — 같은 목록을 하루치 한 번에도 읽음)."""
+    if isinstance(v, list):
+        return [plain_view(x) for x in v]
+    if not isinstance(v, dict):
+        return v
+    out = {k: plain_view(x) if isinstance(x, (dict, list)) else x for k, x in v.items()}
+    p = out.get("paste")
+    if isinstance(p, dict):
+        out["paste"] = {**p, **{k: plain_marks(p[k]) for k in ("html", "text") if isinstance(p.get(k), str)}}
+    return out
+
+
 def acked(db: Any) -> str:
     return str(db.kv_get(KV_ACK) or "") if db is not None else ""
 

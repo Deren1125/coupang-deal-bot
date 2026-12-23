@@ -166,12 +166,14 @@ def test_editor_path_falls_back_to_paste_when_the_editor_refuses() -> None:
     got = _run(INNER_API.replace("window.__model = [];", "window.__model = []; window.__broken = 1;"), RICH)
     assert got["model"] == [] and got["alert"].startswith("모두 됐어요"), got["alert"]  # 예전 붙여넣기·툴바 길로 끝까지
     assert "차례: 글 포스트잇 선 글 선 포스트잇 글" in got["alert"], got["alert"]  # 큰 따옴표 소제목은 포스트잇으로 (옛 길)
+    assert "\u2061" not in json.dumps(got["comps"], ensure_ascii=False), got["comps"]  # 표시 글자는 포스트잇 글에 안 남음 (12/23 검수)
 
 
 def test_without_the_flag_markers_still_mean_quote_and_line() -> None:
     got = _run(INNER_API, RICH, api=False)
     assert got["model"] == [] and got["calls"] == [] and got["alert"].startswith("모두 됐어요"), got["alert"]
     assert "구분선 2/2 · 포스트잇 2/2" in got["alert"] and "차례: 글 포스트잇 선 글 선 포스트잇 글" in got["alert"], got["alert"]
+    assert "\u2061" not in json.dumps(got["comps"], ensure_ascii=False), got["comps"]  # 표시 글자는 포스트잇 글에 안 남음 (12/23 검수)
 
 
 # ---------------------------------------------------------------- 진짜 SE ONE 2.21.0 (손으로 켤 때만)

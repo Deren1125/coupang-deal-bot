@@ -441,7 +441,9 @@ const tagsOf = t => {
 const BLOCK = /^(P|BLOCKQUOTE|HR|H[1-6]|UL|OL|TABLE|FIGURE|PRE)$/;
 const esc = s => s.replace(/[&<>]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;'})[c]);
 // 인용구 줄은 글자만 다시 쓰되 글자 크기·굵게는 살림 (라커룸 소제목 19 굵게 — 주인 11/14 16:4x 벤치마킹 추천안 · Blog-Auto kkumi_v4.js qline 과 같게)
-const qline = p => { const h = p.outerHTML, z = (h.match(/font-size:\s*(\d+)px/) || [])[1]; let s_ = esc(p.textContent.trim()); if (p.querySelector('b,strong') || /font-weight:\s*(bold|[6-9]00)/.test(h)) s_ = '<b>' + s_ + '</b>'; return '<p>' + (z ? '<span style="font-size:' + z + 'px">' + s_ + '</span>' : s_) + '</p>'; };
+// 인용구 글자에서 큰 따옴표 소제목 표시(\u2061)는 뺌 (12/23 검수 — 에디터 속 길이 아니면 표시가 포스트잇 글 맨 앞에 안 보이는 글자로 남던 것)
+const um = x => x.textContent.replace(/\u2061/g, '').trim();
+const qline = p => { const h = p.outerHTML, z = (h.match(/font-size:\s*(\d+)px/) || [])[1]; let s_ = esc(um(p)); if (p.querySelector('b,strong') || /font-weight:\s*(bold|[6-9]00)/.test(h)) s_ = '<b>' + s_ + '</b>'; return '<p>' + (z ? '<span style="font-size:' + z + 'px">' + s_ + '</span>' : s_) + '</p>'; };
 const leaves = (el, out) => {
   for (const n of el.childNodes) {
     if (n.nodeType === 3) { if (n.data.trim()) out.push({tagName: 'P', text: n.data, html: '<p>' + esc(n.data) + '</p>'}); continue; }
@@ -474,10 +476,9 @@ const pieces = (html, plain) => {
     const t = (n.text || '').replace(/[\u200b\ufeff]/g, '').trim();
     if (n.tagName === 'BLOCKQUOTE') {
       flush();
-      const qp = qa(n.el, 'p').filter(p => p.textContent.trim());
-      const lines_ = qp.length ? qp.map(p => p.textContent.trim()) : [t];
+      const qp = qa(n.el, 'p').filter(um);
 // v20 (주인 12/23 팬 블로그 꾸밈): 첫 줄 앞 \u2061 = 큰 따옴표 소제목 (에디터 속 길이면 인용구 'default' · 아니면 포스트잇)
-      out.push({k: 'quote', html: qp.length ? qp.map(qline).join('') : '<p>' + esc(t) + '</p>', lines: lines_, h: t[0] == '\u2061'});
+      out.push({k: 'quote', html: qp.length ? qp.map(qline).join('') : '<p>' + esc(um(n.el)) + '</p>', lines: qp.length ? qp.map(um) : [um(n.el)], h: t[0] == '\u2061'});
 // v20: 표시 줄 \u2063 뒤 \u2061 = 긴 선 (에디터 속 길이면 line1 · 아니면 짧은 선)
     } else if (n.tagName === 'HR' || t[0] === ZL) { flush(); out.push({k: 'rule', L: t[1]}); }
     else if (t.startsWith(ZT)) { flush(); out.push({k: 'tags', ...tagsOf(t)}); }

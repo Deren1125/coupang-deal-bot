@@ -281,18 +281,21 @@ def test_pieces_build_quote_html_with_qline() -> None:
     m = __import__("re").search(r"^const qline = .*$", src, __import__("re").M)
     assert m and "const esc = " in src
     esc = __import__("re").search(r"^const esc = .*$", src, __import__("re").M).group(0)
-    js = esc + "\n" + m.group(0) + r"""
+    um = __import__("re").search(r"^const um = .*$", src, __import__("re").M).group(0)  # 12/23 검수: 인용구 글자에서 큰 따옴표 소제목 표시(\u2061)를 뺌
+    js = esc + "\n" + um + "\n" + m.group(0) + r"""
 const P = (html, text, bold) => ({outerHTML: html, textContent: text, querySelector: () => bold ? {} : null});
 console.log(JSON.stringify([
   qline(P('<p><span style="font-size:19px"><b>1. 소제목</b></span></p>', ' 1. 소제목 ', true)),
   qline(P('<p style="font-weight:700;font-size: 19px">굵은 줄</p>', '굵은 줄', false)),
   qline(P('<p>순위 | 팀</p>', '순위 | 팀', false)),
   qline(P('<p><b>a<c & d</b></p>', 'a<c & d', true)),
+  qline(P('<p>\u2061<span style="font-size:19px"><b>「큰 소제목」</b></span></p>', '\u2061「큰 소제목」', true)),
 ]));"""
     out = subprocess.run([NODE, "-e", js], capture_output=True, text=True, timeout=30)
     assert out.returncode == 0, out.stderr
     assert json.loads(out.stdout) == ['<p><span style="font-size:19px"><b>1. 소제목</b></span></p>',
-                                      '<p><span style="font-size:19px"><b>굵은 줄</b></span></p>', "<p>순위 | 팀</p>", "<p><b>a&lt;c &amp; d</b></p>"]
+                                      '<p><span style="font-size:19px"><b>굵은 줄</b></span></p>', "<p>순위 | 팀</p>", "<p><b>a&lt;c &amp; d</b></p>",
+                                      '<p><span style="font-size:19px"><b>「큰 소제목」</b></span></p>']
 
 
 # ---------------------------------------------------------------- 3) 대시보드

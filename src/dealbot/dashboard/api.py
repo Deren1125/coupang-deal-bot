@@ -736,9 +736,15 @@ class DashApi:
 
     async def routine(self, query: dict[str, str]) -> Any:
         """오늘 할 일 칸 (주인 10/27) — 블로그 프로그램 목록 + 그날 체크 (읽기만, 사이트를 열지 않음)."""
-        from dealbot.dashboard import routine
+        from dealbot.dashboard import kkumi, routine
 
-        return jresp(200, routine.view(self.bot), {"Cache-Control": "no-store"})
+        rv = routine.view(self.bot)
+        try:  # '본문 복사' + 꾸미기: 주인이 지금 판을 '설치했어요' 하기 전에는 새 표시(큰 따옴표 소제목·긴 선) 없이 (12/23 검수 — 옛 판은 못 알아봄)
+            if kkumi.is_new(self.bot.db):
+                rv = kkumi.plain_view(rv)
+        except Exception as e:  # noqa: BLE001 — 못 봐도 목록은 그대로
+            log.warning("routine: kkumi marks check failed: %s", type(e).__name__)
+        return jresp(200, rv, {"Cache-Control": "no-store"})
 
     async def uploads_plan(self, query: dict[str, str]) -> Any:
         """올리기 할 일 (주인 11/08) — 쇼츠 서버 일정(10분마다 읽어 둔 것) + 체크 (읽기만, 쇼츠 서버에 쓰지 않음)."""
