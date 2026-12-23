@@ -605,6 +605,9 @@ class DealReelConfig(BaseModel):
     card_photo_background: bool = True
     card_bg_blur: int = Field(18, ge=0, le=60)
     card_bg_dim: float = Field(0.55, ge=0.3, le=0.9)  # 0.3 아래로는 못 내림 (글자가 읽혀야 함)
+    # 하루 발행 상한 (주인 12/23 — 2주 시험 하루 최대 2편). 코드 상수 dealreel.DAILY_PUBLISH_CAP(2)보다 올릴 수 없고 낮추기만 (0 = 발행 멈춤)
+    daily_publish_cap: int = Field(2, ge=0, le=2)
+    # 스톡(Pexels·Pixabay)·공식 영상 '완전 자동' 갈래는 설정이 없다 — 코드 상수 dealreel.STOCK_AUTO_ENABLED=False 로 잠김 (주인 12/15·12/23)
 
 
 class InstagramUnitConfig(BaseModel):

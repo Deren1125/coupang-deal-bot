@@ -411,7 +411,10 @@ async function publishReel(reelId) {
       tabFilter = 'published';
       await load();
     } else {
+      // 하루 상한(daily_cap)·가격 바뀜·번호 못 받음(published_unconfirmed) 등은 서버 글 그대로
       toast(d.text || '자동 검사에서 막혀 올리지 않았어요');
+      if (d.code === 'published_unconfirmed') tabFilter = 'published';
+      await load();
     }
   } catch (e) {
     toast('인터넷 연결을 확인해 주세요');
@@ -488,8 +491,9 @@ function renderCandidateCard(c) {
   }
   // 12/23: '폰에서 저장'은 서버가 표시한 것(manual_upload_needed)이나 인스타 받기 실패일 때만 — 유튜브 실패 문구에 같은 말이 있어도 단추를 숨기지 않음
   const isIg = c.platform === 'instagram';
-  const needManual = !!(c.manual_upload_needed || (c.note && String(c.note).includes('받기 실패(인스타)')));
   const isFailed = c.status === 'failed';
+  // 인스타 후보는 한 번 실패하면(까닭 무관) 서버로 다시 받지 않는다 — '서버로 받기'·'실패 표시 지우기' 단추 없음 (주인 12/23)
+  const needManual = !!(c.manual_upload_needed || (isIg && isFailed) || (c.note && String(c.note).includes('받기 실패(인스타)')));
   const noteText = c.note || (needManual ? '받기 실패(인스타) — 폰에서 저장해 직접 올리기' : '');
   const noteWarn = isFailed || needManual;
   const fi = el('input', {
@@ -604,7 +608,8 @@ function renderTakedown(t) {
 
 function renderReelCard(r) {
   const deal = r.deal || {};
-  const stMap = {made: '만듦', published: '올림 · 댓글DM 켜짐', reported: '신고됨', deleted: '삭제됨'};
+  const stMap = {made: '만듦', published: r.dm_enabled === false ? '올림 · 댓글DM 꺼짐' : '올림 · 댓글DM 켜짐',
+    published_unconfirmed: '발행 보냄 · 인스타에서 확인 필요 · 댓글DM 꺼짐', reported: '신고됨', deleted: '삭제됨'};
   const stTxt = stMap[r.status] || r.status;
   const trackTxt = r.track === 'auto' ? '완전 자동' : '공유·편집';
   const creditTxt = r.source_credit ? `영상: ${r.source_credit}` : '';
@@ -643,7 +648,10 @@ function draw() {
   const urlErr = inputMode === 'url' ? checkBlockedUrl(videoUrl) : '';
   const repHit = reportedHit(sourceCredit);
   const noRef = !!(selDeal && selDeal.has_referral === false);
-  const filtered = reels.filter(r => tabFilter === 'reported' ? (r.status === 'reported' || r.status === 'deleted') : r.status === tabFilter);
+  const filtered = reels.filter(r => tabFilter === 'reported' ? (r.status === 'reported' || r.status === 'deleted')
+    : (r.status === tabFilter || (tabFilter === 'published' && r.status === 'published_unconfirmed')));
+  const cap = (data && data.daily_cap) || null;
+  const capTxt = cap ? `오늘 올린 릴스 ${cap.used}/${cap.cap}편${cap.used >= cap.cap ? ' — 오늘은 더 올릴 수 없어요 (하루 최대 ' + cap.cap + '편)' : ''}` : '';
   const waitCnt = Math.max(Number(counts.waiting || 0), waitingCands.length);
 
   const hd = el('div', {class: 'dr-hd'},
@@ -660,7 +668,8 @@ function draw() {
   // ② 릴스 후보 섹션
   const candBar = el('div', {class: 'dr-row'},
     el('button', {class: 'dr-btn pr', type: 'button', disabled: finding, onclick: findCandidates}, finding ? '바이럴 후보 찾는 중…' : '후보 새로 찾기'),
-    el('button', {class: 'dr-btn', type: 'button', disabled: autoRunning, onclick: runAutoLegal}, autoRunning ? '합법 영상 확인 중…' : '① 완전 자동 1회'),
+    // '① 완전 자동 1회'(스톡 영상)는 접음 — 서버가 stock_auto 를 켰다고 할 때만 보임 (지금은 코드로 꺼져 있음, 주인 12/15·12/23)
+    (data && data.stock_auto) ? el('button', {class: 'dr-btn', type: 'button', disabled: autoRunning, onclick: runAutoLegal}, autoRunning ? '합법 영상 확인 중…' : '① 완전 자동 1회') : null,
     el('button', {class: 'dr-btn', type: 'button', onclick: () => { showDirect = !showDirect; draw(); }}, showDirect ? '직접 올리기 닫기' : '직접 영상 올리기'),
   );
 
@@ -748,6 +757,7 @@ function draw() {
       takedowns.map(renderTakedown),
       el('p', {class: 'dr-sub', text: '영상만 올림 · 레퍼럴 없는 물건 자동 차단 · 받기·편집이 끝나면 미리보기 → "발행"을 눌러야 올라갑니다 · 원본 저장 뒤 "공유 → Deren" 하면 해당 후보에 자동 연결돼요'}),
       previews.length ? el('div', {class: 'dr-lbl'}, `미리보기 — 확인 뒤 발행 (${previews.length})`) : null,
+      capTxt ? el('div', {class: (cap.used >= cap.cap ? 'dr-warn' : 'dr-meta') + ' dr-cap', text: capTxt}) : null,
       previews.map(renderPreviewCard),
       candBar,
       lastFindTxt ? el('div', {class: 'dr-meta dr-find-res', text: lastFindTxt}) : null,

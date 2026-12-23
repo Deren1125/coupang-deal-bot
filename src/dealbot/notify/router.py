@@ -60,7 +60,10 @@ URGENCY: dict[str, str] = {**{k: "DIGEST" for k in (*DIGEST_DEALBOT, *DIGEST_BLO
 LOCAL_DIGEST = ("soldout", "publish_failed", "sns_failed")
 # 딜봇만 여는 급한 종류 (두 저장소 표에는 없음 — Blog-Auto 는 이 알림을 내지 않는다): 블로그 프로그램 신호가 끊김
 # x_big: X '큰 사건 바로 알림' (주인 11/15 — dashboard/xtoday.py). 푸시 + 할 일 줄만 — KAKAO_KINDS 에 넣지 않는다 (카톡 예비 없음)
-LOCAL_URGENT = ("blogauto_down", "x_big")
+# reel_takedown: 신고된 딜 릴스를 인스타 API 로 못 지움 → 주인이 앱에서 바로 지워야 함 (주인 12/23 — dashboard/dealreel.py · 게시물 링크 붙음)
+# reel_unconfirmed: 릴스 발행 뒤 인스타 게시물 번호를 못 받음(올라갔는지 확인 · DM 안 켜짐) — 둘 다 푸시가 안 가면 카톡 예비까지 (KAKAO_KINDS)
+LOCAL_URGENT = ("blogauto_down", "x_big", "reel_takedown", "reel_unconfirmed")
+LINK_LABEL_KINDS = ("reel_takedown", "reel_unconfirmed")  # 푸시 버튼 이름을 링크 이름 그대로 ('인스타에서 열기')
 X_BIG_ROUTE = "/dashboard/#/sns/xt/"  # x_big 알림을 누르면 바로 그 사건 초안 화면 (iid 'x-big-<번호>' 의 번호)
 BLOGAUTO_DOWN_S = 20 * 60  # 생존 신호(60초마다)가 이만큼 없으면 멈춘 것 (자동 업데이트 재시작은 이보다 짧다)
 BLOGAUTO_SEEN_KV = "notify:blogauto_bridge_seen"
@@ -70,7 +73,7 @@ REMOTE_LOGIN_GRACE_S = 5 * 60
 # 로그인·연결 끊김, 딜봇·블로그 프로그램 멈춤, 발행 실패·멈춤만. 링크·사진·확인 부탁은 푸시와 대시보드 할 일에만 (카톡 아님 —
 # 링크 요청이 곧 만료된다고 급함을 따로 표시하는 곳이 없어서). Blog-Auto 의 notify.KAKAO_URGENT 와 같은 뜻. 설정 notify.kakao_kinds
 KAKAO_KINDS = ("sns_auth", "claude_login", "selfcheck", "publisher_stuck", "publish_broken", "autolink_stop", "update_bad",
-               "blogauto_down",
+               "blogauto_down", "reel_takedown", "reel_unconfirmed",
                "login", "keyzard_login", "kakao_expiring", "upload_fail", "sched_blocked", "batch_fail", "job_error", "loop_error")
 NO_KAKAO = 0.0  # kakao_at 에 이 값 = 카톡 정책으로 넘기지 않음 (다시 보지 않게 표시만 — 취소 파일도 없음)
 SEVS = ("stop", "hot", "todo", "info")
@@ -91,6 +94,7 @@ KIND_VERBS = {"link_request": "링크 넣기", "photo_need": "사진", "pick_pho
               "owner_edit": "직접 고친 글", "share_confirm": "보내기", "channel_ask": "채널", "channel_review": "채널",
               "upload_fail": "다시 올리기", "login": "로그인", "sns_auth": "다시 연결", "kakao_expiring": "카톡 연결",
               "neighbors_protect": "서로이웃 확인", "x_big": "X 큰 사건",
+              "reel_takedown": "신고 릴스 지우기", "reel_unconfirmed": "릴스 확인",
               "breaking": "속보", "reader_weekly": "독자 반응"}
 
 # 대시보드에서 주인이 누른 일의 항목 (iid). 그 안에서 같은 항목에 열린 알림만 quiet ("*" = 모두 — 예전 쓰임)
@@ -380,7 +384,8 @@ class NotifyRouter:
             # 사진 부탁: 첫 링크는 알림 버튼 하나로 (안드로이드 크롬 — 누르면 그 주소, 알림 자체를 누르면 그 할 일). iOS 는 버튼이 없음
             first = next((r.links[0] for r in rows if r.iid == n.iid and r.links), None)
             if first is not None:
-                p["open"] = {"title": linksmod.action_title(n.src, n.blog), "url": first["url"]}
+                title = first["label"] if n.kind in LINK_LABEL_KINDS else linksmod.action_title(n.src, n.blog)
+                p["open"] = {"title": title, "url": first["url"]}
             return p, n.iid
         counts: dict[str, int] = {}
         for n in items:

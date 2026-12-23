@@ -255,6 +255,14 @@ async def test_viral_finder_pwa_share_target_and_legal_auto_track(bot: DealBot, 
         }
 
     desk.stock_fetch_fn = high_quality_stock
+    # 주인 12/15·12/23: 스톡 '완전 자동' 갈래는 코드로 잠김 — 좋은 영상이 있어도 쇼츠 서버를 부르지 않고 아무것도 만들지 않는다
+    st_off, res_off, _ = await post_json(bot, "/dashboard/api/dealreel/auto_run", {}, h)
+    assert st_off == 200 and res_off["published"] is False and res_off["disabled"] is True and "preview" not in res_off
+    assert dealreel.STOCK_AUTO_ENABLED is False and len(pub_log) == 1
+    _st_s, d_s, _ = await get_json(bot, "/dashboard/api/dealreel/state", h)
+    assert d_s["stock_auto"] is False and not [r for r in d_s["reels"] if r["track"] == "auto"]
+    # (옛 갈래의 '미리보기까지만' 동작은 상수를 켠 시험에서만 확인 — 운영 코드에는 켜는 길이 없다)
+    monkeypatch.setattr(dealreel, "STOCK_AUTO_ENABLED", True)
     st_hi, res_hi, _ = await post_json(bot, "/dashboard/api/dealreel/auto_run", {}, h)
     assert st_hi == 200 and res_hi["published"] is False and res_hi["preview"] is True
     assert len(pub_log) == 1  # 완전 자동 갈래도 미리보기까지만

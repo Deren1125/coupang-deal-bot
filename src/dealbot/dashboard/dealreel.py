@@ -35,6 +35,14 @@
   (4) 인스타 공개 릴스도 후보로 (로그인·쿠키 없음 · 막히면 다시 시도 없이 '폰에서 저장').
   (5) 가격 카드 배경에 상품 사진(흐리게·어둡게) — 쇼츠 서버에 card_bg_* 로 넘긴다.
   POST /dashboard/share                         — PWA Web Share Target(영상 파일 수신 → 후보 자동 연결→자동 발행)
+
+12/23 2차 검수 (코드로 잠금):
+  - 인스타 후보는 한 번 실패하면(까닭 무관) 영구 '폰에서 저장' — 버리기·실패 표시 지우기로 안 풀림, 그 주소는 어느 길로도 쇼츠 서버에 다시 안 감.
+  - 게시물 번호는 지어내지 않는다 — 인스타가 번호를 안 주면 published_unconfirmed (DM 안 켬 · 다시 발행 안 됨 · 급한 알림).
+  - 스톡 '완전 자동' 갈래(run_auto_legal · auto_run)는 STOCK_AUTO_ENABLED=False 로 꺼짐 (키가 생겨도 안 돎).
+  - 신고 처리 순서: 상태 저장 → DM 끔 → 출처 영구 제외 → 같은 출처 후보·미리보기 버림 → 인스타 지우기 (지우기가 실패해도 앞의 것은 끝나 있음).
+    같은 출처로 올린 다른 릴스는 알림(reel_takedown · 급함 · 게시물 링크)에 적는다.
+  - 발행은 하루 DAILY_PUBLISH_CAP(2)편까지, 24시간 넘었거나 가격이 바뀐 미리보기는 발행 안 됨.
 """
 
 from __future__ import annotations
@@ -46,13 +54,13 @@ import logging
 import os
 import re
 import secrets
-import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable
+from zoneinfo import ZoneInfo
 
 import httpx
 
@@ -104,6 +112,19 @@ MAX_PREVIEW_CACHE = 12
 RANGE_RE = re.compile(r"^bytes=([0-9]{0,15})-([0-9]{0,15})$")
 RANGE_CHUNK = 4 * 1024 * 1024
 TAKEDOWN_MANUAL = "manual_needed"
+# 주인 12/23 (2차 검수): 하루 발행 상한 — 코드로 막는다 (설정 deal_reel.daily_publish_cap 은 낮추기만 됨)
+DAILY_PUBLISH_CAP = 2
+# 스톡(Pexels·Pixabay)·공식 영상 '완전 자동' 갈래는 접음 (주인 12/15·12/23 — 영상 있는 상품 + 주인이 고른 출처만).
+# 설정·환경 키가 생겨도 켜지지 않게 코드 상수로 잠근다.
+STOCK_AUTO_ENABLED = False
+STOCK_AUTO_OFF_NOTE = "완전 자동(스톡 영상) 갈래는 접었어요 — 후보에서 '서버로 받기'나 저장 영상 올리기로 만들어 주세요"
+KV_IG_FAILED_URLS = "dealreel:ig_failed_urls"  # 한 번이라도 받기에 실패한 인스타 주소 (다시 쇼츠 서버로 보내지 않음 — 지우는 길 없음)
+IG_FAILED_URLS_MAX = 500
+IG_ANY_FAIL_TAIL = " — 인스타 영상은 다시 받지 않아요 (폰에서 저장해 직접 올리기)"
+IG_DISCARD_NOTE = "미리보기를 버렸어요 — 인스타 영상은 서버로 다시 받지 않아요 (폰에 저장한 영상으로 다시 올리기)"
+UNCONFIRMED = "published_unconfirmed"  # 발행은 됐다는데 인스타 게시물 번호를 못 받음 — DM 안 켬 · 다시 발행 안 됨
+PUBLISHED_STATES = ("published", UNCONFIRMED)
+_FAKE_MEDIA_ID_RE = re.compile(r"^(?:reel_\d+|dry-run|none|null|0)$", re.IGNORECASE)
 TAKEDOWN_API_DONE = "api_deleted"
 TAKEDOWN_MANUAL_DONE = "manual_done"
 
@@ -221,6 +242,23 @@ def is_instagram_url(url: str) -> bool:
         return False
     host = (urllib.parse.urlparse(u).hostname or "").lower().strip(".")
     return any(host == d or host.endswith("." + d) for d in INSTAGRAM_DOMAINS)
+
+
+def real_media_id(raw: Any) -> str:
+    """인스타가 돌려준 진짜 게시물 번호만 (없으면 ''). 예전 코드가 지어낸 'reel_<시각>' 은 진짜가 아니다."""
+    mid = str(raw if raw is not None else "").strip()
+    if not mid or _FAKE_MEDIA_ID_RE.fullmatch(mid) or len(mid) > 64:
+        return ""
+    return mid
+
+
+def is_ig_candidate(cand: dict[str, Any] | None) -> bool:
+    """인스타 주소 후보인가 (받기에 한 번 실패하면 영구 '폰에서 저장')."""
+    if not isinstance(cand, dict):
+        return False
+    return (str(cand.get("platform") or "") == "instagram"
+            or is_instagram_url(str(cand.get("source_url") or ""))
+            or is_instagram_url(str(cand.get("video_url") or "")))
 
 
 def is_ig_download_failure(msg: str = "", *, code: str = "", video_url: str = "") -> bool:
@@ -697,6 +735,7 @@ class DealReelDesk:
         self.ig_search_fn = ig_search_fn  # (검색어) → [{title, link, description}] — 인스타 공개 릴스 후보
         self.media_fetch_fn = media_fetch_fn  # (mp4_url) → bytes — 미리보기 영상 받기 (시험)
         self.previews_dir = self.base_dir / "previews"
+        self._pub_lock = asyncio.Lock()  # 발행은 한 번에 하나 (하루 상한·두 번 발행을 동시에 눌러도 지키게)
 
     def _opt(self, name: str, default: Any = True) -> Any:
         return getattr(getattr(self.bot.settings, "deal_reel", None), name, default)
@@ -707,6 +746,96 @@ class DealReelDesk:
         except Exception:  # noqa: BLE001
             return {}
         return doc if isinstance(doc, dict) else {}
+
+    def _ig_failed_urls(self) -> list[str]:
+        try:
+            raw = json.loads(self.bot.db.kv_get(KV_IG_FAILED_URLS) or "[]")
+        except Exception:  # noqa: BLE001
+            return []
+        return [str(x) for x in raw if isinstance(x, str)] if isinstance(raw, list) else []
+
+    def _note_ig_failed(self, url: str) -> None:
+        """인스타 주소가 한 번 실패함 — 다시는 쇼츠 서버로 보내지 않게 적어 둔다 (주인 12/23: 막히면 재시도 없음)."""
+        nu = _norm_source_url(url)
+        if not nu or not is_instagram_url(url):
+            return
+        cur = self._ig_failed_urls()
+        if nu in cur:
+            return
+        cur.append(nu)
+        try:
+            self.bot.db.kv_set(KV_IG_FAILED_URLS, json.dumps(cur[-IG_FAILED_URLS_MAX:], ensure_ascii=False))
+        except Exception as exc:  # noqa: BLE001
+            log.warning("dealreel: ig failed url 기록 실패: %s", type(exc).__name__)
+
+    def _ig_fetch_blocked(self, url: str, candidate_id: str = "") -> bool:
+        """이 인스타 주소를 서버로 (다시) 받으면 안 되는가 — 실패 기록이 있거나, 같은 주소 후보가 실패·'폰에서 저장' 표시."""
+        if not is_instagram_url(url):
+            return False
+        nu = _norm_source_url(url)
+        if nu and nu in self._ig_failed_urls():
+            return True
+        for c in reel_finder.load_candidates(self.bot.db):
+            same = (candidate_id and c.get("id") == candidate_id) or (
+                nu and nu in (_norm_source_url(str(c.get("source_url") or "")), _norm_source_url(str(c.get("video_url") or ""))))
+            if same and is_ig_candidate(c) and (c.get("manual_upload_needed") or c.get("status") == "failed"):
+                return True
+        return False
+
+    def _published_today(self, doc: dict[str, Any], *, now: datetime | None = None) -> int:
+        """오늘(앱 시간대) 인스타에 올린 릴스 수 — 뒤에 신고·삭제된 것, 번호 못 받은 것도 센다."""
+        try:
+            tz = ZoneInfo(str(self.bot.settings.app.timezone or "Asia/Seoul"))
+        except Exception:  # noqa: BLE001
+            tz = ZoneInfo("Asia/Seoul")
+        today = (now or datetime.now(UTC)).astimezone(tz).date()
+        n = 0
+        for r in doc.get("reels") or []:
+            pat = str(r.get("published_at") or "")
+            if not pat:
+                continue
+            try:
+                if datetime.fromisoformat(pat.replace("Z", "+00:00")).astimezone(tz).date() == today:
+                    n += 1
+            except ValueError:
+                continue
+        return n
+
+    def _daily_cap(self) -> int:
+        try:
+            cfg = int(self._opt("daily_publish_cap", DAILY_PUBLISH_CAP))
+        except (TypeError, ValueError):
+            cfg = DAILY_PUBLISH_CAP
+        return max(0, min(DAILY_PUBLISH_CAP, cfg))
+
+    def _current_price(self, deal: dict[str, Any]) -> int | None:
+        """그 상품의 지금 가격 (딜 대기열의 가장 새 줄). 모르면 None."""
+        pid = str(deal.get("product_id") or "").strip()
+        m = re.match(r"^q(\d+)_", str(deal.get("deal_id") or ""))
+        try:
+            rows = []
+            if pid:
+                rows = self.bot.db._q("SELECT payload FROM deal_queue WHERE product_id = ? ORDER BY id DESC LIMIT 1", (pid,))
+            if not rows and m:
+                rows = self.bot.db._q("SELECT payload FROM deal_queue WHERE id = ?", (int(m.group(1)),))
+            if not rows:
+                return None
+            from dealbot.models import Deal
+
+            price = int(Deal.from_dict(json.loads(rows[0]["payload"])).product.price or 0)
+            return price if price > 0 else None
+        except Exception:  # noqa: BLE001
+            return None
+
+    async def _owner_alert(self, kind: str, text: str, *, key: str, short: str, link: str = "", link_label: str = "", ttl_h: float = 72) -> None:
+        notifier = getattr(self.bot, "notifier", None)
+        if notifier is None or not hasattr(notifier, "alert"):
+            return
+        links = [{"label": link_label or "인스타에서 열기", "url": link}] if link else None
+        try:
+            await notifier.alert(kind, None, text, key=key, short=short, urgent=True, link=link, ttl_h=ttl_h, links=links)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("dealreel: %s alert failed: %s", kind, exc)
 
     def _load(self) -> dict[str, Any]:
         if self.store_path.is_file():
@@ -828,6 +957,11 @@ class DealReelDesk:
         if (fp and fp in seen_fps) or (source_video_id and f"vid:{source_video_id}" in seen_fps):
             return None, (409, "duplicate_video", "이미 올린 같은 영상이에요 — 중복 발행을 막았어요")
 
+        # 4-1) 한 번 실패한 인스타 주소는 쇼츠 서버로 다시 보내지 않는다 (주인 12/23 — 막히면 재시도 없음 · 어느 길로 와도)
+        ig_src = video_file is None and is_instagram_url(video_url)
+        if ig_src and self._ig_fetch_blocked(video_url, candidate_id):
+            return None, (409, "ig_no_retry", IG_NO_RETRY_NOTE)
+
         # 5) 가격 카드 '평소가' 기준(price_history 최근 30일 vs '쿠팡 표시가') + 내림 후크 허용 여부
         price_basis = resolve_price_card_basis(self.bot.db, deal)
 
@@ -872,19 +1006,27 @@ class DealReelDesk:
             res = await asyncio.to_thread(self.shorts_call_fn, shorts_base, token, payload, video_file)
         except Exception as exc:  # noqa: BLE001
             err_txt = str(exc)[:240]
+            if ig_src:  # 인스타 주소는 실패 까닭이 무엇이든(시간 초과 포함) 한 번으로 끝 — 다시 받지 않음
+                self._note_ig_failed(video_url)
             if is_ig_download_failure(err_txt, video_url=video_url):
                 if candidate_id:
                     self._mark_candidate_status(candidate_id, "failed", IG_FETCH_FAIL_NOTE, manual_upload_needed=True)
                 return None, (422, "ig_download_failed", IG_FETCH_FAIL_NOTE)
+            if ig_src and candidate_id:
+                self._mark_candidate_status(candidate_id, "failed", err_txt[:90] + IG_ANY_FAIL_TAIL, manual_upload_needed=True)
             return None, (502, "shorts_failed", err_txt)
 
         if not isinstance(res, dict) or not res.get("ok"):
             res_code = str((res or {}).get("code") or "")
             msg = str((res or {}).get("error") or (res or {}).get("detail") or "딜 릴스 만들기에 실패했어요")
+            if ig_src:
+                self._note_ig_failed(video_url)
             if is_ig_download_failure(msg, code=res_code, video_url=video_url):
                 if candidate_id:
                     self._mark_candidate_status(candidate_id, "failed", IG_FETCH_FAIL_NOTE, manual_upload_needed=True)
                 return None, (422, "ig_download_failed", IG_FETCH_FAIL_NOTE)
+            if ig_src and candidate_id:
+                self._mark_candidate_status(candidate_id, "failed", msg[:90] + IG_ANY_FAIL_TAIL, manual_upload_needed=True)
             return None, (422, "make_failed", msg[:240])
 
         mp4_url = str(res.get("mp4_url") or "").strip()
@@ -955,7 +1097,17 @@ class DealReelDesk:
         *,
         caption_override: str = "",
     ) -> tuple[dict[str, Any] | None, tuple[int, str, str] | None]:
-        """7항목 사전 자동 검사(pre_publish_qc) 통과 시에만 @oneul_hot_deal 발행 + 댓글→DM 켜기."""
+        """7항목 사전 자동 검사(pre_publish_qc) 통과 시에만 @oneul_hot_deal 발행 + 댓글→DM 켜기.
+        한 번에 하나만 돈다 (하루 상한·두 번 발행을 동시에 눌러도 지키게)."""
+        async with self._pub_lock:
+            return await self._publish_record_locked(reel_id, caption_override=caption_override)
+
+    async def _publish_record_locked(
+        self,
+        reel_id: str,
+        *,
+        caption_override: str = "",
+    ) -> tuple[dict[str, Any] | None, tuple[int, str, str] | None]:
         doc = self._load()
         target = next((r for r in doc.get("reels") or [] if r.get("id") == reel_id), None)
         if target is None:
@@ -964,8 +1116,25 @@ class DealReelDesk:
             return None, (409, "reported", "신고·삭제된 릴스는 올릴 수 없어요")
         if target.get("status") == "published":
             return None, (409, "already_published", "이미 올린 릴스예요")
-        if target.get("status") == "preview" and self._preview_too_old(target):
+        if target.get("status") == UNCONFIRMED:
+            return None, (409, "already_published", "이미 발행을 보낸 릴스예요 — 인스타 앱에서 올라갔는지 확인해 주세요 (다시 올리지 않아요)")
+        if target.get("status") not in ("preview", "made"):
+            return None, (409, "bad_status", "미리보기에 있는 릴스만 올릴 수 있어요")
+        # 하루 상한 (주인 12/23 — 2주 시험: 하루 최대 2편). 누르는 때에 코드로 막는다
+        cap = self._daily_cap()
+        used = self._published_today(doc)
+        if used >= cap:
+            return None, (429, "daily_cap", f"오늘은 릴스를 이미 {used}편 올렸어요 (하루 최대 {cap}편) — 올리지 않았어요. 미리보기는 그대로 두었으니 내일 다시 확인해 주세요")
+        if self._preview_too_old(target):
             return None, (409, "preview_stale", f"미리보기가 {PREVIEW_MAX_AGE_HOURS}시간을 넘었어요 — 가격이 달라졌을 수 있으니 버리고 다시 받아 주세요")
+        # 미리보기를 만든 뒤 그 상품 가격이 바뀌었으면 옛 가격 카드로 올리지 않는다 (다시 받아 새로 그리기)
+        made_price = int((target.get("deal") or {}).get("price") or 0)
+        now_price = self._current_price(target.get("deal") or {})
+        if now_price is not None and made_price > 0 and now_price != made_price:
+            target["qc_ok"] = False
+            target["qc_problems"] = [f"가격이 바뀜({made_price:,}원 → {now_price:,}원)"]
+            self._save(doc)
+            return None, (409, "preview_price_changed", f"가격이 바뀌었어요 ({made_price:,}원 → {now_price:,}원) — 이 미리보기는 버리고 다시 받아 주세요")
 
         mp4_url = str(target.get("mp4_url") or "").strip()
         if not mp4_url.startswith(("http://", "https://")):
@@ -986,6 +1155,14 @@ class DealReelDesk:
             self._save(doc)
             return None, (422, "qc_failed", "자동 검사 불합격(미발행): " + " · ".join(problems[:4]))
 
+        # 레퍼럴 없이는 절대 올리지 않는다 — 올리기 직전에 한 번 더 (DM 등록과 같은 검사, 올린 뒤에 막히지 않게)
+        ok_ref, ref_msg = ig_dm.check_owner_referral(
+            deal.get("link_url"), shop=str(deal.get("shop") or ""), mall=str(deal.get("mall") or ""),
+            topic_kind=str(deal.get("topic_kind") or "hotdeal"),
+        )
+        if not ok_ref:
+            return None, (400, "no_referral", f"레퍼럴 확인 실패(미발행): {ref_msg}")
+
         if self.publish_fn is not None:
             pub_res = self.publish_fn(mp4_url, caption)
             if asyncio.iscoroutine(pub_res):
@@ -997,6 +1174,9 @@ class DealReelDesk:
             pub_res = await ig.publish_reel(mp4_url, caption)
 
         ok = bool(getattr(pub_res, "ok", False) if not isinstance(pub_res, dict) else pub_res.get("ok"))
+        dry = bool(getattr(pub_res, "dry_run", False) if not isinstance(pub_res, dict) else pub_res.get("dry_run"))
+        if ok and dry:
+            return None, (409, "dry_run", "인스타 시험 모드(dry-run)라 실제로 올리지 않았어요 — 미리보기는 그대로예요")
         if not ok:
             err_msg = str(
                 (getattr(pub_res, "error", None) if not isinstance(pub_res, dict) else pub_res.get("error"))
@@ -1005,30 +1185,59 @@ class DealReelDesk:
             return None, (502, "publish_failed", err_msg[:200])
 
         mid_raw = getattr(pub_res, "message_id", None) if not isinstance(pub_res, dict) else pub_res.get("media_id") or pub_res.get("message_id")
-        media_id = str(mid_raw or f"reel_{int(time.time())}")
-        dm_on = self._enable_ig_dm_post(media_id=media_id, reel=target)
-        if not dm_on:
-            return None, (400, "no_referral", "DM 등록 단계에서 레퍼럴 링크 검증에 실패했어요")
-
+        # 게시물 번호는 인스타가 돌려준 것만 쓴다 — 지어내지 않는다 (주인 12/23 2차 검수: DM·신고 지우기가 가짜 번호에 걸리지 않게)
+        media_id = real_media_id(mid_raw)
         now_iso = datetime.now(UTC).isoformat(timespec="seconds")
-        target["status"] = "published"
+        title = str(deal.get("title") or reel_id)[:40]
+        # 발행 요청이 성공했으면 그 뒤 무슨 일이 있어도 '올린 것'으로 먼저 적는다 (다시 눌러 두 번 올라가지 않게 · 하루 상한에 셈)
+        target["status"] = "published" if media_id else UNCONFIRMED
         target["media_id"] = media_id
-        target["dm_enabled"] = True
+        target["dm_enabled"] = False
         target["caption"] = caption
         target["published_at"] = now_iso
         target["status_at"] = now_iso
         target.pop("qc_problems", None)
         self._save(doc)
         self._drop_preview_file(str(target.get("id") or ""))
+        try:
+            reel_finder.record_published_fingerprint(
+                self.bot.db,
+                str(target.get("fingerprint") or ""),
+                f"vid:{target['source_video_id']}" if target.get("source_video_id") else "",
+                reel_finder.video_fingerprint(mp4_url=mp4_url),
+            )
+        except Exception as exc:  # noqa: BLE001
+            log.warning("dealreel: fingerprint 기록 실패: %s", type(exc).__name__)
+
+        if not media_id:
+            if target.get("candidate_id"):
+                self._mark_candidate_status(str(target["candidate_id"]), "published", "발행 보냄 — 게시물 번호 못 받음 (인스타에서 확인)")
+            ig = getattr(self.bot, "instagram", None)
+            uname = str(getattr(ig, "username", "") or "").strip().lstrip("@") if ig is not None else ""
+            link = f"https://www.instagram.com/{uname}/reels/" if re.fullmatch(r"[A-Za-z0-9._]{1,30}", uname) else "https://www.instagram.com/"
+            await self._owner_alert(
+                "reel_unconfirmed",
+                f"🚨 릴스 발행을 보냈는데 인스타가 게시물 번호를 주지 않았어요: {title}\n"
+                f"인스타 앱에서 올라갔는지 확인해 주세요. 댓글→DM 자동 답장은 켜지 않았어요 (다시 발행하지 마세요).\n{link}",
+                key=f"reel_unconfirmed:{reel_id}", short="릴스 올라갔는지 확인 (DM 꺼짐)", link=link,
+            )
+            try:
+                self.bot.db.log_event("ERROR", "dealreel", f"릴스 발행 뒤 게시물 번호 없음 — DM 안 켬 ({reel_id})")
+            except Exception:  # noqa: BLE001
+                pass
+            return None, (502, UNCONFIRMED, "발행을 보냈지만 인스타가 게시물 번호를 주지 않았어요 — 인스타 앱에서 올라갔는지 확인해 주세요. 댓글→DM 은 켜지 않았고, 다시 발행되지 않아요")
+
+        dm_on = self._enable_ig_dm_post(media_id=media_id, reel=target)
+        target["dm_enabled"] = bool(dm_on)
+        self._save(doc)
         if target.get("candidate_id"):
             self._mark_candidate_status(str(target["candidate_id"]), "published", f"발행 완료 ({media_id})")
-
-        reel_finder.record_published_fingerprint(
-            self.bot.db,
-            str(target.get("fingerprint") or ""),
-            f"vid:{target['source_video_id']}" if target.get("source_video_id") else "",
-            reel_finder.video_fingerprint(mp4_url=mp4_url),
-        )
+        if not dm_on:  # 발행 전 검사에서 레퍼럴을 이미 봤으므로 거의 없는 일 — 그래도 올라간 뒤라 조용히 넘기지 않는다
+            await self._owner_alert(
+                "reel_unconfirmed",
+                f"🚨 릴스는 올라갔는데 댓글→DM 등록이 막혔어요 (레퍼럴 확인 실패): {title}\n인스타에서 이 릴스를 확인해 주세요.",
+                key=f"reel_unconfirmed:{reel_id}", short="릴스 DM 등록 실패 — 확인", link="",
+            )
         return target, None
 
     def _qc(self, target: dict[str, Any], caption: str, doc: dict[str, Any]) -> tuple[bool, list[str]]:
@@ -1138,7 +1347,8 @@ class DealReelDesk:
 
         if candidate_id:
             self._mark_candidate_status(candidate_id, "published", f"자동 발행 완료 ({pub_rec['media_id']})")
-        return {"ok": True, "published": True, "reel": pub_rec, "reel_id": pub_rec["id"], "media_id": pub_rec["media_id"], "dm_enabled": True}
+        return {"ok": True, "published": True, "reel": pub_rec, "reel_id": pub_rec["id"], "media_id": pub_rec["media_id"],
+                "dm_enabled": bool(pub_rec.get("dm_enabled"))}
 
     @staticmethod
     def _cand_src(cand: dict[str, Any]) -> dict[str, str]:
@@ -1174,9 +1384,16 @@ class DealReelDesk:
         changed = False
         for c in cands:
             if c.get("id") == candidate_id:
+                # 인스타 후보: 한 번 실패하면(까닭 무관) '폰에서 저장' 표시가 붙고, 그 뒤로는 어떤 길로도 지워지지 않는다
+                # (미리보기·버리기·발행 뒤에도 그대로 — 주인 12/23 '막히면 재시도 없음')
+                ig_sticky = is_ig_candidate(c) and (status == "failed" or bool(c.get("manual_upload_needed")))
                 c["status"] = status
-                c["note"] = note[:160]
-                if manual_upload_needed is not None:
+                c["note"] = (IG_DISCARD_NOTE if ig_sticky and status == "pending" else note)[:160]
+                if ig_sticky:
+                    c["manual_upload_needed"] = True
+                    if status == "failed":
+                        self._note_ig_failed(str(c.get("source_url") or c.get("video_url") or ""))
+                elif manual_upload_needed is not None:
                     c["manual_upload_needed"] = bool(manual_upload_needed)
                 elif status == "published":
                     c["manual_upload_needed"] = False
@@ -1233,7 +1450,10 @@ class DealReelDesk:
 
     async def run_auto_legal(self) -> dict[str, Any]:
         """① 완전 자동 갈래: 합법 무료 영상(Pexels·Pixabay) 또는 브랜드 허락 공식 영상만 사용.
-        퀄리티 기준 미달이거나 레퍼럴 상품이 없으면 올리지 않는다(하루 편수 강제 없음)."""
+        퀄리티 기준 미달이거나 레퍼럴 상품이 없으면 올리지 않는다(하루 편수 강제 없음).
+        주인 12/15·12/23: 이 갈래는 접었다 — STOCK_AUTO_ENABLED(코드 상수)가 꺼져 있어 키·공식 영상 목록이 생겨도 아무것도 만들지 않는다."""
+        if not STOCK_AUTO_ENABLED:
+            return {"ok": True, "published": False, "disabled": True, "reason": STOCK_AUTO_OFF_NOTE}
         if any(r.get("status") == "preview" and r.get("track") == "auto" for r in self._load().get("reels") or []):
             return {"ok": True, "published": False, "reason": "미리보기에 확인을 기다리는 자동 릴스가 있어요 — 먼저 발행하거나 버려 주세요"}
         deals = list_selectable_deals(self.bot, limit=25, only_referral=True)
@@ -1382,7 +1602,8 @@ class DealReelDesk:
         counts = {
             "made": sum(1 for r in reels if r.get("status") == "made"),
             "preview": sum(1 for r in reels if r.get("status") in ("preview", "made")),
-            "published": sum(1 for r in reels if r.get("status") == "published"),
+            "published": sum(1 for r in reels if r.get("status") in PUBLISHED_STATES),
+            "unconfirmed": sum(1 for r in reels if r.get("status") == UNCONFIRMED),
             "reported": sum(1 for r in reels if r.get("status") in ("reported", "deleted")),
             "candidates": sum(1 for c in candidates if c.get("status") == "pending"),
             "waiting": sum(1 for c in candidates if c.get("status") == "waiting"),
@@ -1417,6 +1638,8 @@ class DealReelDesk:
                 if (r.get("takedown") or {}).get("state") == TAKEDOWN_MANUAL
             ],
             "preview_before_publish": bool(self._opt("preview_before_publish")),
+            "daily_cap": {"cap": self._daily_cap(), "used": self._published_today(doc)},
+            "stock_auto": bool(STOCK_AUTO_ENABLED),
             "counts": counts,
             "today_summary": summary_line,
             "dm_pause": dm_pause,
@@ -1485,7 +1708,8 @@ class DealReelDesk:
             return _err(409, "in_preview", "이미 미리보기에 있어요 — 발행하거나 버려 주세요")
 
         raw_src = str(cand.get("source_url") or cand.get("video_url") or "").strip()
-        if cand.get("manual_upload_needed") and is_instagram_url(raw_src):
+        is_ig = is_ig_candidate(cand) or is_instagram_url(raw_src)
+        if is_ig and (cand.get("manual_upload_needed") or cand.get("status") == "failed" or self._ig_fetch_blocked(raw_src, cid)):
             # 인스타는 막히면 다시 시도하지 않는다 (주인 12/23 결정 4 — 쿠키·계정·프록시·재시도 없음)
             return _jresp(409, {"ok": False, "status": "error", "code": "ig_no_retry", "text": IG_NO_RETRY_NOTE,
                                 "manual_upload_needed": True, "candidate_id": cid})
@@ -1510,16 +1734,21 @@ class DealReelDesk:
         if not res.get("ok"):
             code = str(res.get("code") or "failed")
             msg = str(res.get("text") or "자동 받기 실패")
-            manual_flag = code == "ig_download_failed" or is_ig_download_failure(msg, code=code, video_url=video_url)
-            if manual_flag:
+            ig_dl = code == "ig_download_failed" or is_ig_download_failure(msg, code=code, video_url=video_url)
+            # 인스타 후보는 실패 까닭이 무엇이든 한 번 실패하면 '폰에서 저장' (주인 12/23 — 시간 초과·502 도 다시 받지 않음)
+            manual_flag = ig_dl or is_ig
+            if ig_dl:
                 msg = IG_FETCH_FAIL_NOTE
-            self._mark_candidate_status(cid, "failed", msg, manual_upload_needed=manual_flag)
+            elif is_ig and code != "ig_no_retry":
+                msg = msg[:90] + IG_ANY_FAIL_TAIL
+            if code != UNCONFIRMED:  # 발행은 나갔는데 번호만 못 받은 것 — 후보는 '올림'으로 이미 적혀 있다
+                self._mark_candidate_status(cid, "failed", msg, manual_upload_needed=manual_flag)
             return _jresp(
                 int(res.get("status_code") or 422),
                 {
                     "ok": False,
                     "status": "error",
-                    "code": "ig_download_failed" if manual_flag else code,
+                    "code": "ig_download_failed" if ig_dl else code,
                     "text": msg,
                     "manual_upload_needed": manual_flag,
                     "candidate_id": cid,
@@ -1538,7 +1767,7 @@ class DealReelDesk:
             return _err(404, "not_found", "후보를 찾을 수 없어요")
         if cand.get("status") != "failed":
             return _err(409, "not_failed", "실패한 후보가 아니에요")
-        if cand.get("manual_upload_needed") and is_instagram_url(str(cand.get("source_url") or "")):
+        if is_ig_candidate(cand):  # 인스타 후보의 실패 표시는 지울 수 없다 (까닭 무관)
             return _err(409, "ig_no_retry", IG_NO_RETRY_NOTE)
         self._mark_candidate_status(cid, "pending", "", manual_upload_needed=False)
         return _jresp(200, {"ok": True, "candidate_id": cid, "status": "pending"})
@@ -1569,10 +1798,11 @@ class DealReelDesk:
             **self._cand_src(cand),
         )
         if not res.get("ok"):
-            self._mark_candidate_status(
-                cid, "failed", str(res.get("text") or "자동 발행 실패"),
-                manual_upload_needed=bool(cand.get("manual_upload_needed")),  # 인스타 '폰에서 저장' 표시는 그대로
-            )
+            if str(res.get("code") or "") != UNCONFIRMED:
+                self._mark_candidate_status(
+                    cid, "failed", str(res.get("text") or "자동 발행 실패"),
+                    manual_upload_needed=bool(cand.get("manual_upload_needed")),  # 인스타 '폰에서 저장' 표시는 그대로
+                )
             return _err(int(res.get("status_code") or 422), str(res.get("code") or "failed"), str(res.get("text") or "자동 발행 실패"))
         return _jresp(200, res)
 
@@ -1635,7 +1865,8 @@ class DealReelDesk:
             elif res.get("published"):
                 self._note_share(f"공유 영상({orig_name or 'clip'}) → 자동 편집·검사 통과 → 바로 발행 + DM 켰어요!")
             else:
-                self._mark_candidate_status(str(cand.get("id") or ""), "failed", str(res.get("text") or "자동 발행 실패"))
+                if str(res.get("code") or "") != UNCONFIRMED:  # 발행은 나갔는데 번호만 못 받은 것은 실패가 아님
+                    self._mark_candidate_status(str(cand.get("id") or ""), "failed", str(res.get("text") or "자동 발행 실패"))
                 self._note_share(f"공유 영상 자동 발행 중단: {res.get('text') or '검사 실패'}")
             return 303, "/dashboard/#/deal", None, {"Cache-Control": "no-store"}
         finally:
@@ -1762,7 +1993,7 @@ class DealReelDesk:
             if pub_err is not None or pub_rec is None:
                 st, code, msg = pub_err or (422, "qc_failed", "자동 발행 실패")
                 return _err(st, code, msg)
-            return _jresp(200, {"ok": True, "reel": pub_rec, "published": True, "media_id": pub_rec["media_id"], "dm_enabled": True})
+            return _jresp(200, {"ok": True, "reel": pub_rec, "published": True, "media_id": pub_rec["media_id"], "dm_enabled": bool(pub_rec.get("dm_enabled"))})
 
         return _jresp(200, {"ok": True, "reel": self._reel_view(rec), "published": False})
 
@@ -1786,11 +2017,11 @@ class DealReelDesk:
             client8=caller.client8,
             action="dealreel.publish",
             target=reel_id,
-            args={"media_id": target["media_id"], "dm_enabled": True},
+            args={"media_id": target["media_id"], "dm_enabled": bool(target.get("dm_enabled"))},
             code="done",
             action_id=None,
         )
-        return _jresp(200, {"ok": True, "reel": target, "media_id": target["media_id"], "dm_enabled": True})
+        return _jresp(200, {"ok": True, "reel": target, "media_id": target["media_id"], "dm_enabled": bool(target.get("dm_enabled"))})
 
     async def set_status(self, body: dict[str, Any], headers: dict[str, str]) -> Any:
         g = self.api.guard(headers)
@@ -1809,6 +2040,10 @@ class DealReelDesk:
         if target is None:
             return _err(404, "not_found", "릴스 기록을 찾지 못했어요")
 
+        old_st = str(target.get("status") or "")
+        if new_st == "made" and (old_st in ("reported", "deleted", *PUBLISHED_STATES) or target.get("published_at")):
+            return _err(400, "bad_args", "올렸거나 신고·삭제한 릴스는 되돌릴 수 없어요")
+
         now_iso = datetime.now(UTC).isoformat(timespec="seconds")
         target["status"] = new_st
         target["status_at"] = now_iso
@@ -1817,14 +2052,25 @@ class DealReelDesk:
 
         blocked_credit = ""
         takedown: dict[str, Any] | None = None
+        others: list[dict[str, Any]] = []
+        dropped_previews: list[str] = []
         if new_st in ("reported", "deleted"):
+            # 순서 (주인 12/23 2차 검수): ① 상태 저장 ② 댓글→DM 끔 ③ 출처 영구 제외 ④ 같은 출처 후보·미리보기 버림 —
+            # 여기까지는 우리 쪽 일이라 인스타 지우기가 실패해도(또는 중간에 오류가 나도) 반드시 끝난 뒤에 ⑤ 인스타 지우기를 한다.
+            self._save(doc)
             if target.get("media_id"):
-                ig_dm.disable_dm_post(self.bot.db, str(target["media_id"]))
-                target["dm_enabled"] = False
+                try:
+                    ig_dm.disable_dm_post(self.bot.db, str(target["media_id"]))
+                except Exception as exc:  # noqa: BLE001
+                    log.warning("dealreel: DM 끄기 실패 (%s): %s", reel_id, type(exc).__name__)
+            target["dm_enabled"] = False
             credit = normalize_credit(str(target.get("source_credit") or ""))
             ch_id = str(target.get("source_channel_id") or "")
             src_url = str(target.get("source_url") or "")
-            cands = reel_finder.load_candidates(self.bot.db)
+            try:
+                cands = reel_finder.load_candidates(self.bot.db)
+            except Exception:  # noqa: BLE001
+                cands = []
             if (not ch_id or not src_url) and target.get("candidate_id"):
                 # 12/23 전에 만든 기록에는 채널 ID·주소가 없다 → 그 후보에서 채움
                 cand0 = next((c for c in cands if c.get("id") == target.get("candidate_id")), None)
@@ -1847,10 +2093,39 @@ class DealReelDesk:
                 for k in keys:  # 이름·채널 ID·주소 어느 것으로 다시 와도 걸리게 (영구 — 지우는 길 없음)
                     rep_map[k] = entry
                 blocked_credit = credit or keys[0]
-                # 같은 출처의 남은 후보도 바로 내림
+                self._save(doc)  # 제외 목록을 먼저 굳힌다 (store.json + kv 사본)
+
+                this_map = {k: entry for k in keys}  # 이번에 신고된 출처만 (옛 신고 출처와 섞지 않음)
+
+                def _same_source(r: dict[str, Any]) -> bool:
+                    return reported_hit(
+                        this_map,
+                        credit=str(r.get("source_credit") or ""),
+                        channel_id=str(r.get("source_channel_id") or r.get("channel_id") or ""),
+                        source_url=str(r.get("source_url") or ""),
+                    ) is not None
+
+                # 같은 출처의 미리보기 대기 릴스는 버린다 (올리지 않음)
+                keep: list[dict[str, Any]] = []
+                for r in doc.get("reels") or []:
+                    if r.get("id") != reel_id and r.get("status") in ("preview", "made") and _same_source(r):
+                        dropped_previews.append(str(r.get("id") or ""))
+                        continue
+                    keep.append(r)
+                doc["reels"] = keep
+                for rid0 in dropped_previews:
+                    self._drop_preview_file(rid0)
+                # 같은 출처로 이미 올린 다른 릴스 — 자동으로 지우지 않고 알림에 적어 주인이 본다
+                others = [
+                    {"reel_id": str(r.get("id") or ""), "title": str((r.get("deal") or {}).get("title") or "")[:40],
+                     "media_id": real_media_id(r.get("media_id")), "published_at": str(r.get("published_at") or "")}
+                    for r in doc.get("reels") or []
+                    if r.get("id") != reel_id and r.get("status") in PUBLISHED_STATES and _same_source(r)
+                ]
+                # 같은 출처의 남은 후보도 바로 내림 (미리보기에 걸려 있던 후보 포함)
                 changed = False
                 for c in cands:
-                    if c.get("status") in ("pending", "waiting", "failed") and reported_hit(
+                    if c.get("status") in ("pending", "waiting", "failed", "preview") and reported_hit(
                         rep_map,
                         credit=str(c.get("source_credit") or ""),
                         channel_id=str(c.get("channel_id") or ""),
@@ -1860,13 +2135,20 @@ class DealReelDesk:
                         c["note"] = "신고된 출처 — 다시 쓰지 않아요"
                         changed = True
                 if changed:
-                    reel_finder.save_candidates(self.bot.db, cands)
-            # 인스타에 올라간 릴스면 인스타에서도 지운다 (주인 12/23 결정 3)
-            mid = str(target.get("media_id") or "")
-            if mid and target.get("published_at") and (target.get("takedown") or {}).get("state") not in (TAKEDOWN_API_DONE, TAKEDOWN_MANUAL_DONE):
-                takedown = await self._takedown_instagram(target, reason=reason)
-                target["takedown"] = takedown
+                    try:
+                        reel_finder.save_candidates(self.bot.db, cands)
+                    except Exception as exc:  # noqa: BLE001
+                        log.warning("dealreel: 신고 출처 후보 내리기 실패: %s", type(exc).__name__)
             self._drop_preview_file(reel_id)
+            self._save(doc)
+            # ⑤ 인스타에 올라간 릴스면 인스타에서도 지운다 (주인 12/23 결정 3) — 번호를 모르면(확인 안 된 발행) 지우기 없이 큰 알림
+            if target.get("published_at") and (target.get("takedown") or {}).get("state") not in (TAKEDOWN_API_DONE, TAKEDOWN_MANUAL_DONE):
+                try:
+                    takedown = await self._takedown_instagram(target, reason=reason, others=others)
+                except Exception as exc:  # noqa: BLE001
+                    log.warning("dealreel: takedown failed (%s): %s", reel_id, exc)
+                    takedown = {"state": TAKEDOWN_MANUAL, "at": now_iso, "permalink": "https://www.instagram.com/", "error": type(exc).__name__}
+                target["takedown"] = takedown
 
         self._save(doc)
         self.api.audit(
@@ -1883,10 +2165,12 @@ class DealReelDesk:
             "reel": target,
             "blocked_credit": blocked_credit,
             "takedown": takedown,
+            "same_source_published": others,
+            "discarded_previews": dropped_previews,
             "reported_sources": self._reported_list(doc.get("reported_sources") or {}),
         })
 
-    async def _takedown_instagram(self, reel: dict[str, Any], *, reason: str = "") -> dict[str, Any]:
+    async def _takedown_instagram(self, reel: dict[str, Any], *, reason: str = "", others: list[dict[str, Any]] | None = None) -> dict[str, Any]:
         """신고된 릴스를 인스타에서 지운다. API 로 한 번 시도하고(다시 시도 없음), 안 되면 주인에게 큰 알림 + 게시물 바로 가기.
         Meta 문서: 게시물 삭제(DELETE /<IG_MEDIA_ID>)는 페이스북 로그인 방식만 지원 — 우리 토큰(인스타 로그인)으로는 지금 안 된다."""
         mid = str(reel.get("media_id") or "")
@@ -1894,7 +2178,12 @@ class DealReelDesk:
         now_iso = datetime.now(UTC).isoformat(timespec="seconds")
         ig = getattr(self.bot, "instagram", None)
         err = ""
-        fake_id = mid.startswith("reel_") or not mid.isdigit()  # 발행 때 번호를 못 받아 임시로 적은 값
+        mid = real_media_id(mid)
+        fake_id = not mid.isdigit()  # 인스타가 준 진짜 번호가 없음 (확인 안 된 발행 · 옛 기록의 지어낸 번호) — 지우기 호출 자체를 안 함
+        others = list(others or [])
+        others_txt = ""
+        if others:
+            others_txt = f"\n같은 출처로 올린 다른 릴스 {len(others)}편도 확인해 주세요: " + " · ".join(o.get("title") or o.get("reel_id") or "" for o in others[:5])
         if fake_id:
             err = "인스타 게시물 번호를 몰라요"
         elif not self._opt("takedown_api_delete"):
@@ -1915,6 +2204,12 @@ class DealReelDesk:
                         self.bot.db.log_event("WARNING", "dealreel", f"신고 릴스 인스타에서 지움 ({rid})")
                     except Exception:  # noqa: BLE001
                         pass
+                    if others:  # 지우기는 됐지만 같은 출처의 다른 릴스가 남아 있음 — 주인이 보게 알림
+                        await self._owner_alert(
+                            "reel_takedown",
+                            f"🚨 신고된 릴스는 인스타에서 지웠어요: {str((reel.get('deal') or {}).get('title') or rid)[:40]}{others_txt}",
+                            key=f"reel_takedown:{rid}", short="신고 출처의 다른 릴스 확인",
+                        )
                     return {"state": TAKEDOWN_API_DONE, "at": now_iso, "permalink": "", "error": ""}
                 err = str((res.get("error") if isinstance(res, dict) else getattr(res, "error", "")) or "지우기 실패")
             except Exception as exc:  # noqa: BLE001
@@ -1933,18 +2228,12 @@ class DealReelDesk:
         title = str((reel.get("deal") or {}).get("title") or rid)[:40]
         text = (
             f"🚨 신고된 릴스를 인스타에서 직접 지워 주세요: {title}\n"
-            f"인스타 API 로는 못 지웠어요 (지금 연결 방식은 삭제를 지원하지 않아요). 아래 주소를 눌러 앱에서 지워 주세요.\n{link}"
+            f"{link}\n"
+            f"인스타 API 로는 못 지웠어요 (지금 연결 방식은 삭제를 지원하지 않아요). 위 주소를 눌러 앱에서 지워 주세요."
             + (f"\n사유: {reason}" if reason else "")
+            + others_txt
         )
-        notifier = getattr(self.bot, "notifier", None)
-        if notifier is not None and hasattr(notifier, "alert"):
-            try:
-                await notifier.alert(
-                    "reel_takedown", None, text,
-                    key=f"reel_takedown:{rid}", short="신고 릴스 인스타에서 지우기", urgent=True, link=link, ttl_h=72,
-                )
-            except Exception as exc:  # noqa: BLE001
-                log.warning("dealreel: takedown alert failed: %s", exc)
+        await self._owner_alert("reel_takedown", text, key=f"reel_takedown:{rid}", short="신고 릴스 인스타에서 지우기", link=link)
         try:
             self.bot.db.log_event("ERROR", "dealreel", f"신고 릴스 — 인스타에서 직접 지워야 함 ({rid})")
         except Exception:  # noqa: BLE001
@@ -1999,6 +2288,7 @@ class DealReelDesk:
         self._drop_preview_file(reel_id)
         cid = str(target.get("candidate_id") or "")
         if cid:
+            # 인스타 '폰에서 저장' 표시는 _mark_candidate_status 가 지우지 않는다 (버려도 서버로 다시 받지 않음)
             self._mark_candidate_status(cid, "pending", "미리보기를 버렸어요 — 다시 받을 수 있어요", manual_upload_needed=False)
         self.api.audit(session8=caller.session, client8=caller.client8, action="dealreel.discard", target=reel_id,
                        args={"candidate_id": cid}, code="done", action_id=None)

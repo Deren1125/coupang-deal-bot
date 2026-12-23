@@ -563,6 +563,7 @@ class AdminNotifier:
         """owner_notice v2 줄 → 알림 길(router) 한 줄 (src=dealbot). 글은 대시보드 말로 (dash_text)."""
         from dealbot.notify import iid as iidmod
         from dealbot.notify.links import clean_links
+        from dealbot.notify.router import LINK_LABEL_KINDS as LOCAL_LINK_KINDS
         from dealbot.notify.router import sev_of, urgency
 
         kind = str(note.get("kind") or "")
@@ -578,7 +579,10 @@ class AdminNotifier:
             "sev": sev_of(text), "urgent": urgency(kind) == "URGENT" or bool(note.get("urgent") and urgency(kind) != "DIGEST"),
             "quiet": False, "title": title, "body": truncate(body, 120), "short": short,
             "ttl_h": float(note.get("ttl_h") or 24), "group": str(note.get("group") or "")[:40], "at": time.time(),
-            "links": clean_links(note.get("links")),
+            # links 가 없고 link(주소 하나)만 온 급한 알림(신고 릴스 지우기 등)은 그 주소를 버튼·카톡 끝 줄로 (12/23)
+            "links": clean_links(note.get("links")) or (
+                clean_links([{"label": "바로 가기", "url": note.get("link")}])
+                if note.get("link") and urgency(kind) == "URGENT" and kind in LOCAL_LINK_KINDS else []),
         }
 
     def blogauto_ok(self) -> bool:
