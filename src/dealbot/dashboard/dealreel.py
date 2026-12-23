@@ -22,7 +22,18 @@
   POST /dashboard/api/dealreel/upload           — 폰 영상 올리기 (.mp4/.mov, 100MB 안 · 스트리밍)
   POST /dashboard/api/dealreel/make             — 영상 릴스 만들기 (auto_publish=true 면 검사 후 바로 발행+DM)
   POST /dashboard/api/dealreel/publish          — 7항목 사전 자동 검사 통과 시 @oneul_hot_deal 발행 + 댓글→DM
-  POST /dashboard/api/dealreel/status           — 신고/삭제 처리 → 출처 재사용 차단 + DM 끄기
+  POST /dashboard/api/dealreel/status           — 신고/삭제 처리 → 출처 재사용 차단 + DM 끄기 + 인스타 지우기 시도(안 되면 큰 알림)
+  GET  /dashboard/api/dealreel/preview          — 미리보기 영상 (쇼츠 서버 mp4 를 같은 출처로 중계 · Range)
+  POST /dashboard/api/dealreel/discard          — 미리보기 버리기 (발행 안 함 · 후보는 다시 대기)
+  POST /dashboard/api/dealreel/candidate_retry  — 실패한 후보를 다시 대기로 (인스타 받기 실패는 다시 안 받음)
+  POST /dashboard/api/dealreel/takedown_done    — '인스타에서 직접 지웠어요' (알림 내리기)
+
+주인 결정(12/23):
+  (2) 받기·편집이 끝나면 미리보기에 두고 주인이 '발행'을 눌러야 올린다 (7항목 검사는 발행 때 그대로).
+  (3) 신고 처리 때 인스타에서도 지운다 — API 가 안 되면(인스타 로그인 토큰은 미지원) 큰 알림 + 게시물 바로 가기.
+      출처 제외는 표시 이름 + 채널 ID + 영상 주소로, store.json 과 kv 두 곳에.
+  (4) 인스타 공개 릴스도 후보로 (로그인·쿠키 없음 · 막히면 다시 시도 없이 '폰에서 저장').
+  (5) 가격 카드 배경에 상품 사진(흐리게·어둡게) — 쇼츠 서버에 card_bg_* 로 넘긴다.
   POST /dashboard/share                         — PWA Web Share Target(영상 파일 수신 → 후보 자동 연결→자동 발행)
 """
 
@@ -84,6 +95,17 @@ INSTAGRAM_DOMAINS: tuple[str, ...] = ("instagram.com", "instagr.am")
 _IG_PUBLIC_VIDEO_PATH_RE = re.compile(r"^/(?:(?:[A-Za-z0-9._-]+/)?(?:reel|reels|p)/[A-Za-z0-9_-]+)", re.IGNORECASE)
 LOGIN_BLOCK_GUIDE = "틱톡 등 로그인이나 차단이 필요한 주소는 서버에서 받지 않아요 — 폰에 저장해서 파일로 올려 주세요"
 IG_FETCH_FAIL_NOTE = "받기 실패(인스타) — 폰에서 저장해 직접 올리기"
+IG_NO_RETRY_NOTE = "인스타 영상은 서버에서 다시 받지 않아요 — 폰에서 저장해 직접 올려 주세요"
+KV_REPORTED = "dealreel:reported_sources"  # 신고 출처 제외 목록 두 번째 사본 (store.json 이 없어져도 남게)
+PREVIEW_NOTE = "미리보기 — 확인하고 '발행'을 눌러야 올라가요"
+PREVIEW_MAX_AGE_HOURS = 24  # 미리보기가 이보다 오래되면 가격이 달라졌을 수 있어 다시 받게 함
+MAX_PREVIEW_BYTES = 60 * 1024 * 1024
+MAX_PREVIEW_CACHE = 12
+RANGE_RE = re.compile(r"^bytes=([0-9]{0,15})-([0-9]{0,15})$")
+RANGE_CHUNK = 4 * 1024 * 1024
+TAKEDOWN_MANUAL = "manual_needed"
+TAKEDOWN_API_DONE = "api_deleted"
+TAKEDOWN_MANUAL_DONE = "manual_done"
 
 PRICE_HISTORY_DAYS = 30
 PRICE_SOURCE_HISTORY = "최근 30일 평소가"
@@ -116,6 +138,81 @@ def credit_key(raw: str) -> str:
     """신고 출처 비교용 정규화 키 (대소문자·앞쪽 @ 무시)."""
     c = normalize_credit(raw).lower()
     return c.lstrip("@").strip()
+
+
+def _norm_source_url(url: str) -> str:
+    """영상 주소 비교용 (쿼리·끝 빗금·www·대소문자 무시). 유튜브는 영상 ID 로 맞춘다."""
+    u = str(url or "").strip()
+    if not u.startswith(("http://", "https://")):
+        return ""
+    pr = urllib.parse.urlparse(u)
+    host = (pr.hostname or "").lower()
+    host = host[4:] if host.startswith("www.") else host
+    if host == "m.youtube.com":
+        host = "youtube.com"
+    path = (pr.path or "").rstrip("/")
+    if host in ("youtube.com", "youtu.be"):
+        vid = ""
+        if host == "youtu.be":
+            vid = path.strip("/")
+        elif path.startswith("/shorts/"):
+            vid = path.split("/")[2] if len(path.split("/")) > 2 else ""
+        else:
+            vid = (urllib.parse.parse_qs(pr.query).get("v") or [""])[0]
+        if vid:
+            return f"youtube:{vid}"
+    return f"{host}{path}".lower() if host else ""
+
+
+def source_keys(credit: str = "", *, channel_id: str = "", source_url: str = "") -> list[str]:
+    """신고 출처 제외에 쓰는 열쇠들 — 표시 이름(옛 열쇠 그대로) · 채널 ID(ch:…) · 인스타 계정(ig:…) · 영상 주소(url:…).
+    표시 이름은 채널이 바꿀 수 있어서 채널 ID·주소를 같이 적는다 (주인 12/23)."""
+    keys: list[str] = []
+    ck = credit_key(credit)
+    if ck:
+        keys.append(ck)
+    cid = str(channel_id or "").strip()
+    if cid:
+        keys.append(cid.lower() if cid.lower().startswith("ig:") else f"ch:{cid}")
+    nu = _norm_source_url(source_url)
+    if nu:
+        keys.append(f"url:{nu}")
+        pr = urllib.parse.urlparse(str(source_url).strip())
+        if is_instagram_url(source_url):
+            first = (pr.path or "").strip("/").split("/")[0].lower()
+            if first and first not in ("reel", "reels", "p", "tv", "stories", "explore"):
+                keys.append(f"ig:{first}")
+    if is_instagram_url(source_url) and ck and re.fullmatch(r"[a-z0-9._]{1,30}", ck):
+        keys.append(f"ig:{ck}")
+    out: list[str] = []
+    for k in keys:
+        if k and k not in out:
+            out.append(k)
+    return out
+
+
+def reported_hit(reported: dict[str, Any] | None, *, credit: str = "", channel_id: str = "", source_url: str = "") -> dict[str, Any] | None:
+    """신고된 출처면 그 기록, 아니면 None."""
+    if not reported:
+        return None
+    for k in source_keys(credit, channel_id=channel_id, source_url=source_url):
+        hit = reported.get(k)
+        if hit is not None:
+            return hit if isinstance(hit, dict) else {"key": k}
+    return None
+
+
+def _byte_range(raw: str | None, size: int) -> tuple[int, int] | str | None:
+    """Range 머리 하나 → (처음, 끝 포함). 없거나 모르는 모양이면 None(전체), 파일 밖이면 'bad'(416)."""
+    m = RANGE_RE.match((raw or "").strip().lower())
+    if m is None or (not m.group(1) and not m.group(2)):
+        return None
+    if not m.group(1):
+        n = int(m.group(2))
+        return (max(0, size - n), size - 1) if n > 0 and size > 0 else "bad"
+    start = int(m.group(1))
+    end = min(int(m.group(2)), size - 1) if m.group(2) else min(size - 1, start + RANGE_CHUNK - 1)
+    return (start, end) if start < size and start <= end else "bad"
 
 
 def is_instagram_url(url: str) -> bool:
@@ -580,6 +677,9 @@ class DealReelDesk:
         stock_fetch_fn: Callable[..., Any] | None = None,
         match_fn: Callable[..., Any] | None = None,
         thumb_fetch_fn: Callable[[str], Any] | None = None,
+        ig_delete_fn: Callable[[str], Any] | None = None,
+        ig_search_fn: Callable[..., Any] | None = None,
+        media_fetch_fn: Callable[[str], Any] | None = None,
     ) -> None:
         self.api = api
         self.bot = api.bot
@@ -593,6 +693,20 @@ class DealReelDesk:
         self.stock_fetch_fn = stock_fetch_fn
         self.match_fn = match_fn
         self.thumb_fetch_fn = thumb_fetch_fn
+        self.ig_delete_fn = ig_delete_fn  # (media_id) → {ok, error} — 시험·다른 지우기 길
+        self.ig_search_fn = ig_search_fn  # (검색어) → [{title, link, description}] — 인스타 공개 릴스 후보
+        self.media_fetch_fn = media_fetch_fn  # (mp4_url) → bytes — 미리보기 영상 받기 (시험)
+        self.previews_dir = self.base_dir / "previews"
+
+    def _opt(self, name: str, default: Any = True) -> Any:
+        return getattr(getattr(self.bot.settings, "deal_reel", None), name, default)
+
+    def _kv_reported(self) -> dict[str, Any]:
+        try:
+            doc = json.loads(self.bot.db.kv_get(KV_REPORTED) or "{}")
+        except Exception:  # noqa: BLE001
+            return {}
+        return doc if isinstance(doc, dict) else {}
 
     def _load(self) -> dict[str, Any]:
         if self.store_path.is_file():
@@ -601,10 +715,15 @@ class DealReelDesk:
                 if isinstance(doc, dict):
                     doc.setdefault("reels", [])
                     doc.setdefault("reported_sources", {})
+                    if not isinstance(doc["reported_sources"], dict):
+                        doc["reported_sources"] = {}
+                    # 신고 출처는 kv 사본과 합쳐서 본다 (어느 한쪽이 없어져도 제외가 풀리지 않게)
+                    for k, v in self._kv_reported().items():
+                        doc["reported_sources"].setdefault(k, v)
                     return doc
             except (OSError, ValueError):
                 pass
-        return {"reels": [], "reported_sources": {}}
+        return {"reels": [], "reported_sources": dict(self._kv_reported())}
 
     def _save(self, doc: dict[str, Any]) -> None:
         self.base_dir.mkdir(parents=True, exist_ok=True)
@@ -615,6 +734,11 @@ class DealReelDesk:
         # 저녁 하루 요약(evening_reel_summary_line)에서 파일 경로 의존 없이 읽을 수 있게 DB kv 동기화
         try:
             self.bot.db.kv_set(self.KV_KEY, json.dumps({"reels": (doc.get("reels") or [])[:120]}, ensure_ascii=False))
+        except Exception:  # noqa: BLE001
+            pass
+        try:  # 신고 출처 제외 목록 두 번째 사본 (지우는 길 없음 — 영구 제외)
+            merged = {**self._kv_reported(), **(doc.get("reported_sources") or {})}
+            self.bot.db.kv_set(KV_REPORTED, json.dumps(merged, ensure_ascii=False))
         except Exception:  # noqa: BLE001
             pass
 
@@ -668,8 +792,11 @@ class DealReelDesk:
         track: str = "share",
         source_video_id: str = "",
         candidate_id: str = "",
+        source_channel_id: str = "",
+        source_url: str = "",
     ) -> tuple[dict[str, Any] | None, tuple[int, str, str] | None]:
         """쇼츠 서버 POST /api/deal-reel 호출 후 record 생성. 실패 시 (None, (status, code, msg))."""
+        source_url = str(source_url or video_url or "").strip()
         # 1) 사진 릴스 금지 (영상만 허용)
         has_video = bool((video_file is not None and video_file.is_file()) or video_url)
         if not has_video or (video_file is None and reel_finder.looks_like_image_url(video_url)):
@@ -690,10 +817,9 @@ class DealReelDesk:
         if not credit:
             return None, (400, "need_credit", "영상을 넣을 때는 출처(원 계정·채널 이름)를 꼭 적어 주세요")
         doc = self._load()
-        reported = doc.get("reported_sources") or {}
-        ckey = credit_key(credit)
-        if ckey and ckey in reported:
-            reason = str((reported[ckey] or {}).get("reason") or "신고/삭제 이력")
+        rep_hit = reported_hit(doc.get("reported_sources") or {}, credit=credit, channel_id=source_channel_id, source_url=source_url)
+        if rep_hit is not None:
+            reason = str(rep_hit.get("reason") or "신고/삭제 이력")
             return None, (409, "reported_source", f"신고된 출처({credit})는 다시 쓸 수 없어요 ({reason})")
 
         # 4) 같은 영상 중복 사전 차단
@@ -729,6 +855,16 @@ class DealReelDesk:
         }
         if video_url:
             payload["video_url"] = video_url
+        # 가격 카드 배경에 상품 사진 (주인 12/23 결정 5) — 그 딜에 이미 저장된 상품 사진만, 흐리게·어둡게 깔아 글자가 읽히게
+        card_bg = False
+        img_u = payload["image_url"]
+        img_path = urllib.parse.urlparse(img_u).path.lower()
+        if self._opt("card_photo_background") and img_u.startswith(("http://", "https://")) and not img_path.endswith((".mp4", ".mov", ".m4v", ".webm")):
+            card_bg = True
+            payload["card_bg_photo"] = True
+            payload["card_bg_image_url"] = img_u
+            payload["card_bg_blur"] = int(self._opt("card_bg_blur", 18))
+            payload["card_bg_dim"] = float(self._opt("card_bg_dim", 0.55))
 
         shorts_base = _shorts_base_url()
         token = _shorts_api_token()
@@ -787,6 +923,11 @@ class DealReelDesk:
                 "referral_provider": ref_msg,
             },
             "source_credit": credit,
+            "source_channel_id": str(source_channel_id or "")[:64],
+            "source_url": source_url[:300],
+            "source_platform": "instagram" if is_instagram_url(source_url) else ("youtube" if _norm_source_url(source_url).startswith("youtube:") else ""),
+            "card_bg_requested": card_bg,  # 상품 사진 배경을 부탁했는지
+            "card_bg_applied": res.get("card_bg_photo") if isinstance(res.get("card_bg_photo"), bool) else None,  # 쇼츠 서버가 실제로 깔았는지 (모르면 None)
             "video_mode": "upload" if video_file is not None else "url",
             "highlights": hl,
             "mp4_url": mp4_url,
@@ -821,6 +962,10 @@ class DealReelDesk:
             return None, (404, "not_found", "릴스 기록을 찾지 못했어요")
         if target.get("status") in ("reported", "deleted"):
             return None, (409, "reported", "신고·삭제된 릴스는 올릴 수 없어요")
+        if target.get("status") == "published":
+            return None, (409, "already_published", "이미 올린 릴스예요")
+        if target.get("status") == "preview" and self._preview_too_old(target):
+            return None, (409, "preview_stale", f"미리보기가 {PREVIEW_MAX_AGE_HOURS}시간을 넘었어요 — 가격이 달라졌을 수 있으니 버리고 다시 받아 주세요")
 
         mp4_url = str(target.get("mp4_url") or "").strip()
         if not mp4_url.startswith(("http://", "https://")):
@@ -834,26 +979,7 @@ class DealReelDesk:
         )
 
         # 발행 전 7항목 자동 검사 (하나라도 틀리면 절대 안 올림!)
-        qc_pass, problems = reel_finder.pre_publish_qc(
-            db=self.bot.db,
-            deal=deal,
-            caption=caption,
-            source_credit=str(target.get("source_credit") or ""),
-            video_mode=str(target.get("video_mode") or ""),
-            shorts_res={
-                "rendered_price": target.get("rendered_price"),
-                "duration_sec": target.get("duration_sec"),
-                "width": target.get("width"),
-                "height": target.get("height"),
-                "qc": target.get("qc") or {"ok": target.get("qc_ok", True)},
-            },
-            duration_sec=float(target.get("duration_sec") or 0.0),
-            width=int(target.get("width") or 0),
-            height=int(target.get("height") or 0),
-            fingerprint=str(target.get("fingerprint") or ""),
-            source_video_id=str(target.get("source_video_id") or ""),
-            reported_sources=doc.get("reported_sources") or {},
-        )
+        qc_pass, problems = self._qc(target, caption, doc)
         if not qc_pass:
             target["qc_ok"] = False
             target["qc_problems"] = problems
@@ -891,7 +1017,11 @@ class DealReelDesk:
         target["caption"] = caption
         target["published_at"] = now_iso
         target["status_at"] = now_iso
+        target.pop("qc_problems", None)
         self._save(doc)
+        self._drop_preview_file(str(target.get("id") or ""))
+        if target.get("candidate_id"):
+            self._mark_candidate_status(str(target["candidate_id"]), "published", f"발행 완료 ({media_id})")
 
         reel_finder.record_published_fingerprint(
             self.bot.db,
@@ -900,6 +1030,66 @@ class DealReelDesk:
             reel_finder.video_fingerprint(mp4_url=mp4_url),
         )
         return target, None
+
+    def _qc(self, target: dict[str, Any], caption: str, doc: dict[str, Any]) -> tuple[bool, list[str]]:
+        """발행 전 7항목 자동 검사 (미리보기 때는 결과만 보여 주고, 발행 때는 하나라도 틀리면 막는다)."""
+        return reel_finder.pre_publish_qc(
+            db=self.bot.db,
+            deal=target.get("deal") or {},
+            caption=caption,
+            source_credit=str(target.get("source_credit") or ""),
+            video_mode=str(target.get("video_mode") or ""),
+            shorts_res={
+                "rendered_price": target.get("rendered_price"),
+                "duration_sec": target.get("duration_sec"),
+                "width": target.get("width"),
+                "height": target.get("height"),
+                "qc": target.get("qc") or {"ok": target.get("qc_ok", True)},
+            },
+            duration_sec=float(target.get("duration_sec") or 0.0),
+            width=int(target.get("width") or 0),
+            height=int(target.get("height") or 0),
+            fingerprint=str(target.get("fingerprint") or ""),
+            source_video_id=str(target.get("source_video_id") or ""),
+            reported_sources=doc.get("reported_sources") or {},
+            source_channel_id=str(target.get("source_channel_id") or ""),
+            source_url=str(target.get("source_url") or ""),
+        )
+
+    @staticmethod
+    def _preview_too_old(target: dict[str, Any]) -> bool:
+        try:
+            made = datetime.fromisoformat(str(target.get("created_at") or "").replace("Z", "+00:00"))
+        except ValueError:
+            return False
+        return datetime.now(UTC) - made > timedelta(hours=PREVIEW_MAX_AGE_HOURS)
+
+    def _hold_preview(self, reel_id: str) -> dict[str, Any] | None:
+        """만든 릴스를 '미리보기'에 둔다 — 올리지 않음. 캡션과 7항목 검사 결과를 같이 적어 화면에 보여 준다."""
+        doc = self._load()
+        target = next((r for r in doc.get("reels") or [] if r.get("id") == reel_id), None)
+        if target is None:
+            return None
+        caption = build_reel_caption(
+            target.get("deal") or {},
+            source_credit=str(target.get("source_credit") or ""),
+            highlights=list(target.get("highlights") or []),
+        )
+        ok, problems = self._qc(target, caption, doc)
+        target["status"] = "preview"
+        target["caption"] = caption
+        target["qc_ok"] = bool(ok)
+        target["qc_problems"] = problems
+        target["status_at"] = datetime.now(UTC).isoformat(timespec="seconds")
+        self._save(doc)
+        return target
+
+    def _drop_preview_file(self, reel_id: str) -> None:
+        if REEL_ID_RE.fullmatch(reel_id or ""):
+            try:
+                (self.previews_dir / f"{reel_id}.mp4").unlink(missing_ok=True)
+            except OSError:
+                pass
 
     async def make_and_autopublish(
         self,
@@ -912,8 +1102,12 @@ class DealReelDesk:
         track: str = "share",
         source_video_id: str = "",
         candidate_id: str = "",
+        source_channel_id: str = "",
+        source_url: str = "",
+        auto_publish: bool | None = None,
     ) -> dict[str, Any]:
-        """편집 → 7항목 자동 검사 → 미리보기 확인 없이 바로 발행 + 댓글→DM 켜기."""
+        """편집 → (주인 12/23) 미리보기에 두기. 주인이 '발행'을 눌러야 7항목 검사 → 발행 + 댓글→DM.
+        auto_publish=True 이거나 설정 deal_reel.preview_before_publish 를 끈 경우에만 예전처럼 바로 발행."""
         rec, err_t = await self._render_record(
             deal=deal,
             source_credit=source_credit,
@@ -923,10 +1117,19 @@ class DealReelDesk:
             track=track,
             source_video_id=source_video_id,
             candidate_id=candidate_id,
+            source_channel_id=source_channel_id,
+            source_url=source_url,
         )
         if err_t is not None or rec is None:
             st, code, msg = err_t or (500, "failed", "릴스 생성 실패")
             return {"ok": False, "published": False, "status_code": st, "code": code, "text": msg}
+
+        publish_now = bool(auto_publish) if auto_publish is not None else not bool(self._opt("preview_before_publish"))
+        if not publish_now:
+            held = self._hold_preview(rec["id"]) or rec
+            if candidate_id:
+                self._mark_candidate_status(candidate_id, "preview", PREVIEW_NOTE, manual_upload_needed=False)
+            return {"ok": True, "published": False, "preview": True, "reel": self._reel_view(held), "reel_id": held["id"]}
 
         pub_rec, pub_err = await self._publish_record(rec["id"])
         if pub_err is not None or pub_rec is None:
@@ -936,6 +1139,28 @@ class DealReelDesk:
         if candidate_id:
             self._mark_candidate_status(candidate_id, "published", f"자동 발행 완료 ({pub_rec['media_id']})")
         return {"ok": True, "published": True, "reel": pub_rec, "reel_id": pub_rec["id"], "media_id": pub_rec["media_id"], "dm_enabled": True}
+
+    @staticmethod
+    def _cand_src(cand: dict[str, Any]) -> dict[str, str]:
+        """후보의 출처 식별 값 (신고 제외용: 채널 ID·원본 주소)."""
+        return {
+            "source_channel_id": str(cand.get("channel_id") or ""),
+            "source_url": str(cand.get("source_url") or cand.get("video_url") or ""),
+        }
+
+    @staticmethod
+    def _reel_view(rec: dict[str, Any]) -> dict[str, Any]:
+        """화면용 릴스 기록 — 아직 안 올린 것(미리보기)은 같은 출처 영상 주소를 붙인다."""
+        out = dict(rec)
+        if rec.get("status") in ("preview", "made") and REEL_ID_RE.fullmatch(str(rec.get("id") or "")):
+            out["preview_url"] = f"{API_PREFIX}/preview?id={rec['id']}"
+            if not out.get("caption"):
+                out["caption"] = build_reel_caption(
+                    rec.get("deal") or {},
+                    source_credit=str(rec.get("source_credit") or ""),
+                    highlights=list(rec.get("highlights") or []),
+                )
+        return out
 
     def _mark_candidate_status(
         self,
@@ -962,12 +1187,39 @@ class DealReelDesk:
 
     async def find_candidates(self) -> dict[str, Any]:
         doc = self._load()
-        return await reel_finder.refresh_candidates(
+        res = await reel_finder.refresh_candidates(
             self.bot,
             youtube_fetch_fn=self.youtube_fetch_fn,
             match_fn=self.match_fn,
             reported_sources=doc.get("reported_sources") or {},
         )
+        # 인스타 공개 릴스 후보 (주인 12/23 결정 4) — 인스타에는 요청 0, 공식 검색 결과의 공개 주소만. 실패해도 유튜브 결과는 그대로
+        if self._opt("instagram_candidates") and (self.ig_search_fn is not None or reel_finder._kakao_key(self.bot)):
+            try:
+                ig_res = await reel_finder.refresh_instagram_candidates(
+                    self.bot,
+                    deals=list_selectable_deals(self.bot, limit=25, only_referral=True),
+                    search_fn=self.ig_search_fn,
+                    reported_sources=doc.get("reported_sources") or {},
+                )
+            except Exception as exc:  # noqa: BLE001
+                log.info("dealreel: instagram candidates skipped (%s)", type(exc).__name__)
+                ig_res = {}
+            n_ig = int(ig_res.get("ig_added") or 0)
+            res["ig_added"] = n_ig
+            res["ig_searched"] = int(ig_res.get("ig_searched") or 0)
+            if n_ig:
+                res["summary_text"] = f"{res.get('summary_text') or ''} · 인스타 후보 {n_ig}개".strip(" ·")
+                res["candidates"] = reel_finder.load_candidates(self.bot.db)[:30]
+                try:
+                    last = json.loads(self.bot.db.kv_get(reel_finder.KV_LAST_FIND_SUMMARY) or "{}")
+                    if isinstance(last, dict):
+                        last["text"] = res["summary_text"]
+                        last["ig_added"] = n_ig
+                        self.bot.db.kv_set(reel_finder.KV_LAST_FIND_SUMMARY, json.dumps(last, ensure_ascii=False))
+                except Exception:  # noqa: BLE001
+                    pass
+        return res
 
     async def retry_waiting_candidates(self, *, now: datetime | None = None) -> dict[str, Any]:
         """예산 대기(waiting) 후보만 쿠팡/DB 상품에 다시 매칭한다(유튜브 호출 0)."""
@@ -982,6 +1234,8 @@ class DealReelDesk:
     async def run_auto_legal(self) -> dict[str, Any]:
         """① 완전 자동 갈래: 합법 무료 영상(Pexels·Pixabay) 또는 브랜드 허락 공식 영상만 사용.
         퀄리티 기준 미달이거나 레퍼럴 상품이 없으면 올리지 않는다(하루 편수 강제 없음)."""
+        if any(r.get("status") == "preview" and r.get("track") == "auto" for r in self._load().get("reels") or []):
+            return {"ok": True, "published": False, "reason": "미리보기에 확인을 기다리는 자동 릴스가 있어요 — 먼저 발행하거나 버려 주세요"}
         deals = list_selectable_deals(self.bot, limit=25, only_referral=True)
         if not deals:
             return {"ok": True, "published": False, "reason": "레퍼럴이 확인된 상품이 없어요"}
@@ -1031,7 +1285,10 @@ class DealReelDesk:
                 highlights=[f"{deal['mall']} · 지금 {int(deal['price']):,}원"],
                 track="auto",
                 source_video_id=str(matched_vid.get("source_video_id") or ""),
+                source_url=str(matched_vid["video_url"]),
             )
+            if res.get("preview"):
+                res["reason"] = "편집까지 끝났어요 — 미리보기에서 확인하고 '발행'을 눌러 주세요"
             return res
 
         return {"ok": True, "published": False, "reason": "퀄리티 기준을 넘는 합법 자동 영상이 없어 올리지 않았어요"}
@@ -1116,11 +1373,15 @@ class DealReelDesk:
             vid = str(c.get("video_id") or "").strip()
             t_url = reel_finder.youtube_thumbnail_url(vid, str(c.get("thumbnail_url") or ""))
             enriched = {**c, "thumbnail_url": t_url}
-            if YT_VID_RE.fullmatch(vid):
+            if str(c.get("platform") or "") == "instagram" or is_instagram_url(str(c.get("source_url") or "")):
+                enriched["platform"] = "instagram"
+                enriched["thumbnail_url"] = ""
+            elif YT_VID_RE.fullmatch(vid):
                 enriched["thumb_proxy_url"] = f"{API_PREFIX}/thumb?vid={vid}"
             candidates.append(enriched)
         counts = {
             "made": sum(1 for r in reels if r.get("status") == "made"),
+            "preview": sum(1 for r in reels if r.get("status") in ("preview", "made")),
             "published": sum(1 for r in reels if r.get("status") == "published"),
             "reported": sum(1 for r in reels if r.get("status") in ("reported", "deleted")),
             "candidates": sum(1 for c in candidates if c.get("status") == "pending"),
@@ -1143,8 +1404,19 @@ class DealReelDesk:
             "video_only": True,
             "deals": deals,
             "candidates": candidates[:30],
-            "reels": reels[:60],
-            "reported_sources": list(reported.values()),
+            "reels": [self._reel_view(r) for r in reels[:60]],
+            "reported_sources": self._reported_list(reported),
+            "takedown_pending": [
+                {
+                    "reel_id": str(r.get("id") or ""),
+                    "title": str((r.get("deal") or {}).get("title") or ""),
+                    "permalink": str((r.get("takedown") or {}).get("permalink") or ""),
+                    "reason": str(r.get("report_reason") or ""),
+                }
+                for r in reels
+                if (r.get("takedown") or {}).get("state") == TAKEDOWN_MANUAL
+            ],
+            "preview_before_publish": bool(self._opt("preview_before_publish")),
             "counts": counts,
             "today_summary": summary_line,
             "dm_pause": dm_pause,
@@ -1154,6 +1426,21 @@ class DealReelDesk:
             "ig_ready": ig_ready,
             "max_video_mb": MAX_VIDEO_BYTES // (1024 * 1024),
         })
+
+    @staticmethod
+    def _reported_list(reported: dict[str, Any]) -> list[dict[str, Any]]:
+        """신고 출처 목록 (한 출처가 열쇠 여러 개로 적혀 있어도 한 줄)."""
+        out: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for k, v in (reported or {}).items():
+            if not isinstance(v, dict):
+                continue
+            ident = str(v.get("key") or k)
+            if ident in seen:
+                continue
+            seen.add(ident)
+            out.append(v)
+        return out
 
     async def api_find(self, body: dict[str, Any], headers: dict[str, str]) -> Any:
         g = self.api.guard(headers)
@@ -1183,8 +1470,8 @@ class DealReelDesk:
         return _jresp(200, {"ok": True, "candidate_id": cid})
 
     async def api_candidate_fetch(self, body: dict[str, Any], headers: dict[str, str]) -> Any:
-        """후보의 영상 주소(유튜브 shorts·인스타 공개 릴스)를 쇼츠 서버로 보내 받아서 제작·자동 발행한다.
-        쇼츠 서버가 인스타 받기 실패를 돌려주면 후보 카드에 '폰에서 저장해 직접 올리기'를 표시한다."""
+        """후보의 영상 주소(유튜브 shorts·인스타 공개 릴스)를 쇼츠 서버로 보내 받아서 편집한다 → 미리보기 (주인 12/23).
+        실패한 유튜브 후보는 다시 눌러 받을 수 있다. 인스타 받기 실패는 다시 받지 않는다(폰에서 저장해 직접 올리기)."""
         g = self.api.guard(headers)
         if len(g) == 4:
             return g
@@ -1194,60 +1481,41 @@ class DealReelDesk:
             return _err(404, "not_found", "후보를 찾을 수 없어요")
         if not reel_finder.has_candidate_video(cand):
             return _err(400, "video_required", "영상이 없는 후보는 릴스로 만들 수 없어요")
+        if cand.get("status") == "preview":
+            return _err(409, "in_preview", "이미 미리보기에 있어요 — 발행하거나 버려 주세요")
 
         raw_src = str(cand.get("source_url") or cand.get("video_url") or "").strip()
+        if cand.get("manual_upload_needed") and is_instagram_url(raw_src):
+            # 인스타는 막히면 다시 시도하지 않는다 (주인 12/23 결정 4 — 쿠키·계정·프록시·재시도 없음)
+            return _jresp(409, {"ok": False, "status": "error", "code": "ig_no_retry", "text": IG_NO_RETRY_NOTE,
+                                "manual_upload_needed": True, "candidate_id": cid})
         try:
             video_url = check_video_url(raw_src)
         except ValueError as exc:
             self._mark_candidate_status(cid, "failed", str(exc))
             return _err(400, "bad_video_url", str(exc))
 
-        auto_pub = bool(body.get("auto_publish", True))
-        if auto_pub:
-            res = await self.make_and_autopublish(
-                deal=cand.get("deal") or {},
-                source_credit=str(cand.get("source_credit") or cand.get("channel_title") or ""),
-                video_url=video_url,
-                track="fetch",
-                source_video_id=str(cand.get("video_id") or ""),
-                candidate_id=cid,
-            )
-            if not res.get("ok"):
-                code = str(res.get("code") or "failed")
-                msg = str(res.get("text") or "자동 받기·발행 실패")
-                manual_flag = code == "ig_download_failed" or is_ig_download_failure(msg, code=code, video_url=video_url)
-                if manual_flag:
-                    msg = IG_FETCH_FAIL_NOTE
-                self._mark_candidate_status(cid, "failed", msg, manual_upload_needed=manual_flag)
-                return _jresp(
-                    int(res.get("status_code") or 422),
-                    {
-                        "ok": False,
-                        "status": "error",
-                        "code": "ig_download_failed" if manual_flag else code,
-                        "text": msg,
-                        "manual_upload_needed": manual_flag,
-                        "candidate_id": cid,
-                    },
-                )
-            return _jresp(200, res)
-
-        rec, err_t = await self._render_record(
+        # 미리보기 설정이 켜져 있으면 요청이 auto_publish 를 보내도 바로 올리지 않는다 (옛 화면이 남아 있어도 안전)
+        publish_now = (not bool(self._opt("preview_before_publish"))) and bool(body.get("auto_publish", True))
+        res = await self.make_and_autopublish(
             deal=cand.get("deal") or {},
             source_credit=str(cand.get("source_credit") or cand.get("channel_title") or ""),
             video_url=video_url,
             track="fetch",
             source_video_id=str(cand.get("video_id") or ""),
             candidate_id=cid,
+            auto_publish=publish_now,
+            **self._cand_src(cand),
         )
-        if err_t is not None or rec is None:
-            st, code, msg = err_t or (422, "failed", "자동 받기 실패")
+        if not res.get("ok"):
+            code = str(res.get("code") or "failed")
+            msg = str(res.get("text") or "자동 받기 실패")
             manual_flag = code == "ig_download_failed" or is_ig_download_failure(msg, code=code, video_url=video_url)
             if manual_flag:
                 msg = IG_FETCH_FAIL_NOTE
             self._mark_candidate_status(cid, "failed", msg, manual_upload_needed=manual_flag)
             return _jresp(
-                st,
+                int(res.get("status_code") or 422),
                 {
                     "ok": False,
                     "status": "error",
@@ -1257,10 +1525,26 @@ class DealReelDesk:
                     "candidate_id": cid,
                 },
             )
-        return _jresp(200, {"ok": True, "reel": rec, "published": False})
+        return _jresp(200, res)
+
+    async def api_candidate_retry(self, body: dict[str, Any], headers: dict[str, str]) -> Any:
+        """실패한 후보를 다시 '대기'로 돌린다 (실패 표시 지우기). 인스타 받기 실패는 그대로 — 폰에서 저장해 올리는 길만."""
+        g = self.api.guard(headers)
+        if len(g) == 4:
+            return g
+        cid = str(body.get("candidate_id") or "").strip()
+        cand = next((c for c in reel_finder.load_candidates(self.bot.db) if c.get("id") == cid), None)
+        if cand is None:
+            return _err(404, "not_found", "후보를 찾을 수 없어요")
+        if cand.get("status") != "failed":
+            return _err(409, "not_failed", "실패한 후보가 아니에요")
+        if cand.get("manual_upload_needed") and is_instagram_url(str(cand.get("source_url") or "")):
+            return _err(409, "ig_no_retry", IG_NO_RETRY_NOTE)
+        self._mark_candidate_status(cid, "pending", "", manual_upload_needed=False)
+        return _jresp(200, {"ok": True, "candidate_id": cid, "status": "pending"})
 
     async def api_candidate_upload(self, body: dict[str, Any], headers: dict[str, str]) -> Any:
-        """후보 카드에 영상(upload_id)을 바로 연결 → 편집 → 7항목 검사 → 바로 발행 + DM."""
+        """후보 카드에 영상(upload_id)을 바로 연결 → 편집 → 미리보기 (주인 12/23 — '발행'을 눌러야 7항목 검사 뒤 올라감)."""
         g = self.api.guard(headers)
         if len(g) == 4:
             return g
@@ -1269,6 +1553,8 @@ class DealReelDesk:
         cand = next((c for c in reel_finder.load_candidates(self.bot.db) if c.get("id") == cid), None)
         if cand is None:
             return _err(404, "not_found", "후보를 찾을 수 없어요")
+        if cand.get("status") == "preview":
+            return _err(409, "in_preview", "이미 미리보기에 있어요 — 발행하거나 버려 주세요")
         video_file = self._find_upload(upload_id)
         if video_file is None:
             return _err(400, "no_upload", "올린 영상 파일을 찾을 수 없어요")
@@ -1280,9 +1566,13 @@ class DealReelDesk:
             track="share",
             source_video_id=str(cand.get("video_id") or ""),
             candidate_id=cid,
+            **self._cand_src(cand),
         )
         if not res.get("ok"):
-            self._mark_candidate_status(cid, "failed", str(res.get("text") or "자동 발행 실패"))
+            self._mark_candidate_status(
+                cid, "failed", str(res.get("text") or "자동 발행 실패"),
+                manual_upload_needed=bool(cand.get("manual_upload_needed")),  # 인스타 '폰에서 저장' 표시는 그대로
+            )
             return _err(int(res.get("status_code") or 422), str(res.get("code") or "failed"), str(res.get("text") or "자동 발행 실패"))
         return _jresp(200, res)
 
@@ -1337,9 +1627,12 @@ class DealReelDesk:
                 track="share",
                 source_video_id=str(cand.get("video_id") or ""),
                 candidate_id=str(cand.get("id") or ""),
+                **self._cand_src(cand),
             )
             video_file.unlink(missing_ok=True)
-            if res.get("published"):
+            if res.get("preview"):
+                self._note_share(f"공유 영상({orig_name or 'clip'}) → 편집 끝! 미리보기에서 확인하고 '발행'을 눌러 주세요")
+            elif res.get("published"):
                 self._note_share(f"공유 영상({orig_name or 'clip'}) → 자동 편집·검사 통과 → 바로 발행 + DM 켰어요!")
             else:
                 self._mark_candidate_status(str(cand.get("id") or ""), "failed", str(res.get("text") or "자동 발행 실패"))
@@ -1456,7 +1749,14 @@ class DealReelDesk:
             action_id=None,
         )
 
-        # auto_publish=True 이면 미리보기 확인 없이 바로 자동 검사 → 발행 + DM!
+        # 주인 12/23: 미리보기 설정이 켜져 있으면 auto_publish 를 보내도 바로 올리지 않고 미리보기에 둔다
+        if bool(self._opt("preview_before_publish")):
+            held = self._hold_preview(rec["id"]) or rec
+            if rec.get("candidate_id"):
+                self._mark_candidate_status(str(rec["candidate_id"]), "preview", PREVIEW_NOTE, manual_upload_needed=False)
+            return _jresp(200, {"ok": True, "reel": self._reel_view(held), "published": False, "preview": True})
+
+        # (미리보기 설정을 끈 경우만) auto_publish=True 이면 바로 자동 검사 → 발행 + DM
         if bool(body.get("auto_publish")):
             pub_rec, pub_err = await self._publish_record(rec["id"])
             if pub_err is not None or pub_rec is None:
@@ -1464,7 +1764,7 @@ class DealReelDesk:
                 return _err(st, code, msg)
             return _jresp(200, {"ok": True, "reel": pub_rec, "published": True, "media_id": pub_rec["media_id"], "dm_enabled": True})
 
-        return _jresp(200, {"ok": True, "reel": rec, "published": False})
+        return _jresp(200, {"ok": True, "reel": self._reel_view(rec), "published": False})
 
     async def publish(self, body: dict[str, Any], headers: dict[str, str]) -> Any:
         g = self.api.guard(headers)
@@ -1516,21 +1816,57 @@ class DealReelDesk:
             target["report_reason"] = reason
 
         blocked_credit = ""
+        takedown: dict[str, Any] | None = None
         if new_st in ("reported", "deleted"):
             if target.get("media_id"):
                 ig_dm.disable_dm_post(self.bot.db, str(target["media_id"]))
                 target["dm_enabled"] = False
             credit = normalize_credit(str(target.get("source_credit") or ""))
-            ck = credit_key(credit)
-            if ck:
-                doc.setdefault("reported_sources", {})[ck] = {
+            ch_id = str(target.get("source_channel_id") or "")
+            src_url = str(target.get("source_url") or "")
+            cands = reel_finder.load_candidates(self.bot.db)
+            if (not ch_id or not src_url) and target.get("candidate_id"):
+                # 12/23 전에 만든 기록에는 채널 ID·주소가 없다 → 그 후보에서 채움
+                cand0 = next((c for c in cands if c.get("id") == target.get("candidate_id")), None)
+                if cand0 is not None:
+                    ch_id = ch_id or str(cand0.get("channel_id") or "")
+                    src_url = src_url or str(cand0.get("source_url") or "")
+            keys = source_keys(credit, channel_id=ch_id, source_url=src_url)
+            if keys:
+                entry = {
                     "credit": credit,
-                    "key": ck,
+                    "key": keys[0],
+                    "keys": keys,
+                    "channel_id": ch_id,
+                    "source_url": src_url[:300],
                     "reel_id": reel_id,
                     "reason": reason or ("신고됨" if new_st == "reported" else "삭제됨"),
                     "at": now_iso,
                 }
-                blocked_credit = credit
+                rep_map = doc.setdefault("reported_sources", {})
+                for k in keys:  # 이름·채널 ID·주소 어느 것으로 다시 와도 걸리게 (영구 — 지우는 길 없음)
+                    rep_map[k] = entry
+                blocked_credit = credit or keys[0]
+                # 같은 출처의 남은 후보도 바로 내림
+                changed = False
+                for c in cands:
+                    if c.get("status") in ("pending", "waiting", "failed") and reported_hit(
+                        rep_map,
+                        credit=str(c.get("source_credit") or ""),
+                        channel_id=str(c.get("channel_id") or ""),
+                        source_url=str(c.get("source_url") or ""),
+                    ):
+                        c["status"] = "skipped"
+                        c["note"] = "신고된 출처 — 다시 쓰지 않아요"
+                        changed = True
+                if changed:
+                    reel_finder.save_candidates(self.bot.db, cands)
+            # 인스타에 올라간 릴스면 인스타에서도 지운다 (주인 12/23 결정 3)
+            mid = str(target.get("media_id") or "")
+            if mid and target.get("published_at") and (target.get("takedown") or {}).get("state") not in (TAKEDOWN_API_DONE, TAKEDOWN_MANUAL_DONE):
+                takedown = await self._takedown_instagram(target, reason=reason)
+                target["takedown"] = takedown
+            self._drop_preview_file(reel_id)
 
         self._save(doc)
         self.api.audit(
@@ -1538,7 +1874,7 @@ class DealReelDesk:
             client8=caller.client8,
             action="dealreel.status",
             target=reel_id,
-            args={"status": new_st, "blocked_credit": blocked_credit},
+            args={"status": new_st, "blocked_credit": blocked_credit, "takedown": (takedown or {}).get("state", "")},
             code="done",
             action_id=None,
         )
@@ -1546,8 +1882,193 @@ class DealReelDesk:
             "ok": True,
             "reel": target,
             "blocked_credit": blocked_credit,
-            "reported_sources": list((doc.get("reported_sources") or {}).values()),
+            "takedown": takedown,
+            "reported_sources": self._reported_list(doc.get("reported_sources") or {}),
         })
+
+    async def _takedown_instagram(self, reel: dict[str, Any], *, reason: str = "") -> dict[str, Any]:
+        """신고된 릴스를 인스타에서 지운다. API 로 한 번 시도하고(다시 시도 없음), 안 되면 주인에게 큰 알림 + 게시물 바로 가기.
+        Meta 문서: 게시물 삭제(DELETE /<IG_MEDIA_ID>)는 페이스북 로그인 방식만 지원 — 우리 토큰(인스타 로그인)으로는 지금 안 된다."""
+        mid = str(reel.get("media_id") or "")
+        rid = str(reel.get("id") or "")
+        now_iso = datetime.now(UTC).isoformat(timespec="seconds")
+        ig = getattr(self.bot, "instagram", None)
+        err = ""
+        fake_id = mid.startswith("reel_") or not mid.isdigit()  # 발행 때 번호를 못 받아 임시로 적은 값
+        if fake_id:
+            err = "인스타 게시물 번호를 몰라요"
+        elif not self._opt("takedown_api_delete"):
+            err = "API 지우기 꺼짐"
+        else:
+            try:
+                if self.ig_delete_fn is not None:
+                    res = self.ig_delete_fn(mid)
+                    if asyncio.iscoroutine(res):
+                        res = await res
+                elif ig is not None and hasattr(ig, "delete_media"):
+                    res = await ig.delete_media(mid)
+                else:
+                    res = {"ok": False, "error": "인스타 연동 없음"}
+                ok = bool(res.get("ok") if isinstance(res, dict) else getattr(res, "ok", False))
+                if ok:
+                    try:
+                        self.bot.db.log_event("WARNING", "dealreel", f"신고 릴스 인스타에서 지움 ({rid})")
+                    except Exception:  # noqa: BLE001
+                        pass
+                    return {"state": TAKEDOWN_API_DONE, "at": now_iso, "permalink": "", "error": ""}
+                err = str((res.get("error") if isinstance(res, dict) else getattr(res, "error", "")) or "지우기 실패")
+            except Exception as exc:  # noqa: BLE001
+                err = f"{type(exc).__name__}: {exc}"
+
+        # API 로 못 지움 → 게시물 주소를 찾아 주인이 한 번 눌러 지우게
+        link = str(reel.get("permalink") or "")
+        if not link and not fake_id and ig is not None and hasattr(ig, "media_permalink"):
+            try:
+                link = str(await ig.media_permalink(mid) or "")
+            except Exception:  # noqa: BLE001
+                link = ""
+        if not link.startswith("https://www.instagram.com/"):
+            uname = str(getattr(ig, "username", "") or "").strip().lstrip("@") if ig is not None else ""
+            link = f"https://www.instagram.com/{uname}/reels/" if re.fullmatch(r"[A-Za-z0-9._]{1,30}", uname) else "https://www.instagram.com/"
+        title = str((reel.get("deal") or {}).get("title") or rid)[:40]
+        text = (
+            f"🚨 신고된 릴스를 인스타에서 직접 지워 주세요: {title}\n"
+            f"인스타 API 로는 못 지웠어요 (지금 연결 방식은 삭제를 지원하지 않아요). 아래 주소를 눌러 앱에서 지워 주세요.\n{link}"
+            + (f"\n사유: {reason}" if reason else "")
+        )
+        notifier = getattr(self.bot, "notifier", None)
+        if notifier is not None and hasattr(notifier, "alert"):
+            try:
+                await notifier.alert(
+                    "reel_takedown", None, text,
+                    key=f"reel_takedown:{rid}", short="신고 릴스 인스타에서 지우기", urgent=True, link=link, ttl_h=72,
+                )
+            except Exception as exc:  # noqa: BLE001
+                log.warning("dealreel: takedown alert failed: %s", exc)
+        try:
+            self.bot.db.log_event("ERROR", "dealreel", f"신고 릴스 — 인스타에서 직접 지워야 함 ({rid})")
+        except Exception:  # noqa: BLE001
+            pass
+        return {"state": TAKEDOWN_MANUAL, "at": now_iso, "permalink": link, "error": err[:160]}
+
+    async def api_takedown_done(self, body: dict[str, Any], headers: dict[str, str]) -> Any:
+        """주인이 인스타 앱에서 직접 지운 뒤 누름 → 알림 내리기."""
+        g = self.api.guard(headers)
+        if len(g) == 4:
+            return g
+        caller, _ident = g  # type: ignore[misc]
+        reel_id = str(body.get("reel_id") or "").strip()
+        doc = self._load()
+        target = next((r for r in doc.get("reels") or [] if r.get("id") == reel_id), None) if REEL_ID_RE.fullmatch(reel_id) else None
+        if target is None:
+            return _err(404, "not_found", "릴스 기록을 찾지 못했어요")
+        td = dict(target.get("takedown") or {})
+        if td.get("state") != TAKEDOWN_MANUAL:
+            return _err(409, "no_takedown", "직접 지울 것으로 표시된 릴스가 아니에요")
+        td["state"] = TAKEDOWN_MANUAL_DONE
+        td["done_at"] = datetime.now(UTC).isoformat(timespec="seconds")
+        target["takedown"] = td
+        self._save(doc)
+        notifier = getattr(self.bot, "notifier", None)
+        if notifier is not None and hasattr(notifier, "resolve"):
+            try:
+                notifier.resolve(f"reel_takedown:{reel_id}")
+            except Exception:  # noqa: BLE001
+                pass
+        self.api.audit(session8=caller.session, client8=caller.client8, action="dealreel.takedown_done", target=reel_id,
+                       args={}, code="done", action_id=None)
+        return _jresp(200, {"ok": True, "reel_id": reel_id})
+
+    async def api_discard(self, body: dict[str, Any], headers: dict[str, str]) -> Any:
+        """미리보기 버리기 — 올리지 않고 기록을 지운다. 후보는 다시 대기로 돌아가 다시 받을 수 있다."""
+        g = self.api.guard(headers)
+        if len(g) == 4:
+            return g
+        caller, _ident = g  # type: ignore[misc]
+        reel_id = str(body.get("reel_id") or "").strip()
+        if not REEL_ID_RE.fullmatch(reel_id):
+            return _err(400, "bad_id", "버릴 릴스를 찾지 못했어요")
+        doc = self._load()
+        target = next((r for r in doc.get("reels") or [] if r.get("id") == reel_id), None)
+        if target is None:
+            return _err(404, "not_found", "릴스 기록을 찾지 못했어요")
+        if target.get("status") not in ("preview", "made"):
+            return _err(409, "not_preview", "미리보기에 있는 릴스만 버릴 수 있어요")
+        doc["reels"] = [r for r in doc.get("reels") or [] if r.get("id") != reel_id]
+        self._save(doc)
+        self._drop_preview_file(reel_id)
+        cid = str(target.get("candidate_id") or "")
+        if cid:
+            self._mark_candidate_status(cid, "pending", "미리보기를 버렸어요 — 다시 받을 수 있어요", manual_upload_needed=False)
+        self.api.audit(session8=caller.session, client8=caller.client8, action="dealreel.discard", target=reel_id,
+                       args={"candidate_id": cid}, code="done", action_id=None)
+        return _jresp(200, {"ok": True, "reel_id": reel_id, "candidate_id": cid})
+
+    def _prune_previews(self) -> None:
+        if not self.previews_dir.is_dir():
+            return
+        files = sorted(self.previews_dir.glob("rl_*.mp4"), key=lambda p: p.stat().st_mtime, reverse=True)
+        for old in files[MAX_PREVIEW_CACHE:]:
+            try:
+                old.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    async def preview(self, query: dict[str, str], headers: dict[str, str]) -> Any:
+        """미리보기 영상 — 쇼츠 서버가 만든 mp4 를 같은 출처로 중계 (대시보드 CSP media-src 'self' · 아이폰은 Range 조각으로만 받음).
+        우리 쇼츠 서버 주소의 영상만 받는다 (다른 주소 중계 안 함). 로그인은 /dashboard 앞부분 확인(guard_prefix)이 맡는다."""
+        rid = str((query or {}).get("id") or "").strip()
+        if not REEL_ID_RE.fullmatch(rid):
+            return _err(400, "bad_id", "릴스 번호가 올바르지 않아요")
+        target = next((r for r in self._load().get("reels") or [] if r.get("id") == rid), None)
+        if target is None:
+            return _err(404, "not_found", "릴스 기록을 찾지 못했어요")
+        path = self.previews_dir / f"{rid}.mp4"
+        if not path.is_file() or path.stat().st_size <= 0:
+            mp4_url = str(target.get("mp4_url") or "").strip()
+            base = _shorts_base_url()
+            if not mp4_url.startswith(("http://", "https://")) or not base or not mp4_url.startswith(base.rstrip("/") + "/"):
+                return _err(404, "no_mp4", "미리보기 영상 주소가 없어요")
+            data: bytes | None = None
+            try:
+                if self.media_fetch_fn is not None:
+                    got = self.media_fetch_fn(mp4_url)
+                    if asyncio.iscoroutine(got):
+                        got = await got
+                    data = bytes(got) if got else None
+                else:
+                    async with httpx.AsyncClient(timeout=60.0, follow_redirects=False) as client:
+                        r = await client.get(mp4_url, headers={"Accept": "video/mp4"})
+                        if r.status_code == 200 and 0 < len(r.content) <= MAX_PREVIEW_BYTES:
+                            data = bytes(r.content)
+            except Exception as exc:  # noqa: BLE001
+                log.warning("dealreel: preview fetch failed (%s): %s", rid, type(exc).__name__)
+            if not data or len(data) > MAX_PREVIEW_BYTES:
+                return _err(502, "preview_failed", "미리보기 영상을 받지 못했어요 — 잠시 뒤 다시 눌러 주세요")
+            try:
+                self.previews_dir.mkdir(parents=True, exist_ok=True)
+                tmp = path.with_suffix(".mp4.tmp")
+                tmp.write_bytes(data)
+                tmp.replace(path)
+                self._prune_previews()
+            except OSError:
+                return _err(500, "preview_failed", "미리보기 영상을 저장하지 못했어요")
+
+        size = path.stat().st_size
+        head = {"Cache-Control": "private, max-age=300", "X-Content-Type-Options": "nosniff", "Accept-Ranges": "bytes"}
+        rng = _byte_range(headers.get("range"), size)
+        if rng == "bad":
+            return 416, b"", "text/plain; charset=utf-8", {**head, "Content-Range": f"bytes */{size}"}
+
+        def read(start: int, n: int) -> bytes:
+            with path.open("rb") as f:
+                f.seek(start)
+                return f.read(n)
+
+        if rng is None:
+            return 200, await asyncio.to_thread(read, 0, size), "video/mp4", head
+        start, end = rng  # type: ignore[misc]
+        return 206, await asyncio.to_thread(read, start, end - start + 1), "video/mp4", {**head, "Content-Range": f"bytes {start}-{end}/{size}"}
 
 
 def register(
@@ -1561,6 +2082,7 @@ def register(
     desk = DealReelDesk(api, shorts_call_fn=shorts_call_fn, publish_fn=publish_fn)
     web.route(f"{API_PREFIX}/state", desk.state)
     web.route(f"{API_PREFIX}/thumb", desk.thumb)
+    web.route(f"{API_PREFIX}/preview", desk.preview, with_headers=True)
     web.route_stream(
         f"{API_PREFIX}/upload",
         desk.upload,
@@ -1582,4 +2104,7 @@ def register(
     web.route_json(f"{API_PREFIX}/make", desk.make, max_body=64 * 1024)
     web.route_json(f"{API_PREFIX}/publish", desk.publish, max_body=32 * 1024)
     web.route_json(f"{API_PREFIX}/status", desk.set_status, max_body=16 * 1024)
+    web.route_json(f"{API_PREFIX}/candidate_retry", desk.api_candidate_retry, max_body=4 * 1024)
+    web.route_json(f"{API_PREFIX}/discard", desk.api_discard, max_body=4 * 1024)
+    web.route_json(f"{API_PREFIX}/takedown_done", desk.api_takedown_done, max_body=4 * 1024)
     return desk

@@ -23,6 +23,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import inspect
 import json
@@ -968,6 +969,7 @@ async def fetch_youtube_viral_shorts(
                     "title": meta["title"],
                     "description": meta["description"],
                     "channel_title": meta["channel_title"],
+                    "channel_id": meta["channel_id"],
                     "source_credit": handle or meta["channel_title"],
                     "thumbnail_url": youtube_thumbnail_url(vid, str(meta["thumbnail_url"] or "")),
                     "source_url": f"https://www.youtube.com/shorts/{vid}",
@@ -1473,9 +1475,11 @@ def pre_publish_qc(
     fingerprint: str = "",
     source_video_id: str = "",
     reported_sources: dict[str, Any] | None = None,
+    source_channel_id: str = "",
+    source_url: str = "",
 ) -> tuple[bool, list[str]]:
     """발행 전 7항목 자동 검사 — 하나라도 틀리면 (False, problems) 로 발행을 막는다."""
-    from dealbot.dashboard.dealreel import credit_key
+    from dealbot.dashboard.dealreel import credit_key, reported_hit
 
     problems: list[str] = []
     res = shorts_res or {}
@@ -1517,7 +1521,9 @@ def pre_publish_qc(
     ck = credit_key(source_credit)
     if not ck:
         problems.append("영상 출처 표시 누락")
-    elif reported_sources and ck in reported_sources:
+    elif reported_sources and reported_hit(
+        reported_sources, credit=source_credit, channel_id=source_channel_id, source_url=source_url
+    ):
         problems.append(f"저작권 신고·삭제된 출처({source_credit}) 재사용 금지")
 
     # 6) 화질(720p 이상) · 길이(7~30초) · 쇼츠 QC 통과
@@ -1775,6 +1781,7 @@ def _waiting_candidate_entry(
         "title": title_s[:100],
         "description": desc_s[:240],
         "channel_title": str(v.get("channel_title") or "")[:60],
+        "channel_id": str(v.get("channel_id") or "")[:64],
         "source_credit": str(v.get("source_credit") or v.get("channel_title") or "")[:40],
         "thumbnail_url": youtube_thumbnail_url(vid, str(v.get("thumbnail_url") or "")),
         "source_url": str(v.get("source_url") or ""),
@@ -1857,7 +1864,7 @@ async def refresh_candidates(
     쿠팡(kind='reel', 하루8회·1회3회·7일캐시)/DB 매칭(종류·물건이름+haiku검증·도서/가격·딥링크 최대 2회) →
     예산 초과 후보는 'waiting'(대기), 나머지는 탈락 이유 6종(모음 영상·예산·0건·가격·레퍼럴·불일치)으로 집계.
     retry_only=True 면 유튜브 검색 없이 기존 'waiting'(예산 대기) 후보만 다시 매칭한다."""
-    from dealbot.dashboard.dealreel import credit_key
+    from dealbot.dashboard.dealreel import reported_hit
 
     fetcher = youtube_fetch_fn or fetch_youtube_viral_shorts
     matcher = match_fn or match_product_and_referral
@@ -1905,8 +1912,13 @@ async def refresh_candidates(
             dropped_no_video += 1
             dropped_no_ref += 1
             continue
-        ck = credit_key(str(v.get("source_credit") or ""))
-        if ck and ck in rep:
+        # 신고된 출처는 표시 이름뿐 아니라 채널 ID·영상 주소로도 뺀다 (주인 12/23 — 이름을 바꿔도 다시 안 나오게)
+        if reported_hit(
+            rep,
+            credit=str(v.get("source_credit") or ""),
+            channel_id=str(v.get("channel_id") or ""),
+            source_url=str(v.get("source_url") or ""),
+        ):
             dropped_reported += 1
             continue
 
@@ -2037,6 +2049,7 @@ async def refresh_candidates(
             "platform": str(v.get("platform") or "youtube"),
             "title": title_s[:100],
             "channel_title": str(v.get("channel_title") or "")[:60],
+            "channel_id": str(v.get("channel_id") or "")[:64],
             "source_credit": str(v.get("source_credit") or v.get("channel_title") or "")[:40],
             "thumbnail_url": youtube_thumbnail_url(vid, str(v.get("thumbnail_url") or "")),
             "source_url": str(v.get("source_url") or ""),
@@ -2164,6 +2177,215 @@ async def retry_waiting_candidates(
         retry_only=True,
         now=now,
     )
+
+
+# ------------------------------------------------------------------ 5b) 인스타 공개 릴스 후보 (주인 12/23 결정 4)
+# 로그인·쿠키·계정·프록시 없음. 인스타에는 아무 요청도 하지 않는다 — 공식 검색 API(카카오 웹 검색) 결과에 나온
+# 공개 릴스 주소(instagram.com/reel/…)만 후보로 적는다. 영상 받기는 '서버로 받기'를 눌렀을 때 쇼츠 서버가 로그인 없이 한 번,
+# 막히면 다시 시도 없이 '폰에서 저장'.
+KV_IG_SEARCH_DAILY = "dealreel:ig_search_daily"
+IG_SEARCH_PER_FIND_CAP = 3
+IG_SEARCH_DAILY_CAP = 6
+IG_CANDIDATE_NOTE = "인스타 후보 — 같은 상품인지 원본을 열어 확인해 주세요"
+KAKAO_WEB_SEARCH_URL = "https://dapi.kakao.com/v2/search/web"
+_IG_REEL_URL_RE = re.compile(
+    r"^https?://(?:www\.)?instagram\.com/(?:(?P<user>[A-Za-z0-9._]{1,30})/)?(?:reel|reels)/(?P<code>[A-Za-z0-9_-]{5,20})(?:[/?#]|$)",
+    re.IGNORECASE,
+)
+# 계정 이름은 주소(/계정/reel/…)나 인스타가 제목에 적는 꼴에서만 — 글 속 @멘션은 올린 사람이 아닐 수 있어 안 씀
+_IG_USER_HINT_RES: tuple[re.Pattern[str], ...] = (
+    re.compile(r"\(@([A-Za-z0-9._]{2,30})\)"),
+    re.compile(r"\b([A-Za-z0-9._]{2,30}) on Instagram\b"),
+    re.compile(r"Instagram의 ([A-Za-z0-9._]{2,30})님"),
+)
+_IG_RESERVED_USERS = frozenset({"reel", "reels", "p", "explore", "tv", "stories", "accounts", "instagram"})
+_HTML_TAG_RE = re.compile(r"<[^>]+>")
+
+
+def parse_instagram_reel_url(url: str) -> tuple[str, str]:
+    """공개 릴스 주소 → (짧은 코드, 주소에 든 계정 이름 또는 ''). 릴스 주소가 아니면 ('', '')."""
+    m = _IG_REEL_URL_RE.match(str(url or "").strip())
+    if m is None:
+        return "", ""
+    user = str(m.group("user") or "")
+    if user.lower() in _IG_RESERVED_USERS:
+        user = ""
+    return str(m.group("code")), user
+
+
+def _ig_username_hint(text: str) -> str:
+    for rx in _IG_USER_HINT_RES:
+        m = rx.search(text or "")
+        if m and m.group(1).lower() not in _IG_RESERVED_USERS:
+            return m.group(1).strip(".")
+    return ""
+
+
+def _kakao_key(bot: Any) -> str:
+    key = (os.environ.get("KAKAO_REST_API_KEY") or "").strip()
+    if key:
+        return key
+    try:  # 딜봇 환경에 없으면 Blog-Auto .env 의 그 한 줄 (쌀먹 대리 검색·X 뉴스와 같은 길)
+        from dealbot.dashboard.ssalmuk import BlogKeyFile
+
+        return BlogKeyFile(lambda: bot.settings.dashboard.ssalmuk_search_env_file).kakao() or ""
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+async def kakao_web_search(bot: Any, query: str) -> list[dict[str, str]]:
+    """카카오(다음) 공식 웹 검색 한 번 → [{title, link, description}]. 키 없음·오류면 조용히 []."""
+    key = _kakao_key(bot)
+    http = getattr(bot, "http", None)
+    if not key or http is None:
+        return []
+    try:
+        r = await http.get(
+            KAKAO_WEB_SEARCH_URL,
+            params={"query": query, "sort": "recency", "size": 20, "page": 1},
+            headers={"Authorization": f"KakaoAK {key}"},
+            timeout=10.0,
+        )
+    except Exception as exc:  # noqa: BLE001 — 키·주소는 로그에 안 남김
+        log.info("reel_finder: ig search failed (%s)", type(exc).__name__)
+        return []
+    if r.status_code != 200:
+        log.info("reel_finder: ig search HTTP %s", r.status_code)
+        return []
+    out: list[dict[str, str]] = []
+    for d in (r.json() or {}).get("documents") or []:
+        if isinstance(d, dict):
+            out.append({
+                "title": _HTML_TAG_RE.sub("", str(d.get("title") or "")),
+                "link": str(d.get("url") or ""),
+                "description": _HTML_TAG_RE.sub("", str(d.get("contents") or "")),
+            })
+    return out
+
+
+def _ig_daily_used(db: Any, day: str) -> int:
+    try:
+        doc = json.loads(db.kv_get(KV_IG_SEARCH_DAILY) or "{}")
+    except ValueError:
+        return 0
+    return int(doc.get("n") or 0) if isinstance(doc, dict) and doc.get("day") == day else 0
+
+
+async def refresh_instagram_candidates(
+    bot: Any,
+    *,
+    deals: list[dict[str, Any]],
+    search_fn: Callable[..., Any] | None = None,
+    reported_sources: dict[str, Any] | None = None,
+    per_find_cap: int = IG_SEARCH_PER_FIND_CAP,
+    daily_cap: int = IG_SEARCH_DAILY_CAP,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """주인 추천 링크가 확인된 상품(deals) → 공식 검색으로 그 상품의 인스타 공개 릴스 주소를 찾아 후보에 더한다.
+    인스타에는 요청 0 (로그인·쿠키 없음). 계정 이름(출처)을 알 수 없는 결과·신고된 출처·이미 있는 영상은 뺀다."""
+    from dealbot.dashboard.dealreel import reported_hit
+
+    now_dt = now or datetime.now(UTC)
+    now_iso = now_dt.isoformat(timespec="seconds")
+    tz_name = str(getattr(getattr(getattr(bot, "settings", None), "app", None), "timezone", None) or "Asia/Seoul")
+    day = _tz_day(tz_name, now_dt)
+    used = _ig_daily_used(bot.db, day)
+    rep_src = reported_sources or {}
+    existing = load_candidates(bot.db)
+    seen_vids = {str(c.get("video_id") or "") for c in existing}
+    seen_deals = {str((c.get("deal") or {}).get("deal_id") or "") for c in existing if c.get("platform") == "instagram"}
+    published_fps = _load_fingerprints(bot.db)
+    added: list[dict[str, Any]] = []
+    searched = 0
+    dropped_reported = 0
+
+    for deal in deals or []:
+        if searched >= per_find_cap or used + searched >= daily_cap:
+            break
+        did = str(deal.get("deal_id") or "")
+        if not did or did in seen_deals:
+            continue
+        ok_ref, ref_prov = ig_dm.check_owner_referral(
+            deal.get("link_url"), shop=str(deal.get("shop") or ""), mall=str(deal.get("mall") or "")
+        )
+        if not ok_ref:  # 주인 추천 링크 없는 상품은 후보로도 안 올림
+            continue
+        kw = extract_product_keyword(str(deal.get("title") or ""))
+        if not kw or _is_vague_keyword(kw):
+            continue
+        searched += 1
+        try:
+            if search_fn is not None:
+                res = search_fn(f"{kw} 인스타 릴스")
+                if asyncio.iscoroutine(res):
+                    res = await res
+            else:
+                res = await kakao_web_search(bot, f"{kw} 인스타 릴스")
+        except Exception as exc:  # noqa: BLE001 — 막히면 조용히 건너뜀
+            log.info("reel_finder: ig search skipped (%s)", type(exc).__name__)
+            res = []
+        for item in res or []:
+            if not isinstance(item, dict):
+                continue
+            link = str(item.get("link") or item.get("url") or "").strip()
+            code, user = parse_instagram_reel_url(link)
+            if not code:
+                continue
+            title_s = _HTML_TAG_RE.sub("", str(item.get("title") or "")).strip()
+            desc_s = _HTML_TAG_RE.sub("", str(item.get("description") or "")).strip()
+            user = user or _ig_username_hint(f"{title_s} {desc_s}")
+            if not user:
+                continue  # 출처(계정)를 모르면 출처 표시를 못 하니 뺌
+            vid = f"ig_{code}"
+            if vid in seen_vids or f"vid:{vid}" in published_fps:
+                continue
+            if not has_core_item_token(kw, f"{title_s} {desc_s}"):
+                continue  # 검색 결과 글에 그 물건 이름이 없으면 다른 상품일 수 있음
+            src_url = f"https://www.instagram.com/reel/{code}/"
+            credit = f"@{user}"
+            if reported_hit(rep_src, credit=credit, channel_id=f"ig:{user.lower()}", source_url=src_url):
+                dropped_reported += 1
+                continue
+            added.append({
+                "id": f"rc_{secrets.token_hex(5)}",
+                "video_id": vid,
+                "platform": "instagram",
+                "title": (title_s or desc_s or kw)[:100],
+                "channel_title": user[:60],
+                "channel_id": f"ig:{user.lower()}"[:64],
+                "source_credit": credit[:40],
+                "thumbnail_url": "",
+                "source_url": src_url,
+                "views": 0,
+                "likes": 0,
+                "comments": 0,
+                "days_old": 0.0,
+                "region": "kr",
+                "score": float(MIN_CANDIDATE_SCORE),
+                "duration_sec": 15.0,
+                "keyword": kw,
+                "video_category": classify_product_category(kw, str(deal.get("category") or "")),
+                "deal": {**deal, "referral_provider": ref_prov},
+                "has_referral": True,
+                "status": "pending",
+                "created_at": now_iso,
+                "note": IG_CANDIDATE_NOTE,
+            })
+            seen_vids.add(vid)
+            seen_deals.add(did)
+            break  # 상품 하나에 인스타 후보 하나
+
+    if searched:
+        try:
+            bot.db.kv_set(KV_IG_SEARCH_DAILY, json.dumps({"day": day, "n": used + searched}))
+        except Exception:  # noqa: BLE001
+            pass
+    if added:
+        merged = load_candidates(bot.db) + added
+        _status_ord = {"pending": 0, "waiting": 1, "failed": 2}
+        merged.sort(key=lambda c: (_status_ord.get(str(c.get("status") or ""), 3), -float(c.get("score") or 0)))
+        save_candidates(bot.db, merged)
+    return {"ok": True, "ig_added": len(added), "ig_searched": searched, "ig_dropped_reported": dropped_reported}
 
 
 # ------------------------------------------------------------------ 6) 저녁 하루 요약 한 줄

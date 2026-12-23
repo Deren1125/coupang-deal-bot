@@ -592,6 +592,21 @@ class InstagramReelsConfig(BaseModel):
         return _window(v)
 
 
+class DealReelConfig(BaseModel):
+    """딜 릴스(@oneul_hot_deal · 대시보드 딜 탭) 주인 결정 12/23 스위치. 모두 기본 켬."""
+
+    # (2) '서버로 받기'·저장 영상 올리기·공유가 끝나면 바로 올리지 않고 미리보기에 둔다 — 주인이 '발행'을 눌러야 올라감
+    preview_before_publish: bool = True
+    # (3) 신고·삭제 처리 때 인스타 API 로 지우기를 한 번 시도 (인스타 로그인 토큰은 지원 안 됨 → 큰 알림 + 바로 가기)
+    takedown_api_delete: bool = True
+    # (4) 인스타 공개 릴스도 후보로 (로그인·쿠키 없음 · 공식 검색 API 결과의 공개 주소만)
+    instagram_candidates: bool = True
+    # (5) 가격 카드 배경에 상품 사진(흐리게·어둡게)
+    card_photo_background: bool = True
+    card_bg_blur: int = Field(18, ge=0, le=60)
+    card_bg_dim: float = Field(0.55, ge=0.3, le=0.9)  # 0.3 아래로는 못 내림 (글자가 읽혀야 함)
+
+
 class InstagramUnitConfig(BaseModel):
     """'이번 주 생필품 1개당 가격' 캐러셀 (화·금, 2단계). 휴지·물티슈·생수·세제·기저귀 중 봇이 가격 기록을 충분히 가진 딜만."""
 
@@ -1430,6 +1445,7 @@ class Settings(BaseModel):
     monitoring: MonitoringConfig = Field(default_factory=MonitoringConfig)
     notify: NotifyConfig = Field(default_factory=NotifyConfig)
     dashboard: DashboardConfig = Field(default_factory=DashboardConfig)
+    deal_reel: DealReelConfig = Field(default_factory=DealReelConfig)
     secrets: Secrets = Field(default_factory=Secrets)
 
     # 파생 경로

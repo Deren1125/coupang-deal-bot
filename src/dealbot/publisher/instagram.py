@@ -304,6 +304,16 @@ class InstagramClient:
         )
         return str(body.get("permalink") or "") or None
 
+    async def delete_media(self, token: InstagramToken, media_id: str) -> bool:
+        """올린 게시물(릴스) 지우기 — DELETE /<IG_MEDIA_ID> 한 번.
+        Meta 문서(IG Media · Deleting, 2025-12 추가)는 '페이스북 로그인 방식(graph.facebook.com · instagram_manage_contents)만 지원'이라고 적는다.
+        우리 토큰은 인스타 로그인 방식(graph.instagram.com)이라 지금은 오류가 돌아온다 — 부르는 쪽이 InstagramError 를 받아
+        '주인이 앱에서 직접 지우기' 알림으로 넘긴다. Meta 가 인스타 로그인에도 열면 코드 변경 없이 지워진다."""
+        body = await self._request(
+            "DELETE", f"{GRAPH_BASE}/{API_VERSION}/{media_id}", params={"access_token": token.access_token}, step="delete_media"
+        )
+        return bool(body.get("success"))
+
     # ------------------------------------------------------------ 댓글→DM (공식 Graph API · 주인 12/10 결정)
     async def list_comments(self, token: InstagramToken, media_id: str, *, limit: int = 50) -> list[dict[str, Any]]:
         """게시물 댓글 목록 읽기 (instagram_business_manage_comments 필요)."""
@@ -620,6 +630,34 @@ class InstagramPublisher:
         except InstagramError as e:
             return PublishResult(ok=False, error=str(e))
         return PublishResult(ok=True, message_id=int(media_id) if media_id.isdigit() else None)
+
+    async def delete_media(self, media_id: str) -> PublishResult:
+        """올린 게시물 지우기 한 번 (신고 처리 — 주인 12/23). 못 지우면 ok=False + 이유 (다시 시도 안 함 — 부르는 쪽이 주인 알림)."""
+        if not self.enabled:
+            return PublishResult(ok=False, error="instagram disabled")
+        if self.dry_run:
+            log.info("[DRY-RUN] would delete instagram media %s", media_id)
+            return PublishResult(ok=False, dry_run=True, error="dry-run")
+        token = await self.ensure_fresh()
+        if token is None:
+            return PublishResult(ok=False, error="instagram not authorized (/instaauth)")
+        try:
+            done = await self.client.delete_media(token, str(media_id))
+        except (InstagramError, RetryableError) as e:
+            return PublishResult(ok=False, error=str(e))
+        return PublishResult(ok=bool(done), error=None if done else "instagram delete: success=false")
+
+    async def media_permalink(self, media_id: str) -> str | None:
+        """게시물 주소 (읽기만 · 실패하면 None)."""
+        if not self.enabled or self.dry_run:
+            return None
+        token = await self.ensure_fresh()
+        if token is None:
+            return None
+        try:
+            return await self.client.permalink(token, str(media_id))
+        except (InstagramError, RetryableError):
+            return None
 
     async def publish_reel(self, video_url: str, caption: str, *, cover_url: str | None = None, timeout: float = 300.0,
                            poll: float | None = None) -> PublishResult:

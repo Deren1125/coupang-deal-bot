@@ -140,7 +140,8 @@ async def test_dealreel_upload_make_publish_and_reported_source_block(bot: DealB
     )
     assert s_mk == 200 and d_mk["ok"] is True, d_mk
     reel = d_mk["reel"]
-    assert reel["status"] == "made"
+    assert reel["status"] == "preview"  # 주인 12/23: 만들면 미리보기 — '발행'을 눌러야 올라감
+    assert d_mk["published"] is False and d_mk["preview"] is True
     assert reel["video_mode"] == "upload"
     assert reel["source_credit"] == "@daisolife"
     assert reel["mp4_url"].startswith("https://shorts.example.test/o-demo/deal_reels/")

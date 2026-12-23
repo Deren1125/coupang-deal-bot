@@ -3,6 +3,9 @@
    - 사진 릴스 중단(영상만) · 주인 레퍼럴 없으면 차단 · 올리기/DM 완전 자동
    - ② 릴스 후보 카드: 썸네일·조회수·원본 열기·연결 상품·가격·레퍼럴✓ · 저장 영상 공유/바로 올리기→자동 편집·검사·발행
    - ① 완전 자동(합법 무료/공식 영상) 실행 버튼 + 저녁 하루 요약 한 줄
+   - 12/23 주인 결정: 받기·편집 뒤 미리보기(영상·캡션·가격 카드) → '발행'을 눌러야 올라감 · '버리기'
+     · 신고 릴스는 인스타에서도 지우기(안 되면 빨간 알림 + 게시물 바로 가기) · 인스타 공개 릴스 후보(출처 표시)
+     · 한 번 실패한 유튜브 후보도 '서버로 다시 받기' (인스타 받기 실패만 '폰에서 저장')
    - 글은 textContent 로만 · 바깥 주소 없음 · 입력 16px 이상(iOS 확대 방지). */
 'use strict';
 (() => {
@@ -46,7 +49,15 @@ const CSS =
   '#drp .dr-chk{display:flex;gap:8px;align-items:center;font-size:14px;min-height:36px}' +
   '#drp video{width:100%;max-width:300px;border-radius:12px;background:#000;justify-self:center}' +
   '#drp .dr-meta{font-size:13px;color:var(--sub);line-height:1.45;overflow-wrap:anywhere}' +
-  '#drp .dr-file{font-size:15px;padding:8px 0}';
+  '#drp .dr-file{font-size:15px;padding:8px 0}' +
+  '#drp .dr-bdg.ig{background:#fce7f3;color:#9d174d}' +
+  '#drp .dr-bdg.yt{background:#fee2e2;color:#991b1b}' +
+  '#drp .dr-pv{border:2px solid var(--ac,#2563eb);border-radius:12px;padding:12px;display:grid;gap:10px}' +
+  '#drp .dr-cap{white-space:pre-wrap;font-size:13px;line-height:1.5;padding:10px 12px;border-radius:10px;background:rgba(127,127,127,.1);overflow-wrap:anywhere}' +
+  '#drp .dr-pc{padding:10px 12px;border-radius:10px;border:1px solid var(--line);display:grid;gap:2px;font-size:13px}' +
+  '#drp .dr-pc b{font-size:20px}' +
+  '#drp .dr-alarm{padding:12px;border-radius:12px;background:#dc2626;color:#fff;font-size:14px;font-weight:700;line-height:1.5;display:grid;gap:8px}' +
+  '#drp .dr-alarm .dr-btn{background:#fff;color:#b91c1c;border-color:transparent}';
 
 let box = null, data = null, at = 0, busy = false, tt = null;
 let openMaker = true;
@@ -58,8 +69,7 @@ let uploaded = null;
 let videoUrl = '';
 let sourceCredit = '';
 let highlightsText = '';
-let autoPublish = true;
-let uploading = false, making = false, finding = false, autoRunning = false, publishingId = '', candBusyId = '';
+let uploading = false, making = false, finding = false, autoRunning = false, publishingId = '', candBusyId = '', discardingId = '';
 
 function el(t, a, ...kids) {
   const e = D.createElement(t);
@@ -212,6 +222,9 @@ async function runAutoLegal() {
     if (s === 200 && d.published) {
       toast('완전 자동 릴스를 올리고 댓글→DM 을 켰어요');
       await load();
+    } else if (s === 200 && d.preview) {
+      toast('편집까지 끝났어요 — 미리보기에서 확인하고 "발행"을 눌러 주세요');
+      await load();
     } else {
       toast(d.reason || d.text || '퀄리티 기준을 넘는 합법 영상이 없어 올리지 않았어요');
     }
@@ -233,12 +246,15 @@ async function fetchCandidate(c) {
   draw();
   try {
     toast('쇼츠 서버에서 영상을 받아 편집·검사하는 중…');
-    const {s, d} = await postJson('candidate_fetch', {candidate_id: c.id, auto_publish: true});
-    if (s === 200 && d.published) {
+    const {s, d} = await postJson('candidate_fetch', {candidate_id: c.id, auto_publish: false});
+    if (s === 200 && d.preview) {
+      toast('받기·편집 끝 — 미리보기에서 확인하고 "발행"을 눌러 주세요');
+      await load();
+    } else if (s === 200 && d.published) {
       toast('자동 받기·검사 통과 → 바로 발행하고 댓글→DM 을 켰어요!');
       await load();
     } else {
-      toast(d.text || '받기 실패 — 폰에서 저장해 직접 올려 주세요');
+      toast(d.text || '받기 실패 — 다시 받거나 저장한 영상을 올려 주세요');
       await load();
     }
   } catch (e) {
@@ -246,6 +262,44 @@ async function fetchCandidate(c) {
   }
   candBusyId = '';
   draw();
+}
+
+async function retryCandidate(c) {
+  if (!c || candBusyId) return;
+  try {
+    const {s, d} = await postJson('candidate_retry', {candidate_id: c.id});
+    toast(s === 200 && d.ok ? '실패 표시를 지웠어요 — 다시 받을 수 있어요' : (d.text || '되돌리지 못했어요'));
+    await load();
+  } catch (e) {
+    toast('인터넷 연결을 확인해 주세요');
+  }
+}
+
+async function discardReel(r) {
+  if (!r || discardingId || publishingId) return;
+  if (!W.confirm('이 미리보기를 버릴까요? (올리지 않아요 · 후보는 다시 받을 수 있어요)')) return;
+  discardingId = r.id;
+  draw();
+  try {
+    const {s, d} = await postJson('discard', {reel_id: r.id});
+    toast(s === 200 && d.ok ? '미리보기를 버렸어요 (올리지 않음)' : (d.text || '버리지 못했어요'));
+    await load();
+  } catch (e) {
+    toast('인터넷 연결을 확인해 주세요');
+  }
+  discardingId = '';
+  draw();
+}
+
+async function takedownDone(t) {
+  if (!W.confirm('인스타 앱에서 이 릴스를 지우셨나요?')) return;
+  try {
+    const {s, d} = await postJson('takedown_done', {reel_id: t.reel_id});
+    toast(s === 200 && d.ok ? '확인했어요 — 알림을 내렸어요' : (d.text || '처리하지 못했어요'));
+    await load();
+  } catch (e) {
+    toast('인터넷 연결을 확인해 주세요');
+  }
 }
 
 async function handleCandidateFile(c, ev) {
@@ -260,9 +314,12 @@ async function handleCandidateFile(c, ev) {
     if (!up.ok) {
       toast(up.text);
     } else {
-      toast('편집·자동 검사 후 바로 발행하는 중…');
+      toast('편집하는 중…');
       const {s, d} = await postJson('candidate_upload', {candidate_id: c.id, upload_id: up.upload_id});
-      if (s === 200 && d.published) {
+      if (s === 200 && d.preview) {
+        toast('편집 끝 — 미리보기에서 확인하고 "발행"을 눌러 주세요');
+        await load();
+      } else if (s === 200 && d.published) {
         toast('자동 검사 통과 → 바로 발행하고 댓글→DM 을 켰어요!');
         await load();
       } else {
@@ -292,7 +349,7 @@ async function handleFilePick(ev) {
     const res = await uploadRawVideo(f);
     if (res.ok) {
       uploaded = res;
-      toast('영상을 올렸어요 — 출처 적고 만들기/자동 발행을 눌러 주세요');
+      toast('영상을 올렸어요 — 출처 적고 "편집 → 미리보기"를 눌러 주세요');
     } else {
       toast(res.text);
       ev.target.value = '';
@@ -326,12 +383,12 @@ async function makeReel() {
       video_url: inputMode === 'url' ? videoUrl.trim() : '',
       source_credit: sourceCredit.trim(),
       highlights: highlightsText.split(/\r?\n/).map(x => x.trim()).filter(Boolean).slice(0, 3),
-      auto_publish: autoPublish,
+      auto_publish: false,
     });
     if (s === 200 && d.ok) {
       uploaded = null;
-      toast(d.published ? '자동 검사 통과 → 바로 발행하고 댓글→DM 을 켰어요!' : '릴스를 만들었어요');
-      tabFilter = d.published ? 'published' : 'made';
+      toast(d.published ? '자동 검사 통과 → 바로 발행하고 댓글→DM 을 켰어요!' : '편집 끝 — 미리보기에서 확인하고 "발행"을 눌러 주세요');
+      if (d.published) tabFilter = 'published';
       await load();
     } else {
       toast(d.text || '릴스 만들기/자동 검사에 실패했어요');
@@ -370,7 +427,9 @@ async function markReported(reel, newStatus) {
   try {
     const {s, d} = await postJson('status', {reel_id: reel.id, status: newStatus, reason: reason || ''});
     if (s === 200 && d.ok) {
-      toast(d.blocked_credit ? `${label} 처리 · 출처(${d.blocked_credit}) 재사용 차단됨` : `${label} 처리했어요`);
+      const td = d.takedown || null;
+      const tdTxt = !td ? '' : (td.state === 'api_deleted' ? ' · 인스타에서도 지웠어요' : ' · 인스타에서는 직접 지워 주세요 (위 빨간 알림)');
+      toast((d.blocked_credit ? `${label} 처리 · 출처(${d.blocked_credit}) 재사용 차단됨` : `${label} 처리했어요`) + tdTxt);
       await load();
     } else {
       toast(d.text || '상태를 바꾸지 못했어요');
@@ -381,7 +440,7 @@ async function markReported(reel, newStatus) {
 }
 
 function candThumbSrc(c) {
-  if (!c) return '';
+  if (!c || c.platform === 'instagram') return '';
   if (c.thumb_proxy_url && String(c.thumb_proxy_url).startsWith('/')) return String(c.thumb_proxy_url);
   const vid = String(c.video_id || '').trim();
   if (/^[A-Za-z0-9_-]{6,20}$/.test(vid)) return `/dashboard/api/dealreel/thumb?vid=${encodeURIComponent(vid)}`;
@@ -427,8 +486,12 @@ function renderCandidateCard(c) {
       ),
     );
   }
-  const needManual = !!(c.manual_upload_needed || (c.note && String(c.note).includes('폰에서 저장해 직접 올리기')));
+  // 12/23: '폰에서 저장'은 서버가 표시한 것(manual_upload_needed)이나 인스타 받기 실패일 때만 — 유튜브 실패 문구에 같은 말이 있어도 단추를 숨기지 않음
+  const isIg = c.platform === 'instagram';
+  const needManual = !!(c.manual_upload_needed || (c.note && String(c.note).includes('받기 실패(인스타)')));
+  const isFailed = c.status === 'failed';
   const noteText = c.note || (needManual ? '받기 실패(인스타) — 폰에서 저장해 직접 올리기' : '');
+  const noteWarn = isFailed || needManual;
   const fi = el('input', {
     id: fid,
     type: 'file',
@@ -441,17 +504,18 @@ function renderCandidateCard(c) {
       thumbSrc ? el('img', {class: 'dr-th', src: thumbSrc, alt: '후보 썸네일', loading: 'lazy'}) : null,
       el('div', {style: 'flex:1;min-width:0;display:grid;gap:4px'},
         el('div', {class: 'dr-row'},
-          el('span', {class: 'dr-bdg' + (c.region === 'global' ? ' gl' : ''), text: c.region === 'global' ? '해외 바이럴' : '국내 인기'}),
-          el('span', {class: 'dr-bdg', text: `점수 ${Math.round(c.score || 0)}`}),
+          el('span', {class: 'dr-bdg ' + (isIg ? 'ig' : 'yt'), text: isIg ? '인스타 릴스' : '유튜브 쇼츠'}),
+          isIg ? null : el('span', {class: 'dr-bdg' + (c.region === 'global' ? ' gl' : ''), text: c.region === 'global' ? '해외 바이럴' : '국내 인기'}),
+          isIg ? null : el('span', {class: 'dr-bdg', text: `점수 ${Math.round(c.score || 0)}`}),
           el('span', {class: 'dr-bdg ref', text: '레퍼럴 ✓'}),
           needManual ? el('span', {class: 'dr-bdg warn', text: '폰에서 저장해 직접 올리기'}) : null,
         ),
         el('strong', {text: c.title || c.id}),
-        el('div', {class: 'dr-meta', text: `조회수 ${fmtViews(c.views)} · ${c.source_credit || c.channel_title || ''}`}),
+        el('div', {class: 'dr-meta', text: isIg ? `출처 ${c.source_credit || c.channel_title || ''}` : `조회수 ${fmtViews(c.views)} · ${c.source_credit || c.channel_title || ''}`}),
         el('div', {class: 'dr-meta', text: `연결 상품: [${deal.mall || ''}] ${deal.title || ''} · ${fmtWon(deal.price)}`}),
       ),
     ),
-    noteText ? el('div', {class: 'dr-warn', text: noteText}) : null,
+    noteText ? el('div', {class: noteWarn ? 'dr-warn' : 'dr-meta', text: noteText}) : null,
     fi,
     el('div', {class: 'dr-row'},
       c.source_url ? el('a', {
@@ -466,13 +530,19 @@ function renderCandidateCard(c) {
         type: 'button',
         disabled: !!candBusyId,
         onclick: () => fetchCandidate(c),
-      }, isBusy ? '받기·편집 중…' : '서버로 받기') : null,
+      }, isBusy ? '받기·편집 중…' : (isFailed ? '서버로 다시 받기' : '서버로 받기')) : null,
       el('button', {
         class: 'dr-btn go',
         type: 'button',
         disabled: !!candBusyId,
         onclick: () => fi.click(),
-      }, isBusy ? '편집·발행 중…' : '저장 영상 올리기 (자동 발행)'),
+      }, isBusy ? '편집 중…' : '저장 영상 올리기 (미리보기)'),
+      (isFailed && !needManual) ? el('button', {
+        class: 'dr-btn',
+        type: 'button',
+        disabled: !!candBusyId,
+        onclick: () => retryCandidate(c),
+      }, '실패 표시 지우기') : null,
       el('button', {
         class: 'dr-btn',
         type: 'button',
@@ -483,13 +553,61 @@ function renderCandidateCard(c) {
   );
 }
 
+function renderPreviewCard(r) {
+  const deal = r.deal || {};
+  const isPub = publishingId === r.id;
+  const isDis = discardingId === r.id;
+  const probs = Array.isArray(r.qc_problems) ? r.qc_problems : [];
+  const src = (r.preview_url && String(r.preview_url).startsWith('/')) ? String(r.preview_url) : '';
+  const bgTxt = r.card_bg_applied === true ? '상품 사진 배경(흐리게·어둡게)'
+    : (r.card_bg_requested ? '상품 사진 배경 부탁함 (영상에서 확인)' : '단색 배경');
+  return el('div', {class: 'dr-pv', 'data-rid': r.id, 'data-status': r.status},
+    el('div', {class: 'dr-row'},
+      el('span', {class: 'dr-bdg wait', text: '미리보기 · 아직 안 올림'}),
+      el('strong', {text: deal.title || r.id})),
+    src ? el('video', {src, controls: true, playsinline: true, preload: 'metadata'}) : el('div', {class: 'dr-meta', text: '영상 미리보기를 불러올 수 없어요'}),
+    el('div', {class: 'dr-pc'},
+      el('span', {class: 'dr-meta', text: `가격 카드 · ${deal.mall || ''}`}),
+      el('b', {text: r.rendered_price || fmtWon(deal.price)}),
+      el('span', {text: `${deal.regular_price_source || '평소가'} ${fmtWon(deal.regular_price)}${deal.discount_pct ? ` · -${deal.discount_pct}%` : ''}`}),
+      el('span', {class: 'dr-meta', text: `${bgTxt} · 영상: ${r.source_credit || ''}${r.duration_sec ? ` · ${r.duration_sec}초` : ''}`})),
+    el('div', {class: 'dr-lbl'}, '캡션', el('div', {class: 'dr-cap', text: r.caption || ''})),
+    probs.length
+      ? el('div', {class: 'dr-warn', text: '자동 검사에서 걸린 것 (이대로는 발행이 막혀요): ' + probs.slice(0, 4).join(' · ')})
+      : el('div', {class: 'dr-ok', text: '자동 검사 7가지 통과 — "발행"을 누르면 한 번 더 검사하고 올려요'}),
+    el('div', {class: 'dr-row'},
+      el('button', {
+        class: 'dr-btn go',
+        type: 'button',
+        disabled: !!publishingId || !!discardingId,
+        onclick: () => publishReel(r.id),
+      }, isPub ? '검사·올리는 중…' : '발행 (+ 댓글DM)'),
+      el('button', {
+        class: 'dr-btn dn',
+        type: 'button',
+        disabled: !!publishingId || !!discardingId,
+        onclick: () => discardReel(r),
+      }, isDis ? '버리는 중…' : '버리기')),
+  );
+}
+
+function renderTakedown(t) {
+  const link = String(t.permalink || '');
+  return el('div', {class: 'dr-alarm', 'data-takedown': t.reel_id},
+    el('div', {text: `🚨 신고된 릴스를 인스타에서 직접 지워 주세요 — ${t.title || t.reel_id}`}),
+    el('div', {text: '인스타 API 로는 지울 수 없었어요 (지금 연결 방식은 삭제 미지원). 아래 단추로 게시물을 열어 ⋯ → 삭제를 눌러 주세요.'}),
+    el('div', {class: 'dr-row'},
+      link ? el('a', {class: 'dr-btn', href: link, target: '_blank', rel: 'noopener noreferrer'}, '인스타에서 열기') : null,
+      el('button', {class: 'dr-btn', type: 'button', onclick: () => takedownDone(t)}, '지웠어요')),
+  );
+}
+
 function renderReelCard(r) {
   const deal = r.deal || {};
   const stMap = {made: '만듦', published: '올림 · 댓글DM 켜짐', reported: '신고됨', deleted: '삭제됨'};
   const stTxt = stMap[r.status] || r.status;
   const trackTxt = r.track === 'auto' ? '완전 자동' : '공유·편집';
   const creditTxt = r.source_credit ? `영상: ${r.source_credit}` : '';
-  const isPub = publishingId === r.id;
   return el('div', {class: 'dr-item'},
     el('div', {class: 'dr-row'},
       el('strong', {text: deal.title || r.id}),
@@ -497,12 +615,8 @@ function renderReelCard(r) {
     el('div', {class: 'dr-meta', text: `${deal.mall || ''} · ${fmtWon(deal.price)}${deal.discount_pct ? ` (-${deal.discount_pct}%)` : ''} · ${creditTxt}${r.duration_sec ? ` · ${r.duration_sec}초` : ''}`}),
     r.report_reason ? el('div', {class: 'dr-warn', text: `사유: ${r.report_reason}`}) : null,
     el('div', {class: 'dr-row'},
-      r.status === 'made' ? el('button', {
-        class: 'dr-btn pr',
-        type: 'button',
-        disabled: !!publishingId,
-        onclick: () => publishReel(r.id),
-      }, isPub ? '검사·올리는 중…' : '자동 검사 후 올리기 (+ 댓글DM)') : null,
+      r.takedown && r.takedown.state === 'api_deleted' ? el('span', {class: 'dr-meta', text: '인스타에서도 지움'}) : null,
+      r.takedown && r.takedown.state === 'manual_needed' ? el('span', {class: 'dr-bdg warn', text: '인스타에서 직접 지워야 함'}) : null,
       r.status !== 'reported' && r.status !== 'deleted' ? el('button', {
         class: 'dr-btn dn',
         type: 'button',
@@ -519,6 +633,8 @@ function draw() {
   const waitingCands = allCands.filter(c => c.status === 'waiting');
   const visibleCands = candidates.concat(waitingCands);
   const reels = (data && data.reels) || [];
+  const previews = reels.filter(r => r.status === 'preview' || r.status === 'made');
+  const takedowns = (data && data.takedown_pending) || [];
   const counts = (data && data.counts) || {made: 0, published: 0, reported: 0, candidates: 0, waiting: 0};
   const dmPause = (data && data.dm_pause) || null;
   const selDeal = deals.find(d => d.deal_id === selectedDealId) || deals[0] || null;
@@ -536,7 +652,8 @@ function draw() {
 
   if (!openMaker) {
     box.replaceChildren(el('div', {class: 'dr-card'}, hd,
-      el('p', {class: 'dr-sub', text: `후보 ${candidates.length}${waitCnt ? ` (대기 ${waitCnt})` : ''} · 올린 것 ${counts.published} · 신고/삭제 ${counts.reported}`})));
+      takedowns.map(renderTakedown),
+      el('p', {class: 'dr-sub', text: `후보 ${candidates.length}${waitCnt ? ` (대기 ${waitCnt})` : ''} · 미리보기 ${previews.length} · 올린 것 ${counts.published} · 신고/삭제 ${counts.reported}`})));
     return;
   }
 
@@ -601,21 +718,18 @@ function draw() {
       el('label', {class: 'dr-lbl'}, '3. 출처 (필수 · 화면 아래 "영상: @원계정" 표시)', creditInput),
       repHit ? el('div', {class: 'dr-warn', text: `⚠ 신고된 출처예요 (${repHit.credit}: ${repHit.reason || '신고/삭제 이력'}) — 이 출처는 다시 쓸 수 없어요`}) : null,
       el('label', {class: 'dr-lbl'}, '4. 우리 설명 자막 (선택)', hlInput),
-      el('label', {class: 'dr-chk'},
-        el('input', {type: 'checkbox', checked: autoPublish, onchange: e => { autoPublish = !!e.target.checked; }}),
-        '7항목 자동 검사 통과 시 바로 발행 + 댓글→DM 켜기'),
+      el('p', {class: 'dr-sub', text: '편집이 끝나면 미리보기에 뜹니다 — 확인하고 "발행"을 눌러야 올라가요'}),
       el('button', {
         class: 'dr-btn pr',
         type: 'button',
         disabled: making || uploading || !selDeal || noRef || !!urlErr || !!repHit,
         onclick: makeReel,
-      }, making ? '편집·검사 중…' : (autoPublish ? '편집 → 자동 검사 → 바로 발행' : '릴스 만들기')),
+      }, making ? '편집 중…' : '편집 → 미리보기'),
     );
   }
 
   const tabs = el('div', {class: 'dr-tabs'},
     el('button', {type: 'button', class: tabFilter === 'published' ? 'on' : '', onclick: () => { tabFilter = 'published'; draw(); }}, `올린 것 (${counts.published})`),
-    el('button', {type: 'button', class: tabFilter === 'made' ? 'on' : '', onclick: () => { tabFilter = 'made'; draw(); }}, `만든 것 (${counts.made})`),
     el('button', {type: 'button', class: tabFilter === 'reported' ? 'on' : '', onclick: () => { tabFilter = 'reported'; draw(); }}, `신고·삭제 (${counts.reported})`));
 
   const lastFind = data && data.last_find_summary;
@@ -631,12 +745,15 @@ function draw() {
       data && data.today_summary ? el('div', {class: 'dr-sum', text: data.today_summary}) : null,
       dmPauseEl,
       data && data.last_share_notice ? el('div', {class: 'dr-ok', text: data.last_share_notice}) : null,
-      el('p', {class: 'dr-sub', text: '영상만 올림 · 레퍼럴 없는 물건 자동 차단 · 원본 저장 뒤 "공유 → Deren" 하면 해당 후보에 자동 연결돼 바로 발행됩니다'}),
+      takedowns.map(renderTakedown),
+      el('p', {class: 'dr-sub', text: '영상만 올림 · 레퍼럴 없는 물건 자동 차단 · 받기·편집이 끝나면 미리보기 → "발행"을 눌러야 올라갑니다 · 원본 저장 뒤 "공유 → Deren" 하면 해당 후보에 자동 연결돼요'}),
+      previews.length ? el('div', {class: 'dr-lbl'}, `미리보기 — 확인 뒤 발행 (${previews.length})`) : null,
+      previews.map(renderPreviewCard),
       candBar,
       lastFindTxt ? el('div', {class: 'dr-meta dr-find-res', text: lastFindTxt}) : null,
       directPane,
       el('div', {class: 'dr-lbl'}, candHdr),
-      visibleCands.length ? visibleCands.slice(0, 12).map(renderCandidateCard) : el('p', {class: 'dr-sub', text: '대기 중인 바이럴 후보가 없어요 — "후보 새로 찾기"를 눌러 주세요'}),
+      visibleCands.length ? visibleCands.slice(0, 12).map(renderCandidateCard) : el('p', {class: 'dr-sub', text: '대기 중인 후보(유튜브 쇼츠·인스타 공개 릴스)가 없어요 — "후보 새로 찾기"를 눌러 주세요'}),
       el('div', {class: 'dr-lbl'}, '릴스 목록', tabs),
       filtered.length ? filtered.map(renderReelCard) : el('p', {class: 'dr-sub', text: '이 칸에 릴스가 없어요'})
     )

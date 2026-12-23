@@ -216,6 +216,14 @@ async def test_viral_finder_pwa_share_target_and_legal_auto_track(bot: DealBot, 
         body_path=mp_tmp_ok,
     )
     assert res_sh[0] == 303 and res_sh[1] == "/dashboard/#/deal"
+    # 주인 12/23: 공유로 들어와도 바로 올리지 않고 미리보기 — '발행'을 눌러야 올라간다
+    assert len(pub_log) == 0
+    _st_pv, d_pv, _ = await get_json(bot, "/dashboard/api/dealreel/state", h)
+    pv = [r for r in d_pv["reels"] if r["status"] == "preview"]
+    assert len(pv) == 1 and pv[0]["preview_url"].startswith("/dashboard/api/dealreel/preview?id=rl_")
+    assert "미리보기" in d_pv["last_share_notice"]
+    s_pp, d_pp, _ = await post_json(bot, "/dashboard/api/dealreel/publish", {"reel_id": pv[0]["id"]}, h)
+    assert s_pp == 200 and d_pp["ok"] is True, d_pp
     assert len(pub_log) == 1
     assert ig_dm.get_dm_post(bot.db, "111222334") is not None
 
@@ -248,7 +256,12 @@ async def test_viral_finder_pwa_share_target_and_legal_auto_track(bot: DealBot, 
 
     desk.stock_fetch_fn = high_quality_stock
     st_hi, res_hi, _ = await post_json(bot, "/dashboard/api/dealreel/auto_run", {}, h)
-    assert st_hi == 200 and res_hi["published"] is True
+    assert st_hi == 200 and res_hi["published"] is False and res_hi["preview"] is True
+    assert len(pub_log) == 1  # 완전 자동 갈래도 미리보기까지만
+    st_hi2, res_hi2, _ = await post_json(bot, "/dashboard/api/dealreel/auto_run", {}, h)
+    assert st_hi2 == 200 and res_hi2["published"] is False and "미리보기" in res_hi2["reason"]  # 확인 대기 중엔 더 안 만듦
+    s_pa, d_pa, _ = await post_json(bot, "/dashboard/api/dealreel/publish", {"reel_id": res_hi["reel_id"]}, h)
+    assert s_pa == 200 and d_pa["ok"] is True, d_pa
     assert len(pub_log) == 2
 
     # 5) 저녁 하루 요약 한 줄 (올린 릴스 · DM 보낸 수 · 클릭)
