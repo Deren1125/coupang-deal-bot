@@ -519,13 +519,22 @@ class StateBuilder:
                            "owner_edited": bool((post or {}).get("owner_edited")), "pics": pics, "ig": self._ig_view(blog, pid, post),
                            "open": [{"label": "네이버에서 보기", "url": post["naver_url"]}] if post and post.get("naver_url") else [],
                            # 예상 조회 ↑ 이유 한 줄 (주인 11/17 23:5x — Blog-Auto trend_forecast · app.js 가 note 칸으로 그림)
-                           **({"note": post["forecast"]} if post and post.get("forecast") else {})},
+                           **({"note": post["forecast"]} if post and post.get("forecast") else {}),
+                           # 대표 시안 (주인 12/23 — 고르기 전 세 꼴 미리보기 · Blog-Auto cover_style · app.js 가 tile 세 장으로 · 누르면 크게)
+                           **({"cv": self._cover_view(post["cover_preview"])} if post and post.get("cover_preview") else {})},
                 "links": list((pr or {}).get("links") or [])[:LINKS_MAX] if "photos" in needs else [],
                 # 인기 예상 점수 (주인 11/04 '기다리는 글 옆에도 뜨게') — 블로그 화면 기다리는 글 줄에 '🔥 88점' · '62점'
                 "score": (post or {}).get("score"), "popular": bool((post or {}).get("popular")),
                 **({"held": True} if held else {}),
                 "sc": score_chip(post),  # 칩 글자 ('🔥 88점' · '62점' · 점수 모르면 '') — app.js 크기 한도라 글자는 여기서
                 "_hot": rank.post_hot(post), "_hot_rank": (post or {}).get("hot_rank")}
+
+    @staticmethod
+    def _cover_view(cv: dict[str, Any]) -> dict[str, Any]:
+        """대표 시안 칸 {t(줄 제목 — 문구까지), items: [{thumb, full, why(꼴 이름 — 크게 볼 때 제목)}]} — 사진은 /dashboard/thumb/ (로그인 아래)."""
+        t = cv["title"] + (f" · “{cv['phrase']}”" if cv.get("phrase") else "")
+        return {"t": t, "items": [{"thumb": f"/dashboard/thumb/{x['thumb']}", "full": f"/dashboard/thumb/{x['full']}", "why": f"대표 시안 · {x['label']}"}
+                                  for x in cv["items"]]}
 
     def _log_once(self, key: str, msg: str, *args: Any) -> None:
         seen = self.__dict__.setdefault("_logged", set())

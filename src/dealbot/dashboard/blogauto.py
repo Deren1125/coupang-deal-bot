@@ -552,7 +552,31 @@ def _export_post(v: Any) -> dict[str, Any] | None:
         **({"similar": sim} if (sim := _similar(v.get("similar"))) is not None else {}),
         # 예상 조회 한 줄 (주인 11/17 23:5x — Blog-Auto trend_forecast, 선택 칸: 점수를 낸 글만) → 글 자세히 보기 note
         **({"forecast": fc} if isinstance(v.get("forecast"), str) and (fc := _one_line(safe_text(v["forecast"], 240), 220)) else {}),
+        # 대표 시안 미리보기 (주인 12/23 — Blog-Auto cover_style.make_preview, 선택 칸: Pick 드라마·연예 글 중 만든 글만) → 글 시트 '대표 시안'
+        **({"cover_preview": cv} if (cv := _cover_preview(v.get("cover_preview"))) is not None else {}),
     }
+
+
+COVER_STYLES = ("pen", "sticker", "bold")
+
+
+def _cover_preview(v: Any) -> dict[str, Any] | None:
+    """{title, phrase, items: [{style, label, thumb, full}]} — thumb·full 은 blog_view/thumbs 이름 (THUMB_RE) · 꼴 셋까지. 없거나 틀리면 None."""
+    if not isinstance(v, dict) or not isinstance(v.get("items"), list):
+        return None
+    items, seen = [], set()
+    for x in v["items"][:len(COVER_STYLES)]:
+        if not isinstance(x, dict) or x.get("style") not in COVER_STYLES or x["style"] in seen:
+            continue
+        th, fu = x.get("thumb"), x.get("full")
+        if not (isinstance(th, str) and THUMB_RE.match(th) and isinstance(fu, str) and THUMB_RE.match(fu)):
+            continue
+        seen.add(x["style"])
+        items.append({"style": x["style"], "label": _one_line(x.get("label"), 20) or x["style"], "thumb": th, "full": fu})
+    if not items:
+        return None
+    return {"title": _one_line(v.get("title"), 40) or "대표 시안 (고르기 전 미리보기)", "phrase": _one_line(v.get("phrase"), 40) or "",
+            "items": items}
 
 
 FAIL_KINDS = ("memory", "busy", "login", "editor", "ai", "other")
