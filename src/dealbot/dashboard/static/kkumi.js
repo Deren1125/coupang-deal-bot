@@ -1,4 +1,4 @@
-/* 꾸미기 책갈피 v20 (v20: 12/23 주인 팬 블로그 꾸밈 — 큰 따옴표 소제목(인용구 첫 줄 앞 \u2061)·긴 선(표시 줄 \u2063\u2061) 조각을 알아봄 · 설정 kkumi_api 가 켜지면 에디터 속 길(execCommand appendComponents — static/kkumi_api.js)로 글·인용구·선을 SE ONE 부품으로 넣음 · 글자 비교에서 \ufeff 지움 · v17: 12/03 실제 네이버 달력 진단 — `<button class="ui-state-default">4</button>`·다음달 버튼에 type 속성이 없어 HTML 기본값 b.type==='submit' 으로 tap() 이 차단하던 오류 근본 수정 + focus 후 600ms 대기 + fire() 문서별 창 보정 · v16: 대표 한 장 · v15: 11/27 링크 카드 · v14: 11/26 실제 발행창 · v12: 11/25 가운데 글 제목 가운데 · v11: 11/24 사진·태그 · v10: 11/18 카테고리 · v9: 11/18 다음 날 예약 · v8: 11/17 포스트잇 · v4: 10/29 차례로 쌓기 · v6: 11/14 예약 시각 채움). 네이버 블로그 글쓰기(아이패드 사파리)에서 본문을 한 번 누른 뒤 누르면:
+/* 꾸미기 책갈피 v21 (v21: 12/24 주인 '전부 자동' — 에디터 속 길(기본 켜짐)이 있으면 사진 파일을 에디터 사진 넣기 명령(API.i — 같은 네이버 업로더 · 누름·붙여넣기 없음)으로, 제목 가운데는 에디터 커서를 제목으로(API.f) 옮긴 뒤 도구줄 가운데 · v20: 12/23 주인 팬 블로그 꾸밈 — 큰 따옴표 소제목(인용구 첫 줄 앞 \u2061)·긴 선(표시 줄 \u2063\u2061) 조각을 알아봄 · 설정 kkumi_api 가 켜지면 에디터 속 길(execCommand appendComponents — static/kkumi_api.js)로 글·인용구·선을 SE ONE 부품으로 넣음 · 글자 비교에서 \ufeff 지움 · v17: 12/03 실제 네이버 달력 진단 — `<button class="ui-state-default">4</button>`·다음달 버튼에 type 속성이 없어 HTML 기본값 b.type==='submit' 으로 tap() 이 차단하던 오류 근본 수정 + focus 후 600ms 대기 + fire() 문서별 창 보정 · v16: 대표 한 장 · v15: 11/27 링크 카드 · v14: 11/26 실제 발행창 · v12: 11/25 가운데 글 제목 가운데 · v11: 11/24 사진·태그 · v10: 11/18 카테고리 · v9: 11/18 다음 날 예약 · v8: 11/17 포스트잇 · v4: 10/29 차례로 쌓기 · v6: 11/14 예약 시각 채움). 네이버 블로그 글쓰기(아이패드 사파리)에서 본문을 한 번 누른 뒤 누르면:
    작은 칸이 뜨고 → 주인이 대시보드에서 복사한 본문을 그 칸에 붙여 넣으면 → 글을 위에서부터 조각마다 에디터에 붙여 넣으며
    구분선 자리(\u2063 만 든 빈 줄)에는 짧은 가운데 구분선 · 주소만 있는 줄 다음엔 링크 카드 · 인용구는 포스트잇 · 끝의 태그 줄(\u2064)은 발행 설정창 태그 칸에.
    아이패드 시험(10/29): 스크립트로 커서를 옮기는 방법 6가지 모두 안 됨 (넣은 것은 늘 글 맨 끝) · 스크립트 붙여넣기 신호는 됨 (맨 끝에).
@@ -20,7 +20,7 @@ if (!D) { alert('꾸미기: 글쓰기 화면이 아니에요'); return; }
 const W = D.defaultView;
 if (W.__kkumi) { alert('꾸미기: 도는 중'); return; }
 // 판 번호 (11/14 — 끝 알림에 'v6' · 대시보드가 '책갈피가 바뀌었어요'를 알릴 때 같이 보임 · 고칠 때마다 올림)
-const V = 20;
+const V = 21;
 const ZL = '\u2063', ZT = '\u2064';
 // v19 12/15 youtube=oembed
 const CARD = '.se-oglink,.se-module-oglink,[class*="se-component-oglink"],.se-oembed,.se-module-oembed,.se-video';
@@ -98,19 +98,26 @@ const pasteIn = async (html, plain, probe, at) => {
 const PIC = /^https:\/\/[\w.-]+\/media\/blog_[a-z]+_\d+_\d+_[0-9a-f]{8}\.jpg$/;
 const pic = async u => {
   const n = nImg();
+  let r = 0;
   try {
     if (!PIC.test(u)) throw 0;
-    const b = await (await fetch(u, {credentials: 'omit'})).blob(), dt = new W.DataTransfer(), me = u.split('/')[2];
-    dt.items.add(new W.File([b], 'p.jpg', {type: 'image/jpeg'}));
-    setSel(body_().slice(-1)[0]);
-    host().dispatchEvent(new W.ClipboardEvent('paste', {bubbles: true, cancelable: true, clipboardData: dt}));
+    const b = await (await fetch(u, {credentials: 'omit'})).blob(), dt = new W.DataTransfer(), me = u.split('/')[2], f = new W.File([b], 'p.jpg', {type: 'image/jpeg'});
+// v21 (주인 12/24): 에디터 속 길이 있으면 사진 파일을 에디터 사진 넣기 명령으로 (누름·붙여넣기 없이 · 같은 네이버 업로더) — 없거나 안 되면 예전 파일 붙여넣기 (r 0) ·
+// 누름 없이 넣는 글에서 명령이 안 되면 붙여넣지 않음 (r 2 — 자리를 믿을 수 없음 → '사진 안 들어감')
+    r = API ? API.i(f) : 0;
+    if (r > 1) throw 0;
+    if (!r) {
+      dt.items.add(f);
+      setSel(body_().slice(-1)[0]);
+      host().dispatchEvent(new W.ClipboardEvent('paste', {bubbles: true, cancelable: true, clipboardData: dt}));
+    }
     const up = () => { const a = qa(D, '.se-component.se-image img'), i = a[a.length - 1]; return a.length > n && /^https:/.test(i.src) && !i.src.includes(me); };
     if (await wait(up, 30000)) return '';
 // v11 (11/24 라커룸 김혜성 글 '같은 사진이 여러 개'): 30초 안에 다 안 올라가도 사진 칸이 생겼으면 그 사진은 올라가는 중 — 주소로 한 번 더 넣지 않음 (늦게 올라간 파일 + 주소 사진 = 같은 사진 두 장)
     if (nImg() > n) return await wait(up, 60000) ? '' : 'slow';
   } catch (e) {}
   if (nImg() > n) return 'slow';
-  return await pasteIn('<p><img src="' + esc(u).replace(/"/g, '%22') + '"></p>', '', '') ? 'url' : 'x';
+  return r < 2 && await pasteIn('<p><img src="' + esc(u).replace(/"/g, '%22') + '"></p>', '', '') ? 'url' : 'x';
 };
 const shut = () => {
   const x = vis(['.se-popup-oglink .se-popup-close-button', '.se-popup-oglink button[class*="close"]', '.se-popup-oglink button[class*="cancel"]']);
@@ -139,7 +146,8 @@ const titleMid = async (tries = 3) => {
   const t = qa(D, '.se-text-paragraph').find(inTitle);
   if (!t || !txt(t)) return '못 함';
   for (let n = 0; n < tries && !centered(t); n++) {
-    press(t); setSel(t); await S(300);
+    if (!(API && API.f())) { press(t); setSel(t); }
+    await S(300);
     let b = vis(MAIN_CENTER);
     if (!b && vis(AL_OPEN)) { press(vis(AL_OPEN)); b = await wait(() => vis(MAIN_CENTER), 1200); }
     if (b) press(b);

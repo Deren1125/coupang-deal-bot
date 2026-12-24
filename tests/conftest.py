@@ -173,3 +173,14 @@ def _google_paid_on_for_old_tests(monkeypatch, request):
         return
     from dealbot import api_credit
     monkeypatch.setattr(api_credit, "GOOGLE_PAID_OFF", False)
+
+
+KKUMI_API_TESTS = {"test_dash_kkumi_v20", "test_dash_autopub_real", "test_dash_jsmangle"}
+
+
+@pytest.fixture(autouse=True)
+def _kkumi_old_path_for_old_tests(monkeypatch, request):
+    """꾸미기·하루치 한 번에의 옛 시험들은 에디터 속 길이 꺼진 판(예전 길 — 두 번 누름·붙여넣기)을 본다. 12/24 부터 에디터 속 길이 기본 켜짐이라
+    여기서 끔 (환경 변수 KKUMI_API=0). 켠 판을 보는 시험 묶음(KKUMI_API_TESTS)은 기본 그대로."""
+    if request.module.__name__.rsplit(".", 1)[-1] not in KKUMI_API_TESTS:
+        monkeypatch.setenv("KKUMI_API", "0")

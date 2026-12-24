@@ -64,12 +64,13 @@ def _post(n: int = 1, center: bool = True) -> dict:
 def test_v8_bookmarklet_fits_with_the_real_dashboard_address() -> None:
     db = FakeDb()
     v = autopub.view(db, "https://52-79-136-64.sslip.io")  # config.yaml dashboard.public_url 길이
-    assert v["version"] == autopub.version() == 15 and v["len"] <= autopub.LEN_MAX == 50500, v["len"]
+    assert v["version"] == autopub.version() == 16 and v["len"] <= autopub.LEN_MAX == 50500, v["len"]
     assert len(autopub.view(db, "https://dash.example")["code"]) <= 50500
-    assert kkumi.version() == 20 and len(kkumi.bookmarklet()) < 31000
+    assert kkumi.version() == 21 and len(kkumi.bookmarklet()) < 31000
     js = unquote(v["code"][len("javascript:"):])
     assert "\n" not in js  # v8: '}' 뒤 줄바꿈도 붙임 (주소 %0A)
-    assert re.search(r"(let |,)CORE=", js) and "const CORE" not in js  # v8: 'const' → 'let' (v9: 이어진 let 은 ',' 로)
+    plain = autopub._plain()  # v16: 책갈피는 이름까지 줄임 (jsmangle) — 이름으로 보는 것은 줄이기 전 코드에서
+    assert re.search(r"(let |,)CORE=", plain) and "const CORE" not in plain  # v8: 'const' → 'let' (v9: 이어진 let 은 ',' 로)
 
 
 def test_v8_title_mid_retries_three_times_and_never_aligns_left() -> None:

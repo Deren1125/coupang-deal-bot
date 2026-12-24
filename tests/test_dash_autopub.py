@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 from datetime import datetime, timedelta
@@ -24,7 +25,7 @@ import pytest
 from dash_helpers import get_json, push_settings, session_headers
 from dealbot.app import DealBot
 from dealbot.config import Settings
-from dealbot.dashboard import actions, autopub, kkumi, logins, routine
+from dealbot.dashboard import actions, autopub, jsmangle, kkumi, logins, routine, seoi
 from test_dash_kkumi import INNER, PASTED, _playwright_env, _tags_line
 from test_dash_kkumi import RUN as KK_RUN
 from test_dash_kkumi import code as kkumi_code
@@ -98,15 +99,21 @@ def test_bookmarklet_carries_the_whole_runner_and_fetches_no_code() -> None:
     v = autopub.view(db, "https://dash.example")
     js = unquote(v["code"][len("javascript:"):])
     assert v["code"].startswith("javascript:") and v["len"] == len(v["code"]) <= autopub.LEN_MAX == 50500 and v["steps"] == list(autopub.STEPS)
-    assert v["version"] == autopub.version() == 15 and "지금 판 v15" in v["note"]
+    assert v["version"] == autopub.version() == 16 and "지금 판 v16" in v["note"]
     assert "#" not in v["code"] and v["code"] == "javascript:" + kkumi.encode_short(js)
     assert "u:'https://dash.example/dashboard/api/autopub_act'" in js and f"k:'{autopub.key(db)}'" in js and "@@" not in js
-    assert '["derenpick","issue","데런픽"]' in js and "credentials:'omit'" in js and autopub._join(autopub._zcore(kkumi.minify(autopub._core(), let=True))) in js
-    # 원격 코드 실행 없음: 받은 글을 코드로 돌리는 길이 없고, 대시보드에 코드를 달라고 하지 않음 · 쿠키를 읽지 않음
+    # v16: 책갈피 = 이름 줄이기(jsmangle) 한 것 — 줄이기 전 코드(_plain)에 꾸미기 코드가 통째로 (한글 글만 글자 표로 다시 쌈 · test_dash_jsmangle 이 줄인 것과 같은 코드임을 봄)
+    plain = autopub._plain()
+    assert '["derenpick","issue","데런픽"]' in js and "credentials:'omit'" in plain and js[:-len(autopub.TAIL)] != plain[:-len(autopub.TAIL)]
+    assert js == jsmangle.mangle(plain).replace("@@URL@@", "https://dash.example/dashboard/api/autopub_act").replace("@@KEY@@", autopub.key(db)).replace("@@BLOGS@@", seoi.blogs_json())
+    assert autopub._repack(autopub._join(seoi.pack(kkumi.minify(autopub._shell(), let=True)).replace(autopub.SLOT, autopub._zcore(kkumi.minify(autopub._core(), let=True))))) in plain
+    # 원격 코드 실행 없음: 받은 글을 코드로 돌리는 길이 없고, 대시보드에 코드를 달라고 하지 않음 · 쿠키를 읽지 않음 (줄이기 전·뒤 모두 — 줄인 뒤는 여러 번 나오는 따옴표 글이 이름으로 바뀜)
     for word in ("new Function", "Function(", "eval(", "a:'code'", "import(", "createElement('script')", "prompt(", "cookie"):
-        assert word not in js, word
-    # 알림·확인 창: 꾸미기 코드의 alert·confirm 은 진행기가 넘긴 함수 (매개변수 이름이 가림) — 진짜 창을 부르는 곳은 없음
-    assert js.count("async(document,alert,confirm,GOT,PRE)=>{") == 1 and "window.alert" not in js and "W.alert" not in js
+        assert word not in js and word not in plain, word
+    assert "'script'" not in plain and '"script"' not in plain  # script 칸을 만들 글 자체가 없음 (줄인 뒤 이름으로 바뀐 글 속에도)
+    # 알림·확인 창: 꾸미기 코드의 alert·confirm 은 진행기가 넘긴 함수 (매개변수 이름이 가림 — 이름 줄이기는 브라우저 이름을 바꾸지 않음) — 진짜 창을 부르는 곳은 없음
+    assert plain.count("async(document,alert,confirm,GOT,PRE)=>{") == 1 and len(re.findall(r"async\(document,alert,confirm,\w+,\w+\)=>\{", js)) == 1
+    assert "window.alert" not in js and "W.alert" not in plain and not re.search(r"\.(alert|confirm|prompt)\(", js)
     with pytest.raises(ValueError):
         autopub.bookmarklet("http://dash.example/x", "k")
     assert autopub.key(db) == autopub.key(db) and autopub.key(FakeDb()) != autopub.key(db) and not autopub.key_ok(db, "") and autopub.key_ok(db, autopub.key(db))
@@ -128,7 +135,7 @@ def test_runner_reuses_kkumi_whole_and_kkumi_itself_is_untouched() -> None:
     for tool in autopub.TOOLS.split(", "):  # 껍데기가 쓰는 꾸미기 도구가 kkumi.js 에 그 이름으로 있음
         assert f"const {tool} = " in src or f"const {tool}=" in src or tool in ("D", "W", "R", "S"), tool
     # 꾸미기 책갈피는 혼자서도 그대로 (발행을 끝내는 단추를 누르지 않는 막이 포함 · 판 번호 그대로)
-    assert kkumi.version() == 20 and "throw 0;" in src and len(kkumi.bookmarklet()) < 31000
+    assert kkumi.version() == 21 and "throw 0;" in src and len(kkumi.bookmarklet()) < 31000
     # 껍데기: 알림·확인·입력 창 없음 · 마지막 발행 단추는 '해 봄'(hold)을 남긴 뒤 한 곳에서만 누름
     for word in (".click(", "requestSubmit", ".submit(", "alert(", "confirm(", "prompt(", "eval(", "document.cookie"):
         assert word not in shell, word
@@ -337,7 +344,7 @@ async def test_api_code_needs_login_and_act_takes_key_only(bot: DealBot, tmp_pat
     assert (await bot.web.dispatch("GET", "/dashboard/api/autopub", anon))[0] == 401
     status, v, hd = await get_json(bot, "/dashboard/api/autopub", session_headers(bot))
     k = autopub.key(bot.db)
-    assert status == 200 and k in unquote(v["code"]) and hd["Cache-Control"] == "no-store" and v["version"] == 15
+    assert status == 200 and k in unquote(v["code"]) and hd["Cache-Control"] == "no-store" and v["version"] == 16
     res = await _post(bot, {"k": k, "a": "code", "b": "issue"}, origin="https://blog.naver.com")
     assert res[0] == 400 and json.loads(res[1])["code"] == "bad" and res[3]["Access-Control-Allow-Origin"] == "https://blog.naver.com"
     res = await _post(bot, {"k": k, "a": "next", "b": "issue"}, origin="https://blog.naver.com")

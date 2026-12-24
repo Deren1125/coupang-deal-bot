@@ -176,19 +176,21 @@ def encode_short(code: str) -> str:
 
 API_SRC = Path(__file__).resolve().parent / "static" / "kkumi_api.js"
 API_SLOT = "const API = null;\n"  # kkumi.js 의 자리 (딱 한 번)
-KV_API = "kkumi_api"  # 주인 12/23 팬 블로그 꾸밈 — 에디터 속 길(appendComponents) 켜기 · 기본 꺼짐 ("1" 일 때만 · 환경 변수 KKUMI_API=1 도)
+KV_API = "kkumi_api"  # 에디터 속 길(appendComponents·사진 넣기 명령) — 주인 12/23 팬 블로그 꾸밈 · 12/24 '전부 자동' 부터 기본 켜짐 (끄기: kv "0" 또는 환경 변수 KKUMI_API=0)
 
 
 def api_on(db: Any = None) -> bool:
-    """에디터 속 길(static/kkumi_api.js)을 책갈피에 넣나 — 봇 DB kv kkumi_api="1" 또는 환경 변수 KKUMI_API=1. 기본 꺼짐."""
+    """에디터 속 길(static/kkumi_api.js)을 책갈피에 넣나 — 기본 켜짐 (v21 · 주인 12/24: 진짜 SE ONE 2.21.0 모의 화면에서 하루치 세 편이 누름 없이 끝까지 — tests/test_dash_autopub_real).
+    끄기: 봇 DB kv kkumi_api="0" 또는 환경 변수 KKUMI_API=0 (환경 변수가 먼저 · "1" 이면 켬). 꺼도 책갈피는 예전 길(두 번 누름·붙여넣기) 그대로 돈다."""
     import os
 
-    if os.environ.get("KKUMI_API") == "1":
-        return True
+    env = os.environ.get("KKUMI_API")
+    if env in ("0", "1"):
+        return env == "1"
     try:
-        return db is not None and str(db.kv_get(KV_API) or "") == "1"
-    except Exception:  # noqa: BLE001 — DB 를 못 읽으면 꺼짐
-        return False
+        return db is None or str(db.kv_get(KV_API) or "") != "0"
+    except Exception:  # noqa: BLE001 — DB 를 못 읽으면 기본(켜짐)
+        return True
 
 
 def source(api: bool = False) -> str:

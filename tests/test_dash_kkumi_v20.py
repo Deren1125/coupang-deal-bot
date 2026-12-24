@@ -37,27 +37,29 @@ class KV:
         self.v[k] = v
 
 
-def test_off_by_default_no_editor_path_in_the_bookmarklet(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_on_by_default_since_1224_and_off_switch_keeps_the_old_bookmarklet(monkeypatch: pytest.MonkeyPatch) -> None:
+    """주인 12/24 '전부 자동' — 에디터 속 길 기본 켜짐 (진짜 SE ONE 모의 화면 하루치 통과 뒤). 끄기: kv "0" · 환경 변수 KKUMI_API=0 (환경 변수가 먼저)."""
     monkeypatch.delenv("KKUMI_API", raising=False)
-    assert not kkumi.api_on(None) and not kkumi.api_on(KV()) and not kkumi.api_on(KV({"kkumi_api": "0"}))
+    assert kkumi.api_on(None) and kkumi.api_on(KV()) and kkumi.api_on(KV({"kkumi_api": "1"})) and not kkumi.api_on(KV({"kkumi_api": "0"}))
     off = unquote(kkumi.bookmarklet())
     assert "API=null" in off and "appendComponentsCommand" not in off and "setDocumentTitle" not in off
     on = unquote(kkumi.bookmarklet(True))
     assert "API=null" not in on and "appendComponentsCommand" in on and "quotation_postit" in on and "'line1'" in on
-    assert kkumi.api_on(KV({"kkumi_api": "1"}))
+    monkeypatch.setenv("KKUMI_API", "0")
+    assert not kkumi.api_on(None) and not kkumi.api_on(KV({"kkumi_api": "1"}))
     monkeypatch.setenv("KKUMI_API", "1")
-    assert kkumi.api_on(None)
-    assert kkumi.version() == 20 and autopub.version() == 15
+    assert kkumi.api_on(KV({"kkumi_api": "0"}))
+    assert kkumi.version() == 21 and autopub.version() == 16
 
 
 def test_view_and_ack_follow_the_flag(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("KKUMI_API", raising=False)
     db = KV()
-    assert kkumi.view(db)["code"] == kkumi.bookmarklet() and kkumi.view(db)["ver"] == kkumi.ver()
-    db.v["kkumi_api"] = "1"
     v = kkumi.view(db)
     assert v["code"] == kkumi.bookmarklet(True) and v["ver"] == kkumi.ver(True) != kkumi.ver() and v["ack"] is False
     assert kkumi.ack(db, kkumi.ver(True)) and not kkumi.is_new(db) and not kkumi.ack(db, kkumi.ver())
+    db.v["kkumi_api"] = "0"
+    assert kkumi.view(db)["code"] == kkumi.bookmarklet() and kkumi.view(db)["ver"] == kkumi.ver() and kkumi.is_new(db)  # 끄면 예전 길 판 (다시 깔기 알림)
 
 
 def test_editor_path_never_calls_save_publish_or_set_document() -> None:
@@ -65,8 +67,11 @@ def test_editor_path_never_calls_save_publish_or_set_document() -> None:
     body = re.sub(r"\A\s*/\*.*?\*/", "", src, count=1, flags=re.S)
     assert not re.search(r"\b(eval|Function)\s*\(|import\(|fetch\(|XMLHttpRequest|\.src\s*=", body)
     calls = set(re.findall(r"\bE\.(\w+)\(", body))
-    assert calls == {"execCommand", "focusComponentById", "getDocumentData", "getDocumentTitle", "isEmptyDocumentContent", "setDocumentTitle"}, calls
-    assert re.findall(r"execCommand\((\w+)", body) == ["AP"] and "const AP = 'appendComponentsCommand';" in body
+    assert calls == {"execCommand", "focusComponentById", "focusTitle", "getDocumentData", "getDocumentTitle", "getSelection", "isEmptyDocumentContent", "setDocumentTitle"}, calls
+    # 부르는 명령은 둘뿐: 맨 끝에 붙이기(appendComponentsCommand) · 사진 넣기(에디터 명령 표의 IMAGE.INSERT_IMAGES — 2.21.0 은 'insertImagesCommand' · 파일로만)
+    assert re.findall(r"execCommand\(([\w.]+)", body) == ["AP", "AP", "IM.INSERT_IMAGES"] and "const AP = 'appendComponentsCommand';" in body
+    assert "{type: IM.INSERT_IMAGES_TYPE.FILE, data: [{file}]}" in body and "INSERT_IMAGE_URLS" not in body and ".URL" not in body  # 주소로 넣는 사진 길은 안 씀
+    assert "'@ctype': 'image'" not in body and '"image"' not in body  # 사진 부품 JSON 을 직접 만들지 않음 (네이버 업로더를 거치지 않은 사진 금지)
     assert not re.search(r"setDocument(Data)?\(|save|publish|submit|delete|remove", body.replace("setDocumentTitle", "")), "금지 이름"
     assert kkumi.source().count(kkumi.API_SLOT) == 1
 
@@ -83,15 +88,20 @@ def test_both_builds_parse() -> None:
     assert out.returncode == 0, out.stderr[:300]
 
 
-def test_autopub_length_and_fallback_to_shortcut(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_autopub_with_the_editor_path_fits_the_bookmark_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """v16 (주인 12/24): 에디터 속 길을 켠 '하루치 한 번에'가 책갈피 한도(50.5KB) 안 — 이름 줄이기(jsmangle)·한글 글자 표. 연결 탭 책갈피가 곧 에디터 속 길 판."""
     monkeypatch.delenv("KKUMI_API", raising=False)
     off = autopub.bookmarklet("https://x.example/dashboard/api/autopub", "k")
     on = autopub.bookmarklet("https://x.example/dashboard/api/autopub", "k", True)
-    assert len(off) <= autopub.LEN_MAX < len(on)  # 에디터 속 길 판은 책갈피 한도를 넘음
-    assert "appendComponentsCommand" not in unquote(off) and "appendComponentsCommand" in unquote(on)
-    db = KV({"kkumi_api": "1", autopub.KV_SECRET: "ab" * 32})
-    v = autopub.view(db, "https://x.example")
-    assert v["len"] <= autopub.LEN_MAX and "appendComponentsCommand" not in unquote(v["code"]) and "단축어 판에만" in v["note"]
+    assert len(off) < len(on) <= autopub.LEN_MAX == 50500, (len(off), len(on))
+    assert "appendComponentsCommand" not in unquote(off) and "appendComponentsCommand" in unquote(on) and "INSERT_IMAGES" in unquote(on)
+    db = KV({autopub.KV_SECRET: "ab" * 32})
+    # 진짜 대시보드 주소 길이(40자 남짓)·열쇠(43자)로도 한도 안 + 다음 고침 자리 150자
+    v = autopub.view(db, "https://dash-abcdefghij.example-domain.co.kr")
+    assert v["len"] <= autopub.LEN_MAX - 150 and "appendComponentsCommand" in unquote(v["code"]) and "단축어 판에만" not in v["note"], v["len"]
+    db.v["kkumi_api"] = "0"
+    v0 = autopub.view(db, "https://dash-abcdefghij.example-domain.co.kr")
+    assert "appendComponentsCommand" not in unquote(v0["code"]) and v0["len"] < v["len"]
     b = shortcut.build_shortcut_script("https://x.example", autopub_key="a", seoi_key="b", stat_key="c", post_audit_key="d", api=True)
     s = json.dumps(b, ensure_ascii=False)
     assert "appendComponentsCommand" in s and "setDocumentTitle" in s
@@ -99,27 +109,50 @@ def test_autopub_length_and_fallback_to_shortcut(monkeypatch: pytest.MonkeyPatch
     assert "appendComponentsCommand" not in json.dumps(b0, ensure_ascii=False)
     js = autopub.runner(True)
     assert "const A = k.API && body0 && !tt() && await k.API.t(it.title);" in js and "if (!A) await settle(name, 1);" in js
+    # 한도를 넘는 판이 다시 생기면: 연결 탭은 예전 길 판 + 안내 (안전망 그대로)
+    monkeypatch.setattr(autopub, "LEN_MAX", len(v0["code"]) + 10)
+    db.v["kkumi_api"] = "1"
+    v2 = autopub.view(db, "https://dash-abcdefghij.example-domain.co.kr")
+    assert "appendComponentsCommand" not in unquote(v2["code"]) and "단축어 판에만" in v2["note"]
 
 
 # ---------------------------------------------------------------- 가짜 에디터 객체 (SE.launcher._editors.blogpc001)
-# 진짜 SE ONE 처럼: appendComponentsCommand 는 맨 끝에 붙이고(빈 첫 글 칸은 바꿔 끼움) 부품 id 는 새로 매김 · 화면에 se-component 를 그림.
+# 진짜 SE ONE 2.21.0 처럼 (12/24 모의 화면에서 본 대로): appendComponentsCommand 는 맨 끝에 붙이고 부품 id 는 새로 매김 · 커서는 붙인 글 끝 ·
+# 빈 글을 붙이면 앞 글에 합쳐져 사라짐(커서만 끝으로) / 사진·선·인용구 뒤면 빈 글 칸 · 맨 끝 빈 글 칸은 다음에 붙는 것이 차지 · 빈 본문에는 빈 글 칸 하나 ·
+# focusComponentById 는 그 부품 처음에 커서 · 사진 넣기 명령(SE.launcher.COMMAND.IMAGE — window.__noimg 면 명령 표 없음)은 커서 자리(맨 끝)에 올린 사진.
 FAKE_SE = r"""<script>
 window.__model = []; window.__calls = [];
+(() => {
+let sel = null, nid = 0;
+const E0 = {'@ctype': 'text', id: 'SE-e0', layout: 'default', value: [{id: 'SE-e0p', nodes: [{id: 'SE-e0n', value: ''}], style: {}}]}, els = new Map();
+const emptyT = c => c['@ctype'] === 'text' && c.value.every(p => p.nodes.every(x => !x.value));
+const endOf = c => { const p = c.value && c.value[c.value.length - 1], x = p && p.nodes[p.nodes.length - 1]; return {compId: c.id, nodeId: x ? x.id : null, offset: x ? x.value.length : 1}; };
+const dropTail = () => { const l = __model[__model.length - 1]; if (l && emptyT(l)) __model.pop(); };
+const first = () => { const f = C.querySelector('.se-component.se-text'); if (f && C.children.length === 1 && f.querySelector('.se-placeholder')) f.remove(); };
 const ed = {
-  execCommand(n, pl) { __calls.push(n); if (window.__broken) throw new Error('x'); if (n !== 'appendComponentsCommand') return;
-    for (const c0 of pl.data.components) { const c = JSON.parse(JSON.stringify(c0)); c.id = 'SE-n' + __model.length; __model.push(c);
-      const first = C.querySelector('.se-component.se-text'); if (first && C.children.length === 1 && first.querySelector('.se-placeholder')) first.remove();
+  execCommand(n, pl) { __calls.push(n); if (window.__broken) throw new Error('x');
+    if (n === 'insertImagesCommand') { if (pl.type !== 'file' || !(pl.data[0].file instanceof File)) throw new Error('bad payload');
+      dropTail(); first(); const c = {'@ctype': 'image', id: 'SE-n' + ++nid}, el = add(comp('se-image', '<img src="data:image/svg+xml;base64,PHN2">'));
+      setTimeout(() => { el.querySelector('img').src = 'https://blogfiles.pstatic.net/up.jpg'; }, 300); __model.push(c); sel = {compId: c.id, nodeId: null, offset: 1}; return; }
+    if (n !== 'appendComponentsCommand') return;
+    for (const c0 of pl.data.components) { const c = JSON.parse(JSON.stringify(c0)), l = __model[__model.length - 1]; c.id = 'SE-n' + ++nid;
+      (c.value || []).forEach(p => { p.id = 'SE-p' + ++nid; p.nodes.forEach(x => { x.id = 'SE-x' + ++nid; }); });
+      if (emptyT(c)) { if (!l) sel = {compId: E0.id, nodeId: 'SE-e0n', offset: 0}; else if (l['@ctype'] === 'text') sel = endOf(l); else { __model.push(c); sel = {compId: c.id, nodeId: c.value[0].nodes[0].id, offset: 0}; } continue; }
+      dropTail(); first(); __model.push(c); sel = endOf(c);
       const t = c['@ctype'], ps = (c.value || []).map(p => '<p class="se-text-paragraph">' + p.nodes.map(x => '<span>\ufeff' + x.value + '</span>').join('') + '</p>').join('');
       const al = (c.value || []).some(p => p.style.align === 'center') ? 'center' : 'left';
       add(comp(t === 'text' ? 'se-text' : t === 'quotation' ? 'se-quotation se-l-' + c.layout : 'se-horizontalLine se-l-' + c.layout,
         '<div class="se-section se-section-align-' + al + '">' + (t === 'horizontalLine' ? '<hr>' : ps) + '</div>')); } },
-  getDocumentData() { return {document: {components: [{'@ctype': 'documentTitle', id: 'SE-t'}, ...__model]}}; },
+  getDocumentData() { return {document: {components: [{'@ctype': 'documentTitle', id: 'SE-t'}, ...(__model.length ? __model : [E0])]}}; },
+  getSelection() { return {focus: sel || {compId: E0.id, nodeId: 'SE-e0n', offset: 0}}; },
   getDocumentTitle() { return window.__title || ''; },
   setDocumentTitle(t) { window.__title = t; document.querySelector('.se-documentTitle p').textContent = t; },
   isEmptyDocumentContent() { return !__model.length; },
-  focusComponentById(i) { __calls.push('focus'); if (typeof wbFocus !== 'undefined') wbFocus = 'body'; },
+  focusComponentById(i) { __calls.push('focus'); sel = {compId: i, nodeId: null, offset: 0}; if (typeof wbFocus !== 'undefined') wbFocus = 'body'; },
+  focusTitle() { __calls.push('focusTitle'); sel = {compId: 'SE-t', nodeId: null, offset: 0}; if (typeof wbFocus !== 'undefined') wbFocus = 'title'; },
   setDocumentData() { __calls.push('setDocumentData'); }, };
-window.SE = {launcher: {_editors: {blogpc001: ed}}};
+window.SE = {launcher: {_editors: {blogpc001: ed}, COMMAND: window.__noimg ? undefined : {IMAGE: {INSERT_IMAGES: 'insertImagesCommand', INSERT_IMAGES_TYPE: {FILE: 'file', URL: 'url'}}}}};
+})();
 </script></body></html>"""
 INNER_API = INNER.replace("</script></body></html>", "</script>" + FAKE_SE.replace("</body></html>", "") + "</body></html>")
 API_RUN = RUN.replace("out.tags =", "out.model = await frame.evaluate(() => window.__model); out.calls = await frame.evaluate(() => window.__calls); out.tags =")
@@ -158,7 +191,8 @@ def test_editor_path_builds_se_one_components() -> None:
     assert ps[2]["nodes"][0] | {"id": ""} == {"id": "", "value": "\"그리웠어. 정말 많이.\"", "style": {"@ctype": "nodeStyle", "fontColor": "#999999", "fontSizeCode": "fs13"}, "@ctype": "textNode"}
     assert all(p["style"].get("align") == "center" for p in ps)
     assert m[6]["value"][0]["nodes"][1]["style"]["backgroundColor"] == "#ffe3c8"
-    assert set(got["calls"]) == {"appendComponentsCommand"}  # setDocumentData 등은 부르지 않음 (사진·카드가 없으면 커서 옮김도 없음)
+    # setDocumentData 등은 부르지 않음 (사진·카드가 없으면 커서 옮김도 없음) · v21: 가운데 글이라 끝에 제목 가운데 — 에디터 커서를 제목으로(focusTitle) 옮긴 뒤 도구줄 가운데
+    assert set(got["calls"]) == {"appendComponentsCommand", "focusTitle"} and got["calls"][-1] == "focusTitle" and got["calls"].count("focusTitle") <= 3
     assert "\u2061" not in json.dumps(m, ensure_ascii=False)
 
 
@@ -251,3 +285,50 @@ def test_autopub_with_the_editor_path_needs_no_title_or_body_tap_and_keeps_every
     assert a["tags"].split() == ["#아일릿", "#키링"] and a["cat"] == "셀럽 소식" and "수수료를 받을 수" in a["text"]
     assert b["title"] == "둘째 글 제목" and "「100일의 거짓말」 정보" in b["text"] and "둘째 글 끝 문단." in b["text"] and b["book"] is True
     assert not any("제목 칸을 한 번 눌러" in x or "본문을 한 번 눌러" in x for x in got["bars"]), [x for x in got["bars"] if "눌러" in x]  # 누름 부탁 없음
+    # v21: 사진은 에디터 사진 넣기 명령으로 (붙여넣기 없이) — 제목 뒤 커서를 본문 맨 끝으로 옮긴 뒤
+
+
+@needs_node
+def test_photo_goes_through_the_editor_image_command_and_without_it_the_run_goes_back_to_the_two_taps() -> None:
+    """v21 (주인 12/24): 사진 = 에디터 사진 넣기 명령(type file · 누름 없음). 명령 표가 없는 에디터(__noimg)면 누름 없는 길을 아예 타지 않고 예전처럼
+    ① 제목 칸 ② 본문 두 번 누름 — 사진은 주인이 누른 본문에 파일 붙여넣기 (누름 없이 붙여넣는 사진은 자리를 믿을 수 없어 하지 않음). 둘 다 발행까지."""
+    from tests import test_dash_autopub as ta
+    env = _playwright_env()
+    if env is None:
+        pytest.skip("node playwright·크롬 없음")
+    flow = ta.FLOW.replace("if (u.pathname === '/RabbitWrite.naver') {", "if (u.pathname === '/RabbitWrite.naver') { out.calls = (out.calls || []).concat([await q.frame().evaluate(() => window.__calls)]);")
+    assert flow.count("window.__calls") == 1
+    loader = unquote(autopub.bookmarklet("https://dash.test/dashboard/api/autopub_act", "KEY", True)[len("javascript:"):])
+    posts = ta._posts(ta._tomorrow())[:1]
+    for noimg in (False, True):
+        editor = ta._editor().replace("</body></html>", FAKE_SE.replace("window.__model = [];", "window.__model = []; window.__noimg = " + ("1" if noimg else "0") + ";"))
+        out = subprocess.run([NODE, "-e", flow, editor, loader, json.dumps(posts, ensure_ascii=False), json.dumps({"mode": "xhr"})],
+                             capture_output=True, text=True, timeout=300, env=env)
+        assert out.returncode == 0, out.stderr
+        got = json.loads(out.stdout)
+        assert [(d["id"], d["r"]) for d in got["done"]] == [("pub:issue:11", "hold"), ("pub:issue:11", "ok")], (noimg, got["done"], got["bars"][-4:])
+        a = got["pub"][0]
+        assert a["title"] == "첫 글 제목이에요" and a["imgs"] == 1 and "첫 글 첫 문단." in a["text"] and "첫 글 끝 문단." in a["text"] and "첫 글 제목" not in a["text"], a
+        calls = got["calls"][0]
+        assert ("insertImagesCommand" in calls) is (not noimg) and "setDocumentData" not in calls, calls
+        asked = [x for x in got["bars"] if "눌러 주세요" in x]
+        assert (got.get("hands", 0), bool(asked)) == ((2, True) if noimg else (0, False)), (noimg, got.get("hands"), asked)
+
+
+@needs_node
+def test_editor_path_build_still_asks_for_the_two_taps_when_the_page_has_no_editor_object() -> None:
+    """에디터 객체(SE.launcher._editors)가 안 보이는 화면에서는 에디터 속 길 판도 예전처럼 ① 제목 칸 ② 본문 두 번 누름으로 끝까지 (안전망)."""
+    from tests import test_dash_autopub as ta
+    env = _playwright_env()
+    if env is None:
+        pytest.skip("node playwright·크롬 없음")
+    loader = unquote(autopub.bookmarklet("https://dash.test/dashboard/api/autopub_act", "KEY", True)[len("javascript:"):])
+    when = ta._tomorrow()
+    out = subprocess.run([NODE, "-e", ta.FLOW, ta._editor(se1="real"), loader, json.dumps(ta._posts(when), ensure_ascii=False), json.dumps({"mode": "xhr"})],
+                         capture_output=True, text=True, timeout=300, env=env)
+    assert out.returncode == 0, out.stderr
+    got = json.loads(out.stdout)
+    assert got["dialogs"] == [] and [d["r"] for d in got["done"]] == ["hold", "ok", "hold", "ok"], (got["done"], got["bars"][-6:])
+    a, b = got["pub"]
+    assert a["title"] == "첫 글 제목이에요" and a["imgs"] == 1 and a["text"].lstrip().startswith("첫 글 첫 문단.") and b["title"] == "둘째 글 제목" and b["book"] is True
+    assert got["hands"] == 4 and any("① 제목 칸을 한 번 눌러 주세요" in x for x in got["bars"]) and any("② 본문을 한 번 눌러 주세요" in x for x in got["bars"])

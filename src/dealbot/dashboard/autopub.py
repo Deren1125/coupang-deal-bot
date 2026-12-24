@@ -36,6 +36,8 @@ kv: "autopub:day:<날 KST>" = {tried: {줄 id: r}, stops: {줄 id: 수}, last: {
     "autopub:plan" = {블로그: {slots: {줄 id: 시각}, used: [발행을 눌러 본 글의 시각]}} ·
     "autopub:cool" = {블로그: {until, at, why}} (쉬는 것 — until 을 남김 · CLAUDE.md '딜봇이 스스로 쉬기 시작하면').
 today() = 할 일 탭 블로그 카드의 진행 한 줄 (routine.view 의 autopub) · 연결 탭 설치 칸의 한 줄.
+v16 (주인 12/24 '전부 자동'): 에디터 속 길(kkumi_api.js — 제목·글·인용구·선·사진을 에디터 명령으로 · 누름 없음)이 기본 켜짐 (kkumi.api_on) · 책갈피 한도 50.5KB 안으로:
+  _plain() = 줄인 진행기 (한글 글은 글자 표 Z — _repack) → _code() = 이름 줄이기(jsmangle.mangle) 한 것. 한도를 넘으면 view() 가 예전 길 판 + 안내 (안전망).
 """
 
 from __future__ import annotations
@@ -49,13 +51,14 @@ import random
 import re
 import secrets
 import time
+from collections import Counter
 from datetime import datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from dealbot.dashboard import kkumi, seoi
+from dealbot.dashboard import jsmangle, kkumi, seoi
 from dealbot.dashboard.statscap import CaptureError
 
 STATIC = Path(__file__).resolve().parent / "static"
@@ -135,8 +138,8 @@ STEPS = (
     "사파리에서 아무 페이지나 연 뒤 공유 단추 → '책갈피 추가' → 이름을 '하루치 한 번에'로 저장해요.",
     "책갈피 목록 → '편집' → '하루치 한 번에'의 주소 칸을 모두 지우고, 복사한 코드를 붙여 넣은 뒤 '저장'. (코드가 길어요 — 저장이 안 되면 예전처럼 꾸미기 책갈피로)",
     "쓰는 법: 그 블로그로 로그인한 사파리 프로필에서 PC 글쓰기 화면(blog.naver.com/GoBlogWrite.naver)을 열고 '하루치 한 번에'를 한 번 → "
-    "글마다 화면 위 한 줄이 시키는 대로 ① 제목 칸을 한 번 ② 본문을 한 번 눌러 주세요 (아이패드 네이버 에디터는 사람이 누른 자리에만 글이 들어가요 — 꾸미기와 같아요) → "
-    "그다음은 손대지 않으면 제목·본문·꾸미기·사진·태그·카테고리·예약 시각까지 채우고, 스스로 점검한 뒤 깨끗하면 발행(예약)까지 눌러요 → "
+    "v16 부터는 제목 칸·본문을 누르지 않아도 돼요 — 손대지 않으면 제목·본문·꾸미기·사진·태그·카테고리·예약 시각까지 채우고, 스스로 점검한 뒤 깨끗하면 발행(예약)까지 눌러요 "
+    "(화면 위 한 줄이 '① 제목 칸을 한 번 눌러 주세요'라고 할 때만 예전처럼 ① 제목 칸 ② 본문을 한 번씩 눌러 주세요 — 네이버 에디터가 바뀌어 새 길이 안 될 때예요) → "
     f"{GAP[0]}~{GAP[1]}초 쉬고 다음 글 → 한 번에 {RUN_MAX}편까지 → 끝나면 할 일 줄이 체크되고 화면에 요약이 남아요. 화면을 켜 둔 채 그 탭에 두세요.",
     "점검에 하나라도 걸리면 (사진이 많이 빠짐 · 제목/본문이 원고와 다름 · 포스트잇 · 카테고리 못 찾음 · 예약 시각 못 채움 · 제휴 고지 · 태그가 여럿 빠짐 · 가운데 정렬) 그 글은 발행하지 않고 멈춰요 — "
     "사진은 원고의 90% 넘고 2장까지, 태그는 1개(또는 10%)까지 빠진 것은 발행하고 요약 줄에 적어요. "
@@ -210,13 +213,138 @@ def runner(api: bool = False) -> str:
     return _shell().replace(SLOT, _core(api))
 
 
-@lru_cache(maxsize=2)
-def _code(api: bool = False) -> str:
-    """줄인 진행기: 껍데기는 한글 글을 Z('…') 로 (seoi.pack — 주소에서 한글 한 자가 9자 → 3자) · 꾸미기 코드는 줄이기만 (정규식 안에 따옴표가 있어 pack 하지 않음)."""
+def _plain(api: bool = False) -> str:
+    """줄인 진행기 (이름 줄이기 전 — 시험·읽기용): 껍데기는 한글 글을 Z('…') 로 (seoi.pack — 주소에서 한글 한 자가 9자 → 3자) · 꾸미기 코드는 줄이기만 (정규식 안에 따옴표가 있어 pack 하지 않음) ·
+    v16: 한글 글을 글자 표로 다시 싸기(_repack)."""
     shell = seoi.pack(kkumi.minify(_shell(), let=True))  # v8: 'const' → 'let' (꾸미기 책갈피와 같게 · 한 번 도는 함수라 뜻이 같음 — 제목 가운데 멈춤을 넣을 자리 ~600자)
     if shell.count(SLOT) != 1:
         raise ValueError("autopub.js 에 꾸미기 자리가 없음")
-    return HEAD + _join(shell.replace(SLOT, _zcore(kkumi.minify(_core(api), let=True)))) + TAIL
+    return HEAD + _repack(_join(shell.replace(SLOT, _zcore(kkumi.minify(_core(api), let=True))))) + TAIL
+
+
+@lru_cache(maxsize=2)
+def _code(api: bool = False) -> str:
+    """책갈피에 싣는 진행기: _plain + 이름 줄이기 (v16 — jsmangle)."""
+    return _mangle(_plain(api))
+
+
+def _mangle(code: str) -> str:
+    """v16 (주인 12/24 — 에디터 속 길을 책갈피 한도 안으로): 선언된 이름을 짧게 (jsmangle). 못 다루는 문법이면 그대로 (길이 검사가 잡음)."""
+    try:
+        return jsmangle.mangle(code)
+    except ValueError:
+        return code
+
+
+# v16: 한글 글을 더 짧게 — 자주 쓰는 글자 20개는 한 글자(G~Z) · 그다음 216개는 두 글자(A~F + 36진 한 글자) · 글자 표(ZT)는 책갈피에 한 번만 (글자마다 36진 세 글자).
+# 표에 없는 한글·기호는 ~xxxx · 그 밖(따옴표·역슬래시·대문자 등)은 .xx · 빈칸은 _ . 한글이 든 정규식 /…/g 는 RegExp(Z('…'),'g') 로, 큰따옴표 글도 Z('…') 로.
+ZT_SLOT = "@@ZT@@"
+_ZPLAIN = set("abcdefghijklmnopqrstuvwxyz0123456789-!*();,/?:@&=+$")
+_ZOLD = re.compile(r"([A-I])(..)|J(....)|\.(..)|_")
+_HANGUL = re.compile("[가-힣]")
+_B36 = "0123456789abcdefghijklmnopqrstuvwxyz"
+_STR_ESC = re.compile(r"\\(u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|.)", re.S)
+
+
+def _unz_old(s: str) -> str:
+    def f(m: re.Match[str]) -> str:
+        if m.group(1):
+            return chr(0xAC00 + (ord(m.group(1)) - 65) * 1296 + int(m.group(2), 36))
+        return chr(int(m.group(3) or m.group(4), 16)) if m.group(3) or m.group(4) else " "
+    return _ZOLD.sub(f, s)
+
+
+def _unstr(tok: str) -> str | None:
+    """따옴표 글 토큰 → 실제 글 (모르는 역슬래시 꼴이면 None — 그 글은 그대로 둠)."""
+    bad = False
+
+    def f(m: re.Match[str]) -> str:
+        nonlocal bad
+        e = m.group(1)
+        if e[0] in "ux" and len(e) > 1:
+            return chr(int(e[1:], 16))
+        if e in "'\"\\/":
+            return e
+        if e == "n":
+            return "\n"
+        bad = True
+        return ""
+    out = _STR_ESC.sub(f, tok[1:-1])
+    return None if bad else out
+
+
+def zpack(text: str, table: str) -> str:
+    out = []
+    for ch in text:
+        i = table.find(ch) if "가" <= ch <= "힣" else -1
+        if 0 <= i < 20:
+            out.append(chr(71 + i))
+        elif 20 <= i < 236:
+            out.append("ABCDEF"[(i - 20) // 36] + _B36[(i - 20) % 36])
+        elif ch == " ":
+            out.append("_")
+        elif ch in _ZPLAIN:
+            out.append(ch)
+        elif ord(ch) < 256:
+            out.append(f".{ord(ch):02x}")
+        elif ord(ch) <= 0xFFFF:
+            out.append(f"~{ord(ch):04x}")
+        else:
+            raise ValueError("zpack: 못 싣는 글자")
+    return "".join(out)
+
+
+def unz(s: str, table: str) -> str:
+    """책갈피 Z 와 같은 풀기 (시험·읽기용)."""
+    def f(m: re.Match[str]) -> str:
+        if m.group(1):
+            return table[int(m.group(1) + m.group(2), 36) - 340]
+        if m.group(3) or m.group(4):
+            return chr(int(m.group(3) or m.group(4), 16))
+        return " " if m.group(0) == "_" else table[ord(m.group(0)) - 71]
+    return re.sub(r"([A-F])(.)|~(....)|\.(..)|[G-Z_]", f, s)
+
+
+def ztable(code: str) -> str:
+    """책갈피 코드(주소로 바꾸기 전)에 실린 글자 표."""
+    m = re.search(r"'((?:[0-9a-z]{3})*)'\.match\(/\.\.\./g\)", code)
+    return "".join(chr(0xAC00 + int(m.group(1)[i:i + 3], 36)) for i in range(0, len(m.group(1)), 3)) if m else ""
+
+
+def _repack(code: str) -> str:
+    if ZT_SLOT not in code:  # 옛 껍데기(시험용 tests/fixtures/autopub_v3·v4.js — 옛 Z 풀기)는 그대로
+        return code
+    toks, at = jsmangle._scan(code)
+    edits: list[tuple[int, int, str, str]] = []  # (처음, 끝, 글, 정규식 플래그 — 글이면 '')
+    i = 0
+    while i < len(toks):
+        k, v = toks[i]
+        if k == "id" and v == "Z" and i + 3 < len(toks) and toks[i + 1] == ("p", "(") and toks[i + 2][0] == "str" and toks[i + 3] == ("p", ")") \
+                and not (i and toks[i - 1] == ("p", ".")):
+            edits.append((at[i], at[i + 3] + 1, _unz_old(toks[i + 2][1][1:-1]), ""))
+            i += 4
+            continue
+        if k == "str" and _HANGUL.search(v) and (t := _unstr(v)) is not None:
+            prev = toks[i - 1] if i else ("", "")
+            nxt = toks[i + 1] if i + 1 < len(toks) else ("", "")
+            if not (prev == ("p", ",") and nxt == ("p", ":")) and not (prev == ("p", "{") and nxt == ("p", ":")):  # 객체 열쇠는 그대로
+                edits.append((at[i], at[i] + len(v), t, ""))
+        elif k == "re" and _HANGUL.search(v):
+            j = v.rindex("/")
+            edits.append((at[i], at[i] + len(v), v[1:j], v[j + 1:] or " "))
+        i += 1
+    freq = Counter(ch for _, _, t, _ in edits for ch in t if "가" <= ch <= "힣")
+    table = "".join(ch for ch, _ in sorted(freq.items(), key=lambda x: (-x[1], x[0])))[:236]
+    out, pos = [], 0
+    for a, b, t, fl in edits:
+        z = f"Z('{zpack(t, table)}')"
+        out.append(code[pos:a] + (f"RegExp({z}" + (f",'{fl}')" if fl.strip() else ")") if fl else z))
+        pos = b
+    out.append(code[pos:])
+    done = "".join(out)
+    if done.count(ZT_SLOT) != 1:
+        raise ValueError("autopub.js 에 글자 표 자리가 없음")
+    return done.replace(ZT_SLOT, "".join(_B36[(c := ord(ch) - 0xAC00) // 1296] + _B36[c // 36 % 36] + _B36[c % 36] for ch in table))
 
 
 def _join(code: str) -> str:
@@ -1008,7 +1136,7 @@ def view(db: Any, public_url: str, *, now: float | None = None, tz: ZoneInfo | N
     """연결 탭 설치 칸 (로그인 아래에서만 — 열쇠가 든 코드)."""
     api = kkumi.api_on(db)
     code = bookmarklet(public_url.rstrip("/") + PATH, key(db), api)
-    long_api = api and len(code) > LEN_MAX  # 에디터 속 길을 켠 판이 책갈피 한도를 넘으면 책갈피는 옛 길 판 · 에디터 속 길은 아이패드 단축어로 (주인 12/23)
+    long_api = api and len(code) > LEN_MAX  # 에디터 속 길을 켠 판이 책갈피 한도를 넘으면 책갈피는 옛 길 판 · 에디터 속 길은 아이패드 단축어로 (주인 12/23 · v16 부터는 한도 안 — 다시 넘을 때의 안전망)
     if long_api:
         code = bookmarklet(public_url.rstrip("/") + PATH, key(db))
     if len(code) > LEN_MAX:

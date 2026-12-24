@@ -1,14 +1,16 @@
 /* 꾸미기 에디터 속 길 (주인 12/23 — 탭 없이 넣기 v3 가 진짜 아이패드에서 됨: setDocumentTitle · execCommand appendComponents).
-   딜봇 kkumi.py·autopub.py 가 설정 kkumi_api 가 켜졌을 때만 kkumi.js 의 'const API = null;' 자리에 이 식을 통째로 넣는다 (꺼져 있으면 책갈피는 예전과 같음).
+   딜봇 kkumi.py·autopub.py 가 설정 kkumi_api 가 켜졌을 때(12/24 부터 기본 켜짐 · kv "0" 이면 끔) kkumi.js 의 'const API = null;' 자리에 이 식을 통째로 넣는다 (꺼져 있으면 책갈피는 예전과 같음).
    원격 코드·eval 없음 · 에디터 글을 지우거나 바꾸지 않음 (넣기만 — appendComponents 는 맨 끝에 붙임) · setDocument(Data)·저장·발행 이름은 부르지 않음.
    꾸미기 조각(pieces) 하나를 SE ONE 부품 JSON 으로 바꿔 맨 끝에 붙인다:
      글 조각 → text (문단마다 paragraph · 글자 꾸밈 → nodeStyle bold·italic·underline·strikethrough·fontSizeCode(fsNN)·fontFamily·fontColor·backgroundColor · 가운데 → align)
      인용구 → quotation (첫 줄 앞 \u2061 = 큰 따옴표 소제목 'default' · 아니면 포스트잇 'quotation_postit')
      구분선 → horizontalLine (표시 줄 \u2063\u2061 = 긴 선 'line1' · 아니면 짧은 선 'default')
-   사진·링크 카드·태그는 꾸미기 원래 길 그대로 (사진은 파일 붙여넣기 — 네이버 사진 서버로 올라가 대표 사진이 됨).
+   사진 (v21) → 받은 사진 파일을 에디터 사진 넣기 명령(insertImagesCommand · type file)에 넘김 — 에디터 자기 업로더로 네이버 사진 서버에 올라감 (주소로 넣는 사진 부품은 쓰지 않음).
+   링크 카드·태그는 꾸미기 원래 길 그대로 (툴바·발행창).
    부품 JSON 꼴은 공개 SE ONE 2.21.0 묶음을 우리 모의 화면에 띄워 확인 (12/23 — 툴바로 만든 부품의 getDocumentData 와 같은 꼴).
    돌려주는 값: 이 식 = null (에디터 객체가 없음) 또는 함수 f(조각) → 넣었으면 true (꾸미기는 다음 조각으로) · 아니면 false (꾸미기 원래 붙여넣기 길).
-   f.t(제목) → 빈 글에서 setDocumentTitle 로 제목을 넣고 모형·화면 모두 그 제목이면 true (하루치 한 번에가 제목 칸·본문 누름을 건너뜀). */
+   f.t(제목) → 빈 글에서 setDocumentTitle 로 제목을 넣고 모형·화면 모두 그 제목이면 true (하루치 한 번에가 제목 칸·본문 누름을 건너뜀).
+   f.i(사진 파일) → 커서를 본문 맨 끝에 두고 에디터 사진 넣기 명령에 넘겼으면 1 (v21 · 0·2 는 아래) · f.f() → 에디터 커서를 제목 칸으로 (v21 — 제목 가운데용). */
 (() => {
 let E = null;
 try {
@@ -55,6 +57,26 @@ const par = (p, mid) => {
   return {id: id(), nodes: ns, style: ps, '@ctype': 'paragraph'};
 };
 const cs = () => E.getDocumentData().document.components;
+// v21 (주인 12/24 '전부 자동'): 에디터 커서를 본문 맨 끝으로 (사진·링크 카드는 커서 자리에 들어감) — 진짜 SE ONE 2.21.0 모의 화면에서 확인한 것만:
+//   맨 끝 부품이 빈 글(빈 본문 · 사진 뒤)이면 focusComponentById (부품 '처음'에 커서 — 빈 글이면 곧 맨 끝) ·
+//   맨 끝이 글이고 커서가 이미 그 글 끝이면(appendComponents 바로 뒤) 그대로 ·
+//   아니면(선·인용구 뒤 · 커서가 다른 곳) 빈 글 부품을 맨 끝에 붙여 커서를 끝으로 (빈 글은 앞 글에 합쳐지거나 사진이 그 자리를 차지 — 줄이 늘지 않음) 한 번 더 봄.
+// 커서가 본문 맨 끝에 있으면 true (아니면 false — 사진을 에디터 명령으로 넣지 않음)
+const end = () => {
+  try {
+    for (let n = 0; n < 2; n++) {
+      const a = cs(), l = a[a.length - 1], s = E.getSelection().focus, v = l['@ctype'] === 'text' && l.value, p = v && v[v.length - 1], x = p && p.nodes[p.nodes.length - 1];
+      if (v && v.every(q => q.nodes.every(y => !y.value))) { E.focusComponentById(l.id); return a.length > 1 && E.getSelection().focus.compId === l.id; }
+      if (x && s.nodeId === x.id && s.offset === x.value.length) return true;
+      if (!n) E.execCommand(AP, {data: {components: [{id: id(), layout: 'default', value: [par(kids('<p></p>')[0])], '@ctype': 'text'}]}});
+    }
+  } catch (e) {}
+  return false;
+};
+// 사진: 에디터의 사진 넣기 명령(SE.COMMAND.IMAGE.INSERT_IMAGES · type file)에 파일을 넘김 — 툴바 사진 단추와 같은 길이라 네이버 사진 서버로 올라감 (누름·붙여넣기 없음).
+// 돌려주는 값: 1 넘김 · 0 못 넘김 → 꾸미기 원래 길(파일 붙여넣기 — 주인이 본문을 누른 뒤라 자리가 맞음) · 2 못 넘겼고 누름 없는 길(f.t 로 제목을 넣은 글)이라 붙여넣지도 않음 ('사진 안 들어감')
+// 명령 표는 빌드에 따라 SE.launcher.COMMAND (2.21.0) 또는 SE.COMMAND (주인 12/22 진단)
+const IM = ((W.SE.launcher || {}).COMMAND || W.SE.COMMAND || {}).IMAGE || {};
 const kids = h => [...new DOMParser().parseFromString(h, 'text/html').body.children];
 // 화면 글 세기 (빈칸·안 보이는 글자 모두 빼고 — SE ONE 은 글자 조각마다 \ufeff 를 붙임)
 const cnt = s => tz(content().textContent).split(tz(s)).length - 1;
@@ -67,8 +89,8 @@ const g = async p => {
   } else if (p.k === 'quote') c = {id: id(), layout: p.h ? 'default' : 'quotation_postit', value: kids(p.html).map(e => par(e)), '@ctype': 'quotation'};
   else if (p.k === 'rule') c = {id: id(), layout: p.L ? 'line1' : 'default', '@ctype': 'horizontalLine'};
   else {
-// 사진·카드는 꾸미기 원래 길 (파일 붙여넣기·툴바) — 그 전에 에디터 커서를 맨 끝 부품으로 (focusComponentById · 글은 안 바꿈 — 제목 칸에 붙지 않게)
-    try { const a = cs(), l = a[a.length - 1]; if (l && l['@ctype'] !== 'documentTitle' && typeof E.focusComponentById === 'function') E.focusComponentById(l.id); } catch (e) {}
+// 링크 카드는 꾸미기 원래 길(툴바) — 그 전에 에디터 커서를 맨 끝으로 (v21 · 사진은 꾸미기 pic 이 f.i 로)
+    if (p.k === 'card') end();
     return false;
   }
   const q0 = quotes(), l0 = lines(), pr = p.k === 'text' ? (p.lines[p.lines.length - 1] || '').slice(0, 20) : '', n0 = pr && cnt(pr), i0 = new Set(cs().map(x => x.id));
@@ -86,13 +108,21 @@ const g = async p => {
 // 못 넣은 큰 따옴표 소제목은 꾸미기 원래 길(포스트잇)로 가므로 원래 차례(R.want)도 포스트잇으로
 const f = async p => { const ok = await g(p); if (!ok && p.h) { p.h = 0; R.want = want(ps); } return ok; };
 // 제목: 빈 글(모형 제목·본문 모두 빈)에서만 · 넣은 뒤 모형·화면 모두 그 제목일 때만 true
+// v21: 사진 넣기 명령이 없는 에디터면 false — 누름 없는 길에서는 사진을 넣을 길이 없으므로 처음부터 예전 두 번 누름으로 (누름 없이 붙여넣는 사진은 자리를 믿을 수 없음)
+let T = 0;
 f.t = async t => {
   const dt = () => tz((D.querySelector('.se-documentTitle') || {}).textContent || '');
   try {
-    if (E.getDocumentTitle() || !E.isEmptyDocumentContent()) return false;
+    if (!IM.INSERT_IMAGES || !IM.INSERT_IMAGES_TYPE || E.getDocumentTitle() || !E.isEmptyDocumentContent()) return false;
     E.setDocumentTitle(t);
   } catch (e) { return false; }
-  return !!await wait(() => E.getDocumentTitle() === t && dt() === tz(t), 3000);
+  return !!(T = await wait(() => E.getDocumentTitle() === t && dt() === tz(t), 3000));
+};
+// v21: 에디터 커서를 제목 칸으로 (focusTitle — 누름 없이) → 꾸미기 titleMid 의 도구줄 '가운데'가 제목에 먹음 (진짜 SE ONE 2.21.0 모의 화면: 제목 부품 align center)
+f.f = () => { try { E.focusTitle(); return 1; } catch (e) { return 0; } };
+f.i = file => {
+  if (IM.INSERT_IMAGES && IM.INSERT_IMAGES_TYPE && end()) try { E.execCommand(IM.INSERT_IMAGES, {type: IM.INSERT_IMAGES_TYPE.FILE, data: [{file}]}); return 1; } catch (e) {}
+  return T ? 2 : 0;
 };
 return f;
 })()
