@@ -342,7 +342,7 @@ async def test_v5_price_card_basis_30d_history_vs_coupang_listed(
     cap_nohist = dealreel.build_reel_caption(by_pid["coupang:nohist"], source_credit="@creator2")
     assert "쿠팡 표시가 39,000원 → 지금 24,900원" in cap_nohist
     cap_hist = dealreel.build_reel_caption(by_pid["coupang:hist30"], source_credit="@creator1")
-    assert "평소가 29,000원 → 지금 19,900원" in cap_hist
+    assert "최근 30일 평균가 29,000원 → 지금 19,900원" in cap_hist   # 12/24 검수: 30일 기록에서 온 값은 평균이라 그렇게 적는다
 
 
 async def test_v5_dm_pause_status_line_and_ig_fetch_fail_and_video_only_candidates(

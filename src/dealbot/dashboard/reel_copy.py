@@ -4,6 +4,7 @@
 - 댓글 낱말: '링크' 대신 상품 낱말(한글 2~4자). 못 고르면 '링크'. DM 은 그 낱말과 '링크' 둘 다 받는다(ig_dm).
 - 개당 가격: 상품명에서 개수가 하나로 분명할 때만 (애매하면 안 씀 — 지어내지 않음).
 - 첫 문장(후크): 조사 틀에 확인된 사실(상품 낱말·가격·개수·30일 기록)만 채움. 써 본 척·'최저가' 없음.
+  낱말은 물건 낱말(선반) 먼저, 후크 틀은 낱말 종류(물건·장소·하는 일)에 맞게 (keyword_hook).
 - 캡션: 첫 줄 광고 고지 → 제목 → 가격·확인 시각 → 댓글 낱말 → 해시태그 5개까지.
 - 후보 순서 가점: 주방·정리 / 냉동·다시 사는 먹거리(개당 가격을 알 때) / 지금 계절 문제 / 계절 보습. 순서만 바꾸고 거르지 않는다.
 쓰지 않은 것: 올리는 시각 바꾸기(남의 계정 관찰뿐), '2만원 넘으면 뒤로'(조사 스스로 '추정'이라 적음), 직접 시연 찍기(주인이 못 함).
@@ -11,6 +12,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from datetime import datetime
 from typing import Any
@@ -18,7 +20,7 @@ from zoneinfo import ZoneInfo
 
 AD_LINE = "광고 · 제휴 링크로 수수료를 받습니다"
 PRICE_NOTE = "가격·재고는 변동될 수 있어요"
-BASIS_LABEL = "최근 30일 확인가"
+BASIS_LABEL = "최근 30일 평균가"   # 값이 우리 가격 기록의 30일 평균이라 '확인가'가 아니라 '평균가'로 적는다 (12/24 검수)
 DEFAULT_KEYWORD = "링크"
 KEYWORD_RE = re.compile(r"^[가-힣]{2,4}$")
 REEL_FORMATS = ("single", "list")
@@ -51,6 +53,25 @@ _LIST_KEYWORD = {"season": "겨울", "organize": "정리", "problem": "청소", 
 _BOOST = {"season": 8.0, "organize": 6.0, "kitchen": 6.0, "problem": 6.0, "beauty": 4.0}
 FOOD_UNIT_BOOST = 6.0   # 먹거리는 개당 가격을 알 때만 (조사 ③ '개당 가격')
 
+# 댓글 낱말·후크 고정 규칙 (12/24 검수 — '욕실 수납 선반' 이 '쿠팡에서 욕실 살 때'가 되던 것):
+# 물건 낱말(선반·휴지통)이 상품명에 있으면 그것을 먼저 쓰고, 장소(욕실)·하는 일(청소)·꾸밈(냉동) 낱말은 물건 낱말이 없을 때만 쓴다.
+# 후크는 낱말 종류에 맞는 틀로 — 물건: '○○ 살 때' · 장소: '○○에 둘 물건' · 하는 일·꾸밈: '○○ 용품 살 때'.
+_THING_RE = re.compile(
+    r"휴지통|쓰레기통|수납함|정리함|리빙박스|수납장|선반|행거|거치대|정리대|건조대|바구니|트레이|"
+    r"문풍지|핫팩|전기요|전기장판|전기매트|온수매트|난로|히터|온풍기|가습기|"
+    r"청소포|청소솔|청소기|매직블럭|세정제|"
+    r"만두|닭가슴살|볶음밥|돈까스|핫도그|치킨너겟|라면|즉석밥|햇반|생수|참치|두유|견과|커피믹스|"
+    r"수세미|도마|프라이팬|냄비|밀폐용기|반찬통|채반|텀블러|"
+    r"핸드크림|바디로션|립밤|수분\s*크림|로션"
+)
+_THING_ALIAS = {"쓰레기통": "휴지통"}
+PLACE_WORDS = frozenset({"욕실", "화장실", "주방", "부엌", "싱크대", "현관", "베란다", "거실", "침실", "안방", "책상", "차량", "사무실", "냉장고", "옷장"})
+# 하는 일·꾸밈 낱말 → 후크에 쓸 말 ('청소 살 때'가 아니라 '청소 용품 살 때')
+KEYWORD_PHRASE = {
+    "청소": "청소 용품", "정리": "정리 용품", "수납": "수납 용품", "거치": "거치 용품", "보습": "보습 제품",
+    "냉동": "냉동 식품", "외풍": "외풍 막는 용품", "결로": "결로 막는 용품", "겨울": "겨울 용품", "먹거리": "먹거리", "모음": "",
+}
+
 _UNIT_RE = re.compile(r"(?<![0-9.,])(\d{1,4})\s*(개입|개|팩|매|롤|입|봉지|봉|캔|병|포|장|박스|세트)(?![가-힣])")
 _MULTI_RE = re.compile(r"\d\s*[xX×*]\s*\d|\d\s*(?:개입|개|팩|매|롤|입|봉지|봉|캔|병|포|장|박스|세트)\s*[xX×*]")
 _UNIT_NORM = {"개입": "개", "입": "개", "봉지": "봉"}
@@ -64,6 +85,56 @@ def valid_keyword(raw: Any) -> str:
     if not KEYWORD_RE.fullmatch(kw) or kw in _BAD_KEYWORDS or _TOXIC_HINT.search(kw):
         return ""
     return kw
+
+
+def short_title(title: Any, max_chars: int) -> str:
+    """상품명을 낱말 사이에서 줄인다 — 잘렸으면 끝에 '…'. 낱말 중간에서 자르면 '스테이크 1' 처럼 숫자가 남아
+    뒤의 가격과 붙어 읽힌다 (12/24 검수: '스테이크 1 29,900원')."""
+    t = " ".join(str(title or "").split())
+    if len(t) <= max_chars:
+        return t
+    cut = t[:max_chars]
+    if t[max_chars] != " " and " " in cut:
+        cut = cut[: cut.rindex(" ")]
+    return cut.rstrip(" ,·-/") + "…"
+
+
+def thing_word(title: Any) -> str:
+    """상품명에 든 물건 낱말 — 여러 개면 뒤쪽 것(우리말은 물건 이름이 뒤에 온다: '욕실 무타공 코너 선반'). 없으면 빈 글."""
+    found = [valid_keyword(_THING_ALIAS.get(re.sub(r"\s+", "", m.group(0)), m.group(0))) for m in _THING_RE.finditer(str(title or ""))]
+    found = [w for w in found if w]
+    return found[-1] if found else ""
+
+
+def keyword_kind(kw: Any) -> str:
+    """낱말 종류 — 'place'(장소) · 'action'(하는 일·꾸밈 — KEYWORD_PHRASE) · 'thing'(물건 · 그 밖은 모두 물건으로 봄)."""
+    w = str(kw or "")
+    if w in PLACE_WORDS:
+        return "place"
+    if w in KEYWORD_PHRASE:
+        return "action"
+    return "thing"
+
+
+def keyword_hook(kw: Any, mall: Any) -> str:
+    """낱말 종류에 맞는 후크 한 줄 (사실만 — 써 본 척·가격 주장 없음). 못 만들면 빈 글."""
+    w, m = str(kw or "").strip(), str(mall or "").strip()
+    if not w or w == DEFAULT_KEYWORD or not m:
+        return ""
+    kind = keyword_kind(w)
+    if kind == "place":
+        return f"{w}에 둘 물건, {m} 가격부터 보세요"
+    if kind == "action":
+        phrase = KEYWORD_PHRASE.get(w) or ""
+        return f"{m}에서 {phrase} 살 때 이 조건부터 보세요" if phrase else ""
+    return f"{m}에서 {w} 살 때 이 조건부터 보세요"
+
+
+def list_deal_id(candidate_ids: Any) -> str:
+    """리스트 릴스의 쇼츠 서버 deal_id — 후보 3개의 id 를 정렬해 만든 고정 값.
+    같은 3개로 다시 누르면 같은 id 라서 쇼츠 서버가 이미 만든 파일을 그대로 돌려준다 (다시 받지 않음 — 유튜브 하루 몫을 안 씀)."""
+    ids = sorted(str(x) for x in (candidate_ids or []) if str(x))
+    return "list_" + hashlib.sha256("|".join(ids).encode("utf-8")).hexdigest()[:12]
 
 
 def _month(now: datetime | None, tz_name: str = "Asia/Seoul") -> int:
@@ -83,6 +154,8 @@ def classify(deal: dict[str, Any] | None, *, now: datetime | None = None) -> dic
         if not m:
             continue
         word = valid_keyword(kw if kw is not None else m.group(0))
+        if not problem and keyword_kind(word) != "thing":   # 장소·하는 일 낱말보다 물건 낱말 (문제 낱말 '외풍'·'결로'는 그대로)
+            word = thing_word(title) or word
         in_season = months is None or month in months
         return {"category": cat if in_season else "", "keyword": word, "problem": problem if in_season else "", "in_season": in_season}
     return {"category": "", "keyword": "", "problem": "", "in_season": True}
@@ -151,11 +224,9 @@ def hook_line(deal: dict[str, Any], *, keyword: str = "", now: datetime | None =
         return f"겨울마다 반복되는 {info['problem']}"
     if n and price > 0:
         return f"이건 할인율보다 {label}당 가격이 중요해요"
-    if has_basis(deal):
-        return f"평소 {int(deal['regular_price']):,}원이던 게 지금 {price:,}원이에요"
-    if kw and mall:
-        return f"{mall}에서 {kw} 살 때 이 조건부터 보세요"
-    return ""
+    if has_basis(deal):   # 값은 30일 평균 — '평소'·'확인가'라 하지 않고 평균이라고 적는다
+        return f"최근 30일 평균 {int(deal['regular_price']):,}원, 지금 {price:,}원이에요"
+    return keyword_hook(kw, mall)
 
 
 def rank_boost(deal: dict[str, Any] | None, *, now: datetime | None = None) -> float:
@@ -203,7 +274,7 @@ def build_caption(reel: dict[str, Any], *, tz_name: str = "Asia/Seoul", now: dat
         lines.append(str(reel.get("list_title") or "가격 확인한 3가지"))
         for i, p in enumerate(parts):
             d = p.get("deal") or {}
-            lines.append(f"{i + 1}. {str(d.get('title') or '')[:36].rstrip()} — {price_line(d)}")
+            lines.append(f"{i + 1}. {short_title(d.get('title'), 36)} — {price_line(d)}")
             c = str(p.get("source_credit") or "").strip()
             if c and c not in credits:
                 credits.append(c)

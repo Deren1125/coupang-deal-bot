@@ -221,18 +221,38 @@ def post_items(post: dict[str, Any]) -> list[dict[str, Any]]:
     return [it for it in (post.get("items") or []) if isinstance(it, dict) and str(it.get("link_url") or "").strip()]
 
 
-def build_reel_dm_text(post: dict[str, Any], *, sub_id: str = "insta_dm", tz_name: str = "Asia/Seoul") -> str:
+def _short_title(title: Any, max_chars: int) -> str:
+    """상품명을 낱말 사이에서 줄인다 (잘렸으면 '…') — 낱말 중간에서 잘린 숫자가 뒤 가격과 붙어 읽히지 않게."""
+    t = " ".join(str(title or "").split())
+    if len(t) <= max_chars:
+        return t
+    cut = t[:max_chars]
+    if t[max_chars] != " " and " " in cut:
+        cut = cut[: cut.rindex(" ")]
+    return cut.rstrip(" ,·-/") + "…"
+
+
+def build_reel_dm_text(
+    post: dict[str, Any], *, sub_id: str = "insta_dm", tz_name: str = "Asia/Seoul", sold_out_items: Any = (),
+) -> str:
     """12/24 릴스 DM — 첫 문장: '광고 · 제휴 링크예요. ○월 ○일 ○시 확인가 ○원입니다. 가격·재고는 변동될 수 있어요.'
-    리스트 릴스는 상품 3개 링크를 한 통에. '평소가'는 30일 가격 기록이 있을 때만(basis_ok). 끝 줄에 몰 고지 원문."""
+    리스트 릴스는 상품 3개 링크를 한 통에. 30일 평균가 말은 30일 가격 기록이 있을 때만(basis_ok). 끝 줄에 몰 고지 원문.
+    sold_out_items(리스트의 몇 번째 상품이 품절인지 · 0부터): 품절 상품은 링크 없이 '품절'로 적고 남은 링크만 보낸다."""
     checked = _check_label(post.get("price_checked_at"), tz_name)
     items = post_items(post)
     when = f"{checked} " if checked else ""
     if items:
-        head = f"광고 · 제휴 링크예요. {when}확인가 기준 {len(items)}가지입니다. 가격·재고는 변동될 수 있어요."
+        sold = {int(i) for i in (sold_out_items or ()) if isinstance(i, int) and 0 <= int(i) < len(items)}
+        left = len(items) - len(sold)
+        head = f"광고 · 제휴 링크예요. {when}확인가 기준 {left}가지입니다. 가격·재고는 변동될 수 있어요."
         body = []
         for i, it in enumerate(items):
+            name = _short_title(it.get("title"), 32)
+            if i in sold:   # 품절 상품은 링크를 보내지 않는다 (번호는 영상 속 순서 그대로)
+                body.append(f"{i + 1}. {name} — 품절이라 링크를 뺐어요")
+                continue
             link = append_insta_dm_subid(str(it.get("link_url") or "").strip(), sub_id=sub_id)
-            body.append(f"{i + 1}. {str(it.get('title') or '').strip()[:32].rstrip()} — {int(it.get('price') or 0):,}원\n👉 {link}")
+            body.append(f"{i + 1}. {name} — {int(it.get('price') or 0):,}원\n👉 {link}")
         mid = "\n".join(body)
     else:
         price = int(post.get("price") or 0)
@@ -241,7 +261,7 @@ def build_reel_dm_text(post: dict[str, Any], *, sub_id: str = "insta_dm", tz_nam
         link = append_insta_dm_subid(str(post.get("link_url") or "").strip(), sub_id=sub_id)
         mid = f"• {str(post.get('title') or '').strip()[:90]}"
         if post.get("basis_ok") and reg > price > 0:
-            mid += f"\n• 최근 30일 확인가 {reg:,}원보다 {reg - price:,}원 낮아요"
+            mid += f"\n• 최근 30일 평균가 {reg:,}원보다 {reg - price:,}원 낮아요"
         mid += f"\n👉 {link}"
     disc = str(post.get("disclosure") or "").strip()
     tail = f"\n\n{disc}" if disc else ""
@@ -254,11 +274,17 @@ def build_dm_text(
     template_idx: int = 0,
     sold_out: bool = False,
     sub_id: str = "insta_dm",
+    sold_out_items: Any = (),
 ) -> str:
     """첫 DM 문구 생성 (첫 줄 광고 고지 필수 · 6종 돌려 쓰기 · 품절 시 링크 없음 · 팔로우 강제 없음).
-    가격 확인 시각이 적힌 게시물(12/24 형식 릴스)은 build_reel_dm_text 한 가지 틀."""
-    if post.get("price_checked_at") and not sold_out and (str(post.get("link_url") or "").strip() or post_items(post)):
-        return build_reel_dm_text(post, sub_id=sub_id)
+    가격 확인 시각이 적힌 게시물(12/24 형식 릴스)은 build_reel_dm_text 한 가지 틀.
+    리스트 릴스: sold_out_items(품절인 상품 순번)만 빼고 남은 링크를 보낸다 — 모두 품절이면 품절 안내."""
+    items = post_items(post)
+    sold_idx = {int(i) for i in (sold_out_items or ()) if isinstance(i, int) and 0 <= int(i) < len(items)}
+    if items and len(sold_idx) >= len(items):
+        sold_out = True
+    if post.get("price_checked_at") and not sold_out and (str(post.get("link_url") or "").strip() or items):
+        return build_reel_dm_text(post, sub_id=sub_id, sold_out_items=sold_idx)
     disc = str(post.get("disclosure") or "").strip()
     mall = str(post.get("mall") or "제휴").strip()
     if not disc:
@@ -269,6 +295,12 @@ def build_dm_text(
     title = str(post.get("title") or "요청하신 특가 상품").strip()[:90]
     link_url = append_insta_dm_subid(str(post.get("link_url") or "").strip(), sub_id=sub_id)
 
+    if sold_out and items:   # 리스트 릴스 — 상품이 모두 품절
+        return (
+            f"{disc}\n\n"
+            f"요청하신 {len(items)}가지 딜은 아쉽게도 모두 품절되었거나 링크가 마감됐어요 😢\n"
+            "오늘 올라온 다른 특가는 @oneul_hot_deal 프로필 링크에서 확인해 보세요!"
+        )
     if sold_out or not link_url:
         return (
             f"{disc}\n\n"
@@ -740,6 +772,16 @@ class InstagramDmWorker:
         day = now.strftime("%Y-%m-%d")
         return sum(1 for x in logs if str(x.get("at") or "").startswith(day) and x.get("result") == "sent")
 
+    async def _is_sold_out(self, target: dict[str, Any]) -> bool:
+        """품절 확인 훅 한 번 — 훅이 없거나 오류면 품절 아님으로 본다 (모르면 링크를 보냄)."""
+        if self._soldout_check is None:
+            return False
+        try:
+            chk = self._soldout_check(target)
+            return bool(await chk if asyncio.iscoroutine(chk) else chk)
+        except Exception:  # noqa: BLE001
+            return False
+
     def _is_own_comment(self, comment: dict[str, Any], token: InstagramToken) -> bool:
         frm = comment.get("from") if isinstance(comment.get("from"), dict) else {}
         uid = str(frm.get("id") or "")
@@ -817,17 +859,22 @@ class InstagramDmWorker:
         if c_key in sent or (u_key and u_key in sent):
             return {"action": "skip", "reason": "duplicate"}
 
-        # 품절 체크 (선택적 훅)
+        # 품절 체크 (선택적 훅) — 리스트 릴스는 링크마다 따로 본다 (12/24 검수: 첫 상품만 보면 첫 상품이 품절일 때
+        # 남은 두 링크까지 안 나갔음). 품절 아닌 링크만 보내고, 모두 품절일 때만 품절 안내.
         sold_out = False
-        if self._soldout_check is not None:
-            try:
-                chk = self._soldout_check(post)
-                sold_out = bool(await chk if asyncio.iscoroutine(chk) else chk)
-            except Exception:  # noqa: BLE001
-                sold_out = False
+        sold_items: list[int] = []
+        list_items = post_items(post)
+        if self._soldout_check is not None and list_items:
+            for idx, it in enumerate(list_items):
+                probe = {**it, "topic_kind": post.get("topic_kind"), "media_id": media_id, "item_index": idx, "list_item": True}
+                if await self._is_sold_out(probe):
+                    sold_items.append(idx)
+            sold_out = len(sold_items) == len(list_items)
+        elif self._soldout_check is not None:
+            sold_out = await self._is_sold_out(post)
 
         tpl_idx = self._rng.randrange(len(DM_TEMPLATES))
-        dm_text = build_dm_text(post, template_idx=tpl_idx, sold_out=sold_out, sub_id=self.cfg.sub_id)
+        dm_text = build_dm_text(post, template_idx=tpl_idx, sold_out=sold_out, sub_id=self.cfg.sub_id, sold_out_items=sold_items)
 
         # DM 발송 간 짧은 무작위 간격
         if self.cfg.dm_delay_max_sec > 0:
@@ -903,7 +950,7 @@ class InstagramDmWorker:
             },
             now=cur,
         )
-        return {"action": "sent", "public_replied": public_replied, "sold_out": sold_out}
+        return {"action": "sent", "public_replied": public_replied, "sold_out": sold_out, "sold_out_items": sold_items}
 
     # ------------------------------------------------------------ 폴링 루프 1회 실행
     async def poll_once(self, *, now: datetime | None = None) -> dict[str, Any]:

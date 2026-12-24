@@ -468,7 +468,8 @@ def build_reel_caption(
 
     lines = [disc, ""]
     reg_src = str(deal.get("regular_price_source") or "").strip()
-    reg_label = "평소가" if (not reg_src or "평소가" in reg_src) else reg_src
+    # 30일 가격 기록에서 온 값은 평균이다 → '평소가' 대신 '최근 30일 평균가'로 적는다 (12/24 검수)
+    reg_label = reel_copy.BASIS_LABEL if "30일" in reg_src else ("평소가" if (not reg_src or "평소가" in reg_src) else reg_src)
     if pct >= 5 and reg > price:
         lines.append(f"🔥 {title}")
         lines.append(f"{reg_label} {reg:,}원 → 지금 {price:,}원 (-{pct}% · {mall})")
@@ -555,6 +556,19 @@ def parse_multipart_share(body_path: Path, content_type: str, out_video_path: Pa
     return fields, saved_video, orig_filename
 
 
+# 쇼츠 서버 답을 기다리는 시간. 리스트는 쇼츠 쪽 최악을 덮게 잡는다 (12/24 검수 — 480초는 모자랐음):
+# 유튜브 받기 (사이 쉼 최대 40초 + yt-dlp 120초) × 3 = 480 · ffmpeg 렌더 420 · 음성·검사·앞 렌더 기다림 여유 180 → 1080초.
+SHORTS_WAIT_SEC = 180.0
+SHORTS_LIST_WAIT_SEC = 1080.0
+LIST_TIMEOUT_NOTE = "쇼츠 서버가 아직 만드는 중이에요 — 몇 분 뒤 '리스트 릴스 만들기'를 다시 누르면 만들어 둔 것을 그대로 받아요 (영상을 다시 받지 않아요)"
+# 받기 실패가 그 영상 탓이 아닌 경우 (유튜브 하루 상한·막힘·쿠키) — 후보를 실패로 바꾸지 않는다 (다른 3개로 해도 똑같이 안 됨)
+_ACCOUNT_WIDE_FAIL = ("하루 상한", "받기 멈춤", "쿠키 없음", "쿠키 만료", "로그인 필요")
+
+
+class ShortsTimeout(RuntimeError):
+    """쇼츠 서버 답을 기다리다 시간이 넘음 (쇼츠 서버는 계속 만들고 있을 수 있다)."""
+
+
 def _default_call_shorts_api(
     shorts_base: str,
     token: str,
@@ -582,19 +596,32 @@ def _default_call_shorts_api(
         hdrs["Content-Type"] = "application/json; charset=utf-8"
 
     req = urllib.request.Request(url, data=body, headers=hdrs, method="POST")
+    is_list = payload.get("reel_format") == "list"
     try:
-        # 리스트 릴스는 영상 3개를 사이 쉼(20~40초)을 두고 받아서 오래 걸린다
-        with urllib.request.urlopen(req, timeout=480.0 if payload.get("reel_format") == "list" else 180.0) as resp:
+        with urllib.request.urlopen(req, timeout=SHORTS_LIST_WAIT_SEC if is_list else SHORTS_WAIT_SEC) as resp:
             raw = resp.read().decode("utf-8", errors="replace")
             return json.loads(raw) if raw else {"ok": False, "error": "빈 응답"}
     except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", errors="replace")[:300]
+        raw_err = exc.read(64 * 1024).decode("utf-8", errors="replace")
         try:
-            err_obj = json.loads(detail)
-            msg = str(err_obj.get("detail") or err_obj.get("error") or detail)
+            err_obj = json.loads(raw_err)
         except ValueError:
-            msg = detail or f"HTTP {exc.code}"
+            err_obj = None
+        # 영상 받기 실패(HTTP 422 · download_failed)는 본문을 그대로 돌려준다 — failed_item(리스트의 몇 번째 영상인지)·
+        # error(안내문)를 살려서 그 후보만 실패로 표시하게 (12/24 검수: 예외로 던지면 make_list 가 failed_item 을 못 봄)
+        if exc.code == 422 and isinstance(err_obj, dict) and (err_obj.get("download_failed") or "failed_item" in err_obj):
+            return {**err_obj, "ok": False, "http_status": 422}
+        if isinstance(err_obj, dict):
+            msg = str(err_obj.get("detail") or err_obj.get("error") or raw_err)[:300]
+        else:
+            msg = raw_err[:300] or f"HTTP {exc.code}"
         raise RuntimeError(f"쇼츠 서버 오류({exc.code}): {msg}") from exc
+    except TimeoutError as exc:
+        raise ShortsTimeout("쇼츠 서버가 아직 만드는 중이에요 (기다림 시간 넘김)") from exc
+    except urllib.error.URLError as exc:
+        if isinstance(exc.reason, TimeoutError):
+            raise ShortsTimeout("쇼츠 서버가 아직 만드는 중이에요 (기다림 시간 넘김)") from exc
+        raise RuntimeError(f"쇼츠 서버 연결 실패: {type(exc).__name__}") from exc
     except Exception as exc:  # noqa: BLE001
         raise RuntimeError(f"쇼츠 서버 연결 실패: {type(exc).__name__}") from exc
 
@@ -1421,18 +1448,34 @@ class DealReelDesk:
         if len(dm_probe) > reel_copy.DM_MAX_CHARS:
             return _fail(400, "list_dm_too_long", "링크 3개가 길어서 DM 한 통에 못 담아요 — 다른 상품으로 골라 주세요")
         payload = {**{k: v for k, v in items_payload[0].items() if k != "video_url"},
-                   "deal_id": "list_" + secrets.token_hex(4), "reel_format": "list", "comment_keyword": kw,
+                   # 고정 id (후보 3개 id 를 정렬해 만든 값) — 시간 초과 뒤 다시 눌러도 쇼츠 서버의 같은 파일에 걸린다
+                   "deal_id": reel_copy.list_deal_id([p["candidate_id"] for p in parts]), "reel_format": "list", "comment_keyword": kw,
                    "price_checked_at": oldest, "list_title": list_title, "items": items_payload, "force": False}
         try:
             res = await asyncio.to_thread(self.shorts_call_fn, _shorts_base_url(), _shorts_api_token(), payload, None)
+        except ShortsTimeout:
+            return _fail(504, "shorts_timeout", LIST_TIMEOUT_NOTE)
         except Exception as exc:  # noqa: BLE001
             return _fail(502, "shorts_failed", str(exc)[:240])
         if not isinstance(res, dict) or not res.get("ok"):
-            msg = str((res or {}).get("error") or (res or {}).get("detail") or "리스트 릴스 만들기에 실패했어요")[:200]
-            bad = (res or {}).get("failed_item") if isinstance(res, dict) else None
-            if isinstance(bad, int) and 0 <= bad < len(parts):  # 그 영상만 못 받음 → 그 후보만 실패로 (유튜브는 다시 받을 수 있음)
-                self._mark_candidate_status(parts[bad]["candidate_id"], "failed", msg[:120])
-            return _fail(422, "make_failed", msg)
+            res = res if isinstance(res, dict) else {}
+            # 주인에게는 안내문(error)을 보여 준다 — detail('yt-dlp exit 1' 같은 날것)은 화면에 싣지 않음
+            friendly = str(res.get("error") or "").strip()[:160]
+            raw_blob = f"{friendly} {res.get('detail') or ''}"
+            bad = res.get("failed_item")
+            if isinstance(bad, int) and not isinstance(bad, bool) and 0 <= bad < len(parts):
+                name = reel_copy.short_title(parts[bad]["deal"].get("title"), 20)
+                if res.get("account_wide") or any(k in raw_blob for k in _ACCOUNT_WIDE_FAIL):
+                    # 유튜브 하루 상한·막힘은 그 영상 탓이 아님 → 후보는 그대로 두고 까닭만 알림
+                    return _fail(422, "list_download_blocked", friendly or "지금은 유튜브 영상을 받을 수 없어요 — 나중에 다시 해 주세요")
+                # 그 영상만 못 받음 → 그 후보만 실패로 (다시 누르면 남은 후보에서 다른 3개를 고름)
+                self._mark_candidate_status(parts[bad]["candidate_id"], "failed", "리스트 릴스: 영상 받기 실패 — 다른 후보로 만들어요")
+                return _fail(
+                    422, "list_item_failed",
+                    f"{bad + 1}번째 상품({name}) 영상을 못 받았어요 — 그 후보만 실패로 두었어요. "
+                    "'리스트 릴스 만들기'를 다시 누르면 다른 후보로 만들어요",
+                )
+            return _fail(422, "make_failed", friendly or str(res.get("detail") or "리스트 릴스 만들기에 실패했어요")[:200])
         if str(res.get("reel_format") or "") != "list":
             return _fail(502, "list_unsupported", "쇼츠 서버가 아직 리스트 형식을 몰라요 — 쇼츠 서버 업데이트 뒤에 만들 수 있어요")
 
@@ -2287,8 +2330,9 @@ class DealReelDesk:
                 self._list_job = {"state": "done", "at": done_iso, "reel_id": str(res.get("reel_id") or ""),
                                   "text": "리스트 릴스가 미리보기에 떴어요 — 확인하고 '발행'을 눌러 주세요"}
             else:
-                self._list_job = {"state": "failed", "at": done_iso, "code": str(res.get("code") or "failed"),
-                                  "text": "리스트 릴스를 못 만들었어요: " + str(res.get("text") or "")[:200]}
+                code = str(res.get("code") or "failed")
+                head = "" if code == "shorts_timeout" else "리스트 릴스를 못 만들었어요: "   # 시간 초과는 '아직 만드는 중' 안내 그대로
+                self._list_job = {"state": "failed", "at": done_iso, "code": code, "text": head + str(res.get("text") or "")[:200]}
 
         self._list_task = asyncio.create_task(_run())
         return _jresp(202, {"ok": True, "status": "running", "candidate_ids": ids, "text": self._list_job["text"]})

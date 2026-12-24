@@ -100,7 +100,7 @@ def test_unit_count_only_when_unambiguous() -> None:
 def test_keyword_is_short_product_word_or_falls_back_to_link() -> None:
     assert reel_copy.pick_keyword({"title": "문틈 외풍 차단 문풍지 5m 2개"}) == "외풍"
     assert reel_copy.pick_keyword({"title": "페달 휴지통 20L"}) == "휴지통"
-    assert reel_copy.pick_keyword({"title": "냉동 닭가슴살 스테이크 100g 30팩"}) == "냉동"
+    assert reel_copy.pick_keyword({"title": "냉동 닭가슴살 스테이크 100g 30팩"}) == "닭가슴살"   # 꾸밈말(냉동)보다 물건 낱말
     assert reel_copy.pick_keyword({"title": "ABC Mini Projector X200"}, hint="미니 빔프로젝터") == "링크"   # 5자 넘는 낱말은 안 씀
     assert reel_copy.pick_keyword({"title": "ABC X200"}, hint="무선 청소기") == "청소기"
     assert reel_copy.pick_keyword({"title": "페달 휴지통 20L"}, override="쓰레기") == "쓰레기"
@@ -118,7 +118,7 @@ def test_hook_uses_verified_facts_only() -> None:
     assert reel_copy.hook_line({"title": "냉동 만두 30팩", "price": 29900, "mall": "쿠팡"}) == "이건 할인율보다 팩당 가격이 중요해요"
     rec = {"title": "페달 휴지통 20L", "price": 15000, "regular_price": 20000, "regular_price_source": "최근 30일 평소가",
            "price_history_count": 4, "mall": "쿠팡"}
-    assert reel_copy.hook_line(rec) == "평소 20,000원이던 게 지금 15,000원이에요"
+    assert reel_copy.hook_line(rec) == "최근 30일 평균 20,000원, 지금 15,000원이에요"
     norec = {**rec, "regular_price_source": "쿠팡 표시가", "price_history_count": 0}
     assert reel_copy.hook_line(norec) == "쿠팡에서 휴지통 살 때 이 조건부터 보세요"                # 기록 없으면 '평소' 말 없음
     assert reel_copy.hook_line({"title": "ABC X200", "price": 1000, "mall": "쿠팡"}) == ""
@@ -148,13 +148,13 @@ def test_caption_template_first_line_disclosure_and_five_hashtags() -> None:
     assert lines[0] == "광고 · 제휴 링크로 수수료를 받습니다"
     assert lines[1] == "문틈 외풍 차단 문풍지 5m 2개, 이 가격이면 확인할 만해요"
     assert lines[2] == "지금 9,900원, 개당 4,950원 · 12월 24일 14시 확인"
-    assert "최근 30일 확인가 13,000원보다 3,100원 낮아요" in cap
+    assert "최근 30일 평균가 13,000원보다 3,100원 낮아요" in cap
     assert "댓글에 '외풍' 남기면 링크 보내드릴게요" in cap and "가격·재고는 변동될 수 있어요" in cap
     assert "영상: @ch1" in cap and "쿠팡 파트너스" in cap
     assert 1 <= cap.count("#") <= 5 and "최저가" not in cap and "평소가" not in cap
     # 가격 기록이 없으면 평소가·'확인할 만해요' 없이 지금 가격만
     cap2 = dealreel.build_reel_caption(deal, reel={**reel, "deal": {**deal, "regular_price_source": "쿠팡 표시가", "price_history_count": 0}})
-    assert "확인가 13,000원" not in cap2 and "확인할 만해요" not in cap2 and "13,000" not in cap2
+    assert "평균가 13,000원" not in cap2 and "확인할 만해요" not in cap2 and "13,000" not in cap2
     assert cap2.splitlines()[1] == "문틈 외풍 차단 문풍지 5m 2개"
 
 
@@ -164,7 +164,7 @@ def test_dm_first_sentence_has_check_time_and_price() -> None:
     txt = ig_dm.build_dm_text(post, template_idx=3)
     assert txt.splitlines()[0] == "광고 · 제휴 링크예요. 12월 24일 14시 확인가 9,900원입니다. 가격·재고는 변동될 수 있어요."
     assert "subId=insta_dm" in txt and "평소" not in txt and "13,000" not in txt       # basis_ok 가 없으면 평소가 말 없음
-    assert "최근 30일 확인가 13,000원보다 3,100원 낮아요" in ig_dm.build_dm_text({**post, "basis_ok": True})
+    assert "최근 30일 평균가 13,000원보다 3,100원 낮아요" in ig_dm.build_dm_text({**post, "basis_ok": True})
     items = [{"title": f"상품{i}", "price": 1000 * i, "link_url": f"https://link.coupang.com/a/bMuse{i}"} for i in (1, 2, 3)]
     lst = ig_dm.build_dm_text({**post, "items": items})
     assert lst.splitlines()[0] == "광고 · 제휴 링크예요. 12월 24일 14시 확인가 기준 3가지입니다. 가격·재고는 변동될 수 있어요."

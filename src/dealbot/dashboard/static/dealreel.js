@@ -606,7 +606,7 @@ function renderPreviewCard(r) {
       // 형식 릴스는 30일 가격 기록이 있을 때만 평소가를 그린다 (없으면 지금 가격만)
       r.reel_format
         ? el('span', {text: (String(deal.regular_price_source || '').includes('30일') && deal.regular_price > deal.price)
-            ? `최근 30일 확인가 ${fmtWon(deal.regular_price)} · ${fmtWon(deal.regular_price - deal.price)} 낮음` : '평소가 표시 없음 (가격 기록 없음)'})
+            ? `최근 30일 평균가 ${fmtWon(deal.regular_price)} · ${fmtWon(deal.regular_price - deal.price)} 낮음` : '평소가 표시 없음 (가격 기록 없음)'})
         : el('span', {text: `${deal.regular_price_source || '평소가'} ${fmtWon(deal.regular_price)}${deal.discount_pct ? ` · -${deal.discount_pct}%` : ''}`}),
       el('span', {class: 'dr-meta', text: `${bgTxt} · 영상: ${r.source_credit || ''}${r.duration_sec ? ` · ${r.duration_sec}초` : ''}`})),
     el('div', {class: 'dr-lbl'}, '캡션', el('div', {class: 'dr-cap', text: r.caption || ''})),
