@@ -100,7 +100,7 @@ _URL_IN_TEXT_RE = re.compile(r"(https?://|www\.|[a-z0-9-]+\.(?:com|net|kr|co\.kr
 DM_TEMPLATES: tuple[str, ...] = (
     "{disclosure}\n\n요청하신 상품 링크 보내드려요 👇\n• {title}\n• {price_line}\n👉 {link_url}\n\n※ 가격은 실시간으로 바뀔 수 있어요.\n더 빠른 특가 소식은 @oneul_hot_deal 팔로우로 받아보세요 :)",
     "{disclosure}\n\n댓글 남겨주셔서 감사해요! 확인하신 딜 링크예요 😊\n• {title}\n• {price_line}\n👉 {link_url}\n\n※ 재고·가격은 수시로 변동될 수 있어요.\n매일 올라오는 꿀딜은 @oneul_hot_deal 팔로우로 놓치지 마세요!",
-    "{disclosure}\n\n찾으시던 특가 링크 바로 챙겨드렸어요 💌\n• {title}\n• {price_line}\n👉 {link_url}\n\n※ 판매처 사정에 따라 가격이 바뀔 수 있어요.\n오늘의 최저가 알림은 @oneul_hot_deal 팔로우로 받아보세요 :)",
+    "{disclosure}\n\n찾으시던 특가 링크 바로 챙겨드렸어요 💌\n• {title}\n• {price_line}\n👉 {link_url}\n\n※ 판매처 사정에 따라 가격이 바뀔 수 있어요.\n오늘의 특가 알림은 @oneul_hot_deal 팔로우로 받아보세요 :)",
     "{disclosure}\n\n기다리신 구매 링크 여기 있어요 ✨\n• {title}\n• {price_line}\n👉 {link_url}\n\n※ 실시간 가격 변동이 있을 수 있어요.\n놓치기 아까운 핫딜은 @oneul_hot_deal 팔로우해 두시면 편해요!",
     "{disclosure}\n\n방금 보신 핫딜 링크 전달드려요 🙌\n• {title}\n• {price_line}\n👉 {link_url}\n\n※ 품절 시 가격이 오를 수 있으니 먼저 확인해 보세요.\n실속 특가 정보는 @oneul_hot_deal 팔로우로 이어서 받아보세요 :)",
     "{disclosure}\n\n요청하신 딜 정보와 링크 함께 보내드려요 🛍️\n• {title}\n• {price_line}\n👉 {link_url}\n\n※ 가격은 실시간 기준으로 달라질 수 있어요.\n매일 엄선된 딜은 @oneul_hot_deal 팔로우로 확인해 보세요!",
@@ -204,6 +204,50 @@ def _format_price_line(post: dict[str, Any]) -> str:
     return f"특가 진행 중{mall_tag}"
 
 
+def _check_label(iso: Any, tz_name: str = "Asia/Seoul") -> str:
+    """'12월 24일 14시' — 못 읽으면 빈 글."""
+    dt = from_iso(str(iso or "").strip()) if iso else None
+    if dt is None:
+        return ""
+    try:
+        dt = dt.astimezone(ZoneInfo(tz_name))
+    except Exception:  # noqa: BLE001
+        dt = dt.astimezone(ZoneInfo("Asia/Seoul"))
+    return f"{dt.month}월 {dt.day}일 {dt.hour}시"
+
+
+def post_items(post: dict[str, Any]) -> list[dict[str, Any]]:
+    """리스트 릴스(상품 3개)의 상품 목록 — 한 상품 릴스면 빈 목록."""
+    return [it for it in (post.get("items") or []) if isinstance(it, dict) and str(it.get("link_url") or "").strip()]
+
+
+def build_reel_dm_text(post: dict[str, Any], *, sub_id: str = "insta_dm", tz_name: str = "Asia/Seoul") -> str:
+    """12/24 릴스 DM — 첫 문장: '광고 · 제휴 링크예요. ○월 ○일 ○시 확인가 ○원입니다. 가격·재고는 변동될 수 있어요.'
+    리스트 릴스는 상품 3개 링크를 한 통에. '평소가'는 30일 가격 기록이 있을 때만(basis_ok). 끝 줄에 몰 고지 원문."""
+    checked = _check_label(post.get("price_checked_at"), tz_name)
+    items = post_items(post)
+    when = f"{checked} " if checked else ""
+    if items:
+        head = f"광고 · 제휴 링크예요. {when}확인가 기준 {len(items)}가지입니다. 가격·재고는 변동될 수 있어요."
+        body = []
+        for i, it in enumerate(items):
+            link = append_insta_dm_subid(str(it.get("link_url") or "").strip(), sub_id=sub_id)
+            body.append(f"{i + 1}. {str(it.get('title') or '').strip()[:32].rstrip()} — {int(it.get('price') or 0):,}원\n👉 {link}")
+        mid = "\n".join(body)
+    else:
+        price = int(post.get("price") or 0)
+        reg = int(post.get("regular_price") or 0)
+        head = f"광고 · 제휴 링크예요. {when}확인가 {price:,}원입니다. 가격·재고는 변동될 수 있어요."
+        link = append_insta_dm_subid(str(post.get("link_url") or "").strip(), sub_id=sub_id)
+        mid = f"• {str(post.get('title') or '').strip()[:90]}"
+        if post.get("basis_ok") and reg > price > 0:
+            mid += f"\n• 최근 30일 확인가 {reg:,}원보다 {reg - price:,}원 낮아요"
+        mid += f"\n👉 {link}"
+    disc = str(post.get("disclosure") or "").strip()
+    tail = f"\n\n{disc}" if disc else ""
+    return f"{head}\n\n{mid}{tail}"
+
+
 def build_dm_text(
     post: dict[str, Any],
     *,
@@ -211,7 +255,10 @@ def build_dm_text(
     sold_out: bool = False,
     sub_id: str = "insta_dm",
 ) -> str:
-    """첫 DM 문구 생성 (첫 줄 광고 고지 필수 · 6종 돌려 쓰기 · 품절 시 링크 없음 · 팔로우 강제 없음)."""
+    """첫 DM 문구 생성 (첫 줄 광고 고지 필수 · 6종 돌려 쓰기 · 품절 시 링크 없음 · 팔로우 강제 없음).
+    가격 확인 시각이 적힌 게시물(12/24 형식 릴스)은 build_reel_dm_text 한 가지 틀."""
+    if post.get("price_checked_at") and not sold_out and (str(post.get("link_url") or "").strip() or post_items(post)):
+        return build_reel_dm_text(post, sub_id=sub_id)
     disc = str(post.get("disclosure") or "").strip()
     mall = str(post.get("mall") or "제휴").strip()
     if not disc:
@@ -350,6 +397,9 @@ def register_dm_post(
     reel_id: str = "",
     deal_id: str = "",
     topic_kind: str = "hotdeal",
+    price_checked_at: str = "",
+    basis_ok: bool = False,
+    items: list[dict[str, Any]] | None = None,
     enabled: bool = True,
     enabled_at: str | None = None,
     expires_at: str | None = None,
@@ -363,6 +413,23 @@ def register_dm_post(
     ok_ref, ref_info = check_owner_referral(link_url, shop=shop, mall=mall, topic_kind=topic_kind)
     if not ok_ref:
         raise ValueError(f"DM 등록 차단: {ref_info}")
+    # 리스트 릴스: 상품마다 주인 레퍼럴 확인 — 하나라도 없으면 등록 안 함
+    clean_items: list[dict[str, Any]] = []
+    for it in items or []:
+        if not isinstance(it, dict):
+            continue
+        ok_it, info_it = check_owner_referral(
+            it.get("link_url"), shop=str(it.get("shop") or ""), mall=str(it.get("mall") or ""), topic_kind=topic_kind
+        )
+        if not ok_it:
+            raise ValueError(f"DM 등록 차단: {info_it}")
+        clean_items.append({
+            "title": " ".join(str(it.get("title") or "").split())[:100],
+            "price": int(it.get("price") or 0),
+            "mall": str(it.get("mall") or "").strip()[:30],
+            "shop": str(it.get("shop") or "").strip()[:30],
+            "link_url": str(it.get("link_url") or "").strip()[:500],
+        })
     now = utcnow()
     en_at = str(enabled_at or to_iso(now))
     ex_at = str(expires_at or to_iso(now + timedelta(days=max(1, int(expire_days)))))
@@ -385,6 +452,11 @@ def register_dm_post(
         "enabled_at": en_at,
         "expires_at": ex_at,
     }
+    if price_checked_at:   # 12/24 형식 릴스 — DM 첫 문장에 확인 시각·가격
+        entry["price_checked_at"] = str(price_checked_at)[:40]
+        entry["basis_ok"] = bool(basis_ok)
+    if clean_items:
+        entry["items"] = clean_items
     posts = _load_json_kv(db, IG_DM_POSTS_KEY, {})
     posts[mid] = entry
     if len(posts) > MAX_POSTS:
@@ -720,6 +792,13 @@ class InstagramDmWorker:
         )
         if not ok_ref:
             return {"action": "skip", "reason": "no_referral"}
+        for it in post_items(post):   # 리스트 릴스: 세 링크 모두 주인 레퍼럴이어야 보냄
+            ok_it, _r = check_owner_referral(
+                it.get("link_url"), shop=str(it.get("shop") or ""), mall=str(it.get("mall") or ""),
+                topic_kind=str(post.get("topic_kind") or "hotdeal"),
+            )
+            if not ok_it:
+                return {"action": "skip", "reason": "no_referral"}
 
         # 악플·혐오·스팸 거르개 (DM·공개답글 모두 차단)
         if is_toxic_comment(text):

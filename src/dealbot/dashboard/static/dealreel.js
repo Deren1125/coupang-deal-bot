@@ -6,6 +6,8 @@
    - 12/23 주인 결정: 받기·편집 뒤 미리보기(영상·캡션·가격 카드) → '발행'을 눌러야 올라감 · '버리기'
      · 신고 릴스는 인스타에서도 지우기(안 되면 빨간 알림 + 게시물 바로 가기) · 인스타 공개 릴스 후보(출처 표시)
      · 한 번 실패한 유튜브 후보도 '서버로 다시 받기' (인스타 받기 실패만 '폰에서 저장')
+   - 12/24 주인 결정: 두 형식(한 상품 15~25초 · 3가지 리스트 40~60초) · 오늘 계획 한 줄 · '리스트 릴스 만들기'(뒤에서 돎)
+     · 미리보기에 형식·댓글 낱말·가격 확인 시각 (가격 띠 첫 3초·광고 고지 시작·끝은 쇼츠 서버가 그림)
    - 글은 textContent 로만 · 바깥 주소 없음 · 입력 16px 이상(iOS 확대 방지). */
 'use strict';
 (() => {
@@ -70,6 +72,7 @@ let videoUrl = '';
 let sourceCredit = '';
 let highlightsText = '';
 let uploading = false, making = false, finding = false, autoRunning = false, publishingId = '', candBusyId = '', discardingId = '';
+let listStarting = false, listTimer = null;
 
 function el(t, a, ...kids) {
   const e = D.createElement(t);
@@ -177,6 +180,25 @@ async function load() {
     }
   } catch (e) { /* 다음 새로고침 때 다시 */ }
   busy = false;
+  // 리스트 릴스를 뒤에서 만드는 동안만 12초마다 다시 읽는다 (끝나면 미리보기에 뜸)
+  if (listTimer) { clearTimeout(listTimer); listTimer = null; }
+  if (data && data.list_job && data.list_job.state === 'running' && box && box.isConnected) listTimer = setTimeout(load, 12000);
+  draw();
+}
+
+async function makeList() {
+  const plan = (data && data.format_plan) || {};
+  if (listStarting || !plan.list_ready) return;
+  listStarting = true;
+  draw();
+  try {
+    const {d} = await postJson('list_make', {candidate_ids: plan.candidate_ids || []});
+    toast(d.text || '리스트 릴스를 만들지 못했어요');
+    await load();
+  } catch (e) {
+    toast('인터넷 연결을 확인해 주세요');
+  }
+  listStarting = false;
   draw();
 }
 
@@ -563,17 +585,29 @@ function renderPreviewCard(r) {
   const isDis = discardingId === r.id;
   const probs = Array.isArray(r.qc_problems) ? r.qc_problems : [];
   const src = (r.preview_url && String(r.preview_url).startsWith('/')) ? String(r.preview_url) : '';
+  const isList = r.reel_format === 'list';
+  const items = isList && Array.isArray(r.items) ? r.items : [];
+  const fmtTxt = isList ? '3가지 리스트 (40~60초)' : (r.reel_format === 'single' ? '한 상품 (15~25초)' : '옛 틀');
+  const kwTxt = `댓글 낱말 '${r.comment_keyword || '링크'}'${(r.comment_keyword && r.comment_keyword !== '링크') ? " (‘링크’도 받음)" : ''}`;
+  const age = Number(r.price_check_age_h || 0);
   const bgTxt = r.card_bg_applied === true ? '상품 사진 배경(흐리게·어둡게)'
     : (r.card_bg_requested ? '상품 사진 배경 부탁함 (영상에서 확인)' : '단색 배경');
   return el('div', {class: 'dr-pv', 'data-rid': r.id, 'data-status': r.status},
     el('div', {class: 'dr-row'},
       el('span', {class: 'dr-bdg wait', text: '미리보기 · 아직 안 올림'}),
-      el('strong', {text: deal.title || r.id})),
+      el('strong', {text: (isList && r.list_title) || deal.title || r.id})),
+    el('div', {class: 'dr-meta dr-fmt', text: `${fmtTxt} · ${kwTxt}`}),
+    age >= 24 ? el('div', {class: 'dr-warn dr-age', text: `가격을 본 지 ${age}시간 됐어요 — 지금 가격이 같은지 보고 발행해 주세요 (영상·캡션에 확인 시각이 적혀 있어요)`}) : null,
+    items.length ? el('div', {class: 'dr-meta', text: items.map((p, i) => `${i + 1}. ${(p.deal || {}).title || ''} ${fmtWon((p.deal || {}).price)} (영상: ${p.source_credit || ''})`).join(' / ')}) : null,
     src ? el('video', {src, controls: true, playsinline: true, preload: 'metadata'}) : el('div', {class: 'dr-meta', text: '영상 미리보기를 불러올 수 없어요'}),
     el('div', {class: 'dr-pc'},
       el('span', {class: 'dr-meta', text: `가격 카드 · ${deal.mall || ''}`}),
       el('b', {text: r.rendered_price || fmtWon(deal.price)}),
-      el('span', {text: `${deal.regular_price_source || '평소가'} ${fmtWon(deal.regular_price)}${deal.discount_pct ? ` · -${deal.discount_pct}%` : ''}`}),
+      // 형식 릴스는 30일 가격 기록이 있을 때만 평소가를 그린다 (없으면 지금 가격만)
+      r.reel_format
+        ? el('span', {text: (String(deal.regular_price_source || '').includes('30일') && deal.regular_price > deal.price)
+            ? `최근 30일 확인가 ${fmtWon(deal.regular_price)} · ${fmtWon(deal.regular_price - deal.price)} 낮음` : '평소가 표시 없음 (가격 기록 없음)'})
+        : el('span', {text: `${deal.regular_price_source || '평소가'} ${fmtWon(deal.regular_price)}${deal.discount_pct ? ` · -${deal.discount_pct}%` : ''}`}),
       el('span', {class: 'dr-meta', text: `${bgTxt} · 영상: ${r.source_credit || ''}${r.duration_sec ? ` · ${r.duration_sec}초` : ''}`})),
     el('div', {class: 'dr-lbl'}, '캡션', el('div', {class: 'dr-cap', text: r.caption || ''})),
     probs.length
@@ -615,8 +649,8 @@ function renderReelCard(r) {
   const creditTxt = r.source_credit ? `영상: ${r.source_credit}` : '';
   return el('div', {class: 'dr-item'},
     el('div', {class: 'dr-row'},
-      el('strong', {text: deal.title || r.id}),
-      el('span', {class: 'dr-meta', text: `[${stTxt} · ${trackTxt}]`})),
+      el('strong', {text: (r.reel_format === 'list' && r.list_title) || deal.title || r.id}),
+      el('span', {class: 'dr-meta', text: `[${stTxt} · ${r.track === 'list' ? '3가지 리스트' : trackTxt}${r.comment_keyword && r.comment_keyword !== '링크' ? ` · 댓글 '${r.comment_keyword}'` : ''}]`})),
     el('div', {class: 'dr-meta', text: `${deal.mall || ''} · ${fmtWon(deal.price)}${deal.discount_pct ? ` (-${deal.discount_pct}%)` : ''} · ${creditTxt}${r.duration_sec ? ` · ${r.duration_sec}초` : ''}`}),
     r.report_reason ? el('div', {class: 'dr-warn', text: `사유: ${r.report_reason}`}) : null,
     el('div', {class: 'dr-row'},
@@ -653,6 +687,14 @@ function draw() {
   const cap = (data && data.daily_cap) || null;
   const capTxt = cap ? `오늘 올린 릴스 ${cap.used}/${cap.cap}편${cap.used >= cap.cap ? ' — 오늘은 더 올릴 수 없어요 (하루 최대 ' + cap.cap + '편)' : ''}` : '';
   const waitCnt = Math.max(Number(counts.waiting || 0), waitingCands.length);
+  const plan = (data && data.format_plan) || null;
+  const listJob = (data && data.list_job) || {};
+  const listRunning = listJob.state === 'running';
+  const planEl = plan ? el('div', {class: 'dr-row dr-plan'},
+    el('span', {class: 'dr-meta', text: String(plan.text || '')}),
+    (plan.list_ready || listRunning) ? el('button', {class: 'dr-btn', type: 'button', disabled: listStarting || listRunning || !plan.list_ready, onclick: makeList},
+      (listStarting || listRunning) ? '리스트 만드는 중…' : '리스트 릴스 만들기 (3개)') : null) : null;
+  const listJobEl = listJob.text ? el('div', {class: (listJob.state === 'failed' ? 'dr-warn' : 'dr-ok') + ' dr-listjob', text: String(listJob.text)}) : null;
 
   const hd = el('div', {class: 'dr-hd'},
     el('h2', {text: '릴스 후보 · 자동 발행 (@oneul_hot_deal)'}),
@@ -761,6 +803,8 @@ function draw() {
       // 12/23: 오늘 인스타 받기가 한 번 막힘 → 내일까지 인스타 영상은 서버로 안 받음 (서버 글 그대로 한 줄)
       (data && data.ig_day_stop && data.ig_day_stop.on) ? el('div', {class: 'dr-warn dr-igstop', text: String(data.ig_day_stop.text || '')}) : null,
       previews.map(renderPreviewCard),
+      planEl,
+      listJobEl,
       candBar,
       lastFindTxt ? el('div', {class: 'dr-meta dr-find-res', text: lastFindTxt}) : null,
       directPane,

@@ -491,6 +491,14 @@ def score_candidate(
     return round(min(100.0, max(0.0, view_pts + eng_pts + fresh_pts + viral_pts + region_pts + title_pts)), 1)
 
 
+def rank_score(cand: dict[str, Any]) -> float:
+    """후보를 줄 세우는 점수 = 바이럴 점수 + 갈래 가점(주인 12/24 — 주방·정리 · 개당 가격을 아는 먹거리 · 지금 철 문제 · 철 보습).
+    순서만 바꾼다 (거르지 않음 · 저장된 score 는 그대로)."""
+    from dealbot.dashboard import reel_copy
+
+    return float(cand.get("score") or 0) + reel_copy.rank_boost(cand.get("deal") if isinstance(cand.get("deal"), dict) else {})
+
+
 def _is_vague_keyword(kw: str) -> bool:
     s = re.sub(r"\s+", " ", str(kw or "")).strip()
     if not s:
@@ -1334,6 +1342,7 @@ async def match_product_and_referral(
                 "link_id": str(getattr(p, "product_id", "") or "")[:40],
                 "link_url": ref_url,
                 "referral_provider": "coupang",
+                "price_checked_at": datetime.now(UTC).isoformat(timespec="seconds"),  # 쿠팡 검색에서 이 가격을 본 때
             }
             return (deal_obj, "") if return_detail else deal_obj
 
@@ -1477,6 +1486,8 @@ def pre_publish_qc(
     reported_sources: dict[str, Any] | None = None,
     source_channel_id: str = "",
     source_url: str = "",
+    max_duration_sec: float | None = None,
+    min_duration_sec: float | None = None,
 ) -> tuple[bool, list[str]]:
     """발행 전 7항목 자동 검사 — 하나라도 틀리면 (False, problems) 로 발행을 막는다."""
     from dealbot.dashboard.dealreel import credit_key, reported_hit
@@ -1532,8 +1543,11 @@ def pre_publish_qc(
     if (w or h) and min(w, h) < MIN_VIDEO_HEIGHT:
         problems.append(f"화질 미달({w}x{h} < 720p)")
     dur = float(duration_sec or probe.get("duration_sec") or res.get("duration_sec") or 0.0)
-    if dur < MIN_DURATION_SEC or dur > MAX_DURATION_SEC:
-        problems.append(f"영상 길이 벗어남({dur:.1f}초, 기준 {int(MIN_DURATION_SEC)}~{int(MAX_DURATION_SEC)}초)")
+    # 12/24 형식 릴스는 형식마다 길이가 다르다 (single 15~25초 · list 40~60초) — 안 주면 옛 기준 7~30초
+    dur_lo = float(min_duration_sec) if min_duration_sec else MIN_DURATION_SEC
+    dur_hi = float(max_duration_sec) if max_duration_sec else MAX_DURATION_SEC
+    if dur < dur_lo or dur > dur_hi:
+        problems.append(f"영상 길이 벗어남({dur:.1f}초, 기준 {int(round(dur_lo))}~{int(round(dur_hi))}초)")
     if qc and qc.get("ok") is False:
         qerrs = qc.get("problems") or qc.get("errors") or ["쇼츠 QC 불합격"]
         problems.append("쇼츠 QC 실패: " + "; ".join(str(e) for e in qerrs[:3]))
@@ -2073,7 +2087,7 @@ async def refresh_candidates(
 
     merged = added + kept_existing + still_waiting
     _status_ord = {"pending": 0, "waiting": 1, "failed": 2}
-    merged.sort(key=lambda c: (_status_ord.get(str(c.get("status") or ""), 3), -float(c.get("score") or 0)))
+    merged.sort(key=lambda c: (_status_ord.get(str(c.get("status") or ""), 3), -rank_score(c)))
     save_candidates(bot.db, merged)
 
     reason_summary = format_drop_reasons(drop_reasons)
@@ -2383,7 +2397,7 @@ async def refresh_instagram_candidates(
     if added:
         merged = load_candidates(bot.db) + added
         _status_ord = {"pending": 0, "waiting": 1, "failed": 2}
-        merged.sort(key=lambda c: (_status_ord.get(str(c.get("status") or ""), 3), -float(c.get("score") or 0)))
+        merged.sort(key=lambda c: (_status_ord.get(str(c.get("status") or ""), 3), -rank_score(c)))
         save_candidates(bot.db, merged)
     return {"ok": True, "ig_added": len(added), "ig_searched": searched, "ig_dropped_reported": dropped_reported}
 

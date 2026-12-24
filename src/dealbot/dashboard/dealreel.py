@@ -43,6 +43,15 @@
   - 신고 처리 순서: 상태 저장 → DM 끔 → 출처 영구 제외 → 같은 출처 후보·미리보기 버림 → 인스타 지우기 (지우기가 실패해도 앞의 것은 끝나 있음).
     같은 출처로 올린 다른 릴스는 알림(reel_takedown · 급함 · 게시물 링크)에 적는다.
   - 발행은 하루 DAILY_PUBLISH_CAP(2)편까지, 24시간 넘었거나 가격이 바뀐 미리보기는 발행 안 됨.
+
+주인 결정(12/24 — Muse 쇼핑 릴스 조사는 참고만, 논리가 서는 것만 · 규칙은 reel_copy.py):
+  - 두 형식: single(15~25초 · 상품 1개) · list(40~60초 · 상품 딱 3개 · 유튜브 후보만). 하루 계획 = 리스트에 쓸 후보가 3개 모이면
+    single 1 + list 1, 아니면 single 2 (list 는 하루 1편까지 — 발행 때 코드로 막음). 하루 2편·미리보기 뒤 발행은 그대로.
+  - 가격 띠를 첫 3초 안에(쇼츠 서버) · 광고 고지는 영상 시작·끝 + 캡션 첫 줄 '광고 · 제휴 링크로 수수료를 받습니다'.
+  - 댓글 낱말을 릴스마다 상품 낱말(한글 2~4자)로 — 릴스 기록 comment_keyword 에 적고 DM 은 그 낱말과 '링크' 둘 다 받음.
+  - 가격 확인 시각(price_checked_at)을 영상·캡션·DM 첫 문장에. 확인 시각을 모르는 딜은 옛 틀 그대로(지어내지 않음).
+  - 쇼츠 서버가 옛 판이면(답에 reel_format 없음) 옛 틀·'링크' 그대로 적는다. list 는 새 판에서만.
+  POST /dashboard/api/dealreel/list_make        — 리스트 릴스(3개) 만들기 시작 (뒤에서 돎 → 미리보기 · state 의 list_job 으로 진행 표시)
 """
 
 from __future__ import annotations
@@ -64,7 +73,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
-from dealbot.dashboard import reel_finder
+from dealbot.dashboard import reel_copy, reel_finder
 from dealbot.dashboard.login import SESSION_COOKIE, cookie_values
 from dealbot.publisher import ig_dm
 
@@ -438,8 +447,13 @@ def _looks_like_video_file(path: Path) -> bool:
     return any(sig in head[:32] for sig in (b"ftyp", b"moov", b"mdat", b"wide", b"free"))
 
 
-def build_reel_caption(deal: dict[str, Any], *, source_credit: str = "", highlights: list[str] | None = None) -> str:
-    """@oneul_hot_deal 릴스 본문(캡션) — 첫 줄 광고 고지 + 가격·핵심 + 댓글→DM CTA + 영상 출처."""
+def build_reel_caption(
+    deal: dict[str, Any], *, source_credit: str = "", highlights: list[str] | None = None, reel: dict[str, Any] | None = None,
+) -> str:
+    """@oneul_hot_deal 릴스 본문(캡션) — 첫 줄 광고 고지 + 가격·핵심 + 댓글→DM CTA + 영상 출처.
+    12/24 형식 릴스(reel.reel_format = single·list)는 reel_copy.build_caption 틀(댓글 낱말·확인 시각·해시태그 5개까지)."""
+    if reel and reel.get("reel_format") in reel_copy.REEL_FORMATS:
+        return reel_copy.build_caption({**reel, "deal": reel.get("deal") or deal, "source_credit": reel.get("source_credit") or source_credit})
     disc = str(deal.get("disclosure") or "").strip()
     if not disc:
         disc = _disclosure_for_mall(str(deal.get("shop") or ""), str(deal.get("mall") or "핫딜"))
@@ -463,6 +477,7 @@ def build_reel_caption(deal: dict[str, Any], *, source_credit: str = "", highlig
         lines.append(f"지금 {price:,}원 ({mall})")
 
     hl = [re.sub(r"\s+", " ", str(x or "")).strip() for x in (highlights or []) if str(x or "").strip()]
+    hl = [h for h in hl if "최저가" not in h]  # '최저가' 말은 캡션에 싣지 않는다 (주인 12/24 — 근거를 댈 수 없는 말)
     for h in hl[:3]:
         lines.append(f"• {h}")
 
@@ -568,7 +583,8 @@ def _default_call_shorts_api(
 
     req = urllib.request.Request(url, data=body, headers=hdrs, method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=180.0) as resp:
+        # 리스트 릴스는 영상 3개를 사이 쉼(20~40초)을 두고 받아서 오래 걸린다
+        with urllib.request.urlopen(req, timeout=480.0 if payload.get("reel_format") == "list" else 180.0) as resp:
             raw = resp.read().decode("utf-8", errors="replace")
             return json.loads(raw) if raw else {"ok": False, "error": "빈 응답"}
     except urllib.error.HTTPError as exc:
@@ -658,6 +674,7 @@ def list_selectable_deals(bot: Any, *, limit: int = 30, only_referral: bool = Fa
             "referral_note": "" if ok_ref else ref_prov,
             "status": str(r["status"] or ""),
             "at": str(r["created_at"] or ""),
+            "price_checked_at": str(r["created_at"] or ""),  # 이 가격을 본 때 (딜 대기열에 들어온 때)
         }
         base_deal.update(resolve_price_card_basis(db, base_deal))
         deals.append(base_deal)
@@ -754,6 +771,8 @@ class DealReelDesk:
         self.previews_dir = self.base_dir / "previews"
         self._pub_lock = asyncio.Lock()  # 발행은 한 번에 하나 (하루 상한·두 번 발행을 동시에 눌러도 지키게)
         self._ig_inflight: set[str] = set()  # 이 프로세스가 지금 받는 중인 인스타 열쇠 (KV 표시는 있는데 여기 없으면 = 받다가 죽은 것)
+        self._list_task: asyncio.Task[Any] | None = None  # 리스트 릴스 만들기 (뒤에서 한 번에 하나)
+        self._list_job: dict[str, Any] = {}
 
     def _opt(self, name: str, default: Any = True) -> Any:
         return getattr(getattr(self.bot.settings, "deal_reel", None), name, default)
@@ -892,8 +911,8 @@ class DealReelDesk:
                 return True
         return False
 
-    def _published_today(self, doc: dict[str, Any], *, now: datetime | None = None) -> int:
-        """오늘(앱 시간대) 인스타에 올린 릴스 수 — 뒤에 신고·삭제된 것, 번호 못 받은 것도 센다."""
+    def _published_today(self, doc: dict[str, Any], *, now: datetime | None = None, fmt: str | None = None) -> int:
+        """오늘(앱 시간대) 인스타에 올린 릴스 수 — 뒤에 신고·삭제된 것, 번호 못 받은 것도 센다. fmt='list' 면 리스트 릴스만."""
         try:
             tz = ZoneInfo(str(self.bot.settings.app.timezone or "Asia/Seoul"))
         except Exception:  # noqa: BLE001
@@ -902,7 +921,7 @@ class DealReelDesk:
         n = 0
         for r in doc.get("reels") or []:
             pat = str(r.get("published_at") or "")
-            if not pat:
+            if not pat or (fmt is not None and str(r.get("reel_format") or "") != fmt):
                 continue
             try:
                 if datetime.fromisoformat(pat.replace("Z", "+00:00")).astimezone(tz).date() == today:
@@ -917,6 +936,49 @@ class DealReelDesk:
         except (TypeError, ValueError):
             cfg = DAILY_PUBLISH_CAP
         return max(0, min(DAILY_PUBLISH_CAP, cfg))
+
+    @staticmethod
+    def _parts(rec: dict[str, Any]) -> list[dict[str, Any]]:
+        """릴스에 든 상품·출처 묶음 — 한 상품 릴스는 1개, 리스트 릴스는 3개."""
+        if rec.get("reel_format") == "list":
+            items = [p for p in rec.get("items") or [] if isinstance(p, dict)]
+            if items:
+                return items
+        return [{
+            "deal": rec.get("deal") or {},
+            "source_credit": str(rec.get("source_credit") or ""),
+            "source_channel_id": str(rec.get("source_channel_id") or ""),
+            "source_url": str(rec.get("source_url") or ""),
+            "source_video_id": str(rec.get("source_video_id") or ""),
+            "candidate_id": str(rec.get("candidate_id") or ""),
+        }]
+
+    def _mark_parts(self, rec: dict[str, Any], status: str, note: str = "", *, manual_upload_needed: bool | None = None) -> None:
+        for part in self._parts(rec):
+            cid = str(part.get("candidate_id") or "")
+            if cid:
+                self._mark_candidate_status(cid, status, note, manual_upload_needed=manual_upload_needed)
+
+    @staticmethod
+    def _price_checked_at(deal: dict[str, Any], hint: str = "") -> str:
+        """그 가격을 본 때 (ISO). 딜에 적힌 때 → 후보를 찾은 때 → 딜 대기열에 들어온 때. 모르면 빈 글 (지어내지 않음)."""
+        for raw in (deal.get("price_checked_at"), hint, deal.get("at")):
+            txt = str(raw or "").strip()
+            if not txt:
+                continue
+            try:
+                dt = datetime.fromisoformat(txt.replace("Z", "+00:00"))
+            except ValueError:
+                continue
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=UTC)
+            if dt - datetime.now(UTC) > timedelta(minutes=5):
+                continue
+            return dt.astimezone(UTC).isoformat(timespec="seconds")
+        return ""
+
+    def _tz_name(self) -> str:
+        return str(getattr(getattr(self.bot.settings, "app", None), "timezone", "") or "Asia/Seoul")
 
     def _current_price(self, deal: dict[str, Any]) -> int | None:
         """그 상품의 지금 가격 (딜 대기열의 가장 새 줄). 모르면 None."""
@@ -1013,6 +1075,14 @@ class DealReelDesk:
                 link_id=str(deal.get("link_id") or ""),
                 link_url=str(deal.get("link_url") or ""),
                 topic_kind=str(deal.get("topic_kind") or "hotdeal"),
+                # 12/24: 릴스마다 댓글 낱말 (DM 은 이 낱말과 '링크' 둘 다 받음) · 확인 시각 · 리스트는 3개 링크
+                keyword=reel_copy.valid_keyword(reel.get("comment_keyword")) or reel_copy.DEFAULT_KEYWORD,
+                price_checked_at=str(reel.get("price_checked_at") or ""),
+                basis_ok=reel_copy.has_basis(deal),
+                items=[
+                    {k: (p.get("deal") or {}).get(k) for k in ("title", "price", "mall", "shop", "link_url")}
+                    for p in self._parts(reel)
+                ] if reel.get("reel_format") == "list" else None,
             )
             return True
         except ValueError as exc:
@@ -1033,6 +1103,9 @@ class DealReelDesk:
         candidate_id: str = "",
         source_channel_id: str = "",
         source_url: str = "",
+        comment_keyword: str = "",
+        keyword_hint: str = "",
+        checked_hint: str = "",
     ) -> tuple[dict[str, Any] | None, tuple[int, str, str] | None]:
         """쇼츠 서버 POST /api/deal-reel 호출 후 record 생성. 실패 시 (None, (status, code, msg))."""
         source_url = str(source_url or video_url or "").strip()
@@ -1103,6 +1176,11 @@ class DealReelDesk:
         }
         if video_url:
             payload["video_url"] = video_url
+        # 12/24 형식(single): 가격 확인 시각을 알 때만 — 모르면 옛 틀 그대로 (확인 시각을 지어내지 않음)
+        checked_at = self._price_checked_at(deal, checked_hint)
+        if checked_at:
+            payload.update(self._format_fields({**deal, **price_basis}, checked_at, comment_keyword=comment_keyword, keyword_hint=keyword_hint))
+            payload["reel_format"] = "single"
         # 가격 카드 배경에 상품 사진 (주인 12/23 결정 5) — 그 딜에 이미 저장된 상품 사진만, 흐리게·어둡게 깔아 글자가 읽히게
         card_bg = False
         img_u = payload["image_url"]
@@ -1164,9 +1242,14 @@ class DealReelDesk:
         now_iso = datetime.now(UTC).isoformat(timespec="seconds")
         qc_obj = res.get("qc") if isinstance(res.get("qc"), dict) else {}
         probe = qc_obj.get("probe") if isinstance(qc_obj.get("probe"), dict) else {}
+        # 쇼츠 서버가 실제로 그린 형식·댓글 낱말만 적는다 (옛 판 서버는 reel_format 을 안 돌려줌 → 옛 틀 · '링크')
+        fmt = "single" if (checked_at and str(res.get("reel_format") or "") == "single") else ""
         record = {
             "id": reel_id,
             "status": "made",
+            "reel_format": fmt,
+            "comment_keyword": (reel_copy.valid_keyword(res.get("comment_keyword")) or reel_copy.DEFAULT_KEYWORD) if fmt else reel_copy.DEFAULT_KEYWORD,
+            "price_checked_at": checked_at if fmt else "",
             "track": track,
             "candidate_id": candidate_id,
             "source_video_id": source_video_id,
@@ -1190,6 +1273,7 @@ class DealReelDesk:
                 "link_id": payload["link_id"],
                 "link_url": str(deal.get("link_url") or ""),
                 "referral_provider": ref_msg,
+                "price_checked_at": checked_at if fmt else "",
             },
             "source_credit": credit,
             "source_channel_id": str(source_channel_id or "")[:64],
@@ -1217,6 +1301,185 @@ class DealReelDesk:
         doc["reels"] = doc["reels"][:120]
         self._save(doc)
         return record, None
+
+    def _format_fields(
+        self, deal: dict[str, Any], checked_at: str, *, comment_keyword: str = "", keyword_hint: str = "",
+    ) -> dict[str, Any]:
+        """12/24 형식 릴스에 쇼츠 서버로 같이 보내는 칸 — 댓글 낱말 · 개수(개당 가격) · 가격 확인 시각 · 첫 문장(사실만)."""
+        kw = reel_copy.pick_keyword(deal, hint=keyword_hint, override=comment_keyword)
+        n, label = reel_copy.parse_unit(deal.get("title"))
+        out: dict[str, Any] = {"comment_keyword": kw, "price_checked_at": checked_at}
+        if n:
+            out["unit_count"] = n
+            out["unit_label"] = label
+        hook = reel_copy.hook_line(deal, keyword=kw)
+        if hook:
+            out["hook_text"] = hook
+        return out
+
+    @staticmethod
+    def _deal_block(deal: dict[str, Any], price_basis: dict[str, Any], ref_msg: str, checked_at: str) -> dict[str, Any]:
+        return {
+            "deal_id": str(deal.get("deal_id") or ""),
+            "product_id": str(deal.get("product_id") or ""),
+            "title": str(deal.get("title") or ""),
+            "price": int(deal.get("price") or 0),
+            "regular_price": price_basis["regular_price"],
+            "regular_price_source": price_basis["regular_price_source"],
+            "lowest_price": price_basis["lowest_price"],
+            "discount_pct": price_basis["discount_pct"],
+            "has_price_drop_record": price_basis["has_price_drop_record"],
+            "price_drop_hook_allowed": price_basis["price_drop_hook_allowed"],
+            "price_history_count": price_basis["price_history_count"],
+            "mall": str(deal.get("mall") or "핫딜"),
+            "shop": str(deal.get("shop") or ""),
+            "topic_kind": str(deal.get("topic_kind") or "hotdeal"),
+            "disclosure": str(deal.get("disclosure") or _disclosure_for_mall(str(deal.get("shop") or ""), str(deal.get("mall") or ""))),
+            "link_id": str(deal.get("link_id") or deal.get("deal_id") or ""),
+            "link_url": str(deal.get("link_url") or ""),
+            "referral_provider": ref_msg,
+            "price_checked_at": checked_at,
+        }
+
+    async def make_list(
+        self, cands: list[dict[str, Any]], *, title: str = "", keyword: str = "",
+    ) -> dict[str, Any]:
+        """리스트 릴스(상품 딱 3개 · 유튜브 후보만) → 미리보기. 상품마다 레퍼럴·출처·신고·중복·확인 시각을 본 뒤 쇼츠 서버로 한 번 보낸다."""
+        def _fail(st: int, code: str, text: str) -> dict[str, Any]:
+            return {"ok": False, "published": False, "status_code": st, "code": code, "text": text}
+
+        if len(cands) != reel_copy.LIST_ITEMS:
+            return _fail(400, "list_need_three", f"리스트 릴스는 영상 있는 상품이 딱 {reel_copy.LIST_ITEMS}개 있어야 해요")
+        doc = self._load()
+        seen_fps = reel_finder._load_fingerprints(self.bot.db)
+        parts: list[dict[str, Any]] = []
+        items_payload: list[dict[str, Any]] = []
+        seen_pid: set[str] = set()
+        for c in cands:
+            deal = c.get("deal") or {}
+            cid = str(c.get("id") or "")
+            name = str(deal.get("title") or cid)[:24]
+            raw_src = str(c.get("source_url") or c.get("video_url") or "").strip()
+            if c.get("status") != "pending" or not reel_finder.has_candidate_video(c):
+                return _fail(409, "list_bad_candidate", f"대기 중인 영상 후보만 쓸 수 있어요: {name}")
+            if is_ig_candidate(c) or is_instagram_url(raw_src):
+                return _fail(400, "list_no_instagram", "리스트 릴스에는 인스타 후보를 쓰지 않아요 (한 번 막히면 다시 못 받아서) — 유튜브 후보 3개로 만들어요")
+            try:
+                video_url = check_video_url(raw_src)
+            except ValueError as exc:
+                return _fail(400, "bad_video_url", f"{name}: {exc}")
+            ok_ref, ref_msg = ig_dm.check_owner_referral(
+                deal.get("link_url"), shop=str(deal.get("shop") or ""), mall=str(deal.get("mall") or ""),
+                topic_kind=str(deal.get("topic_kind") or "hotdeal"),
+            )
+            if not ok_ref:
+                return _fail(400, "no_referral", f"레퍼럴 확인 실패({name}): {ref_msg}")
+            credit = normalize_credit(str(c.get("source_credit") or c.get("channel_title") or ""))
+            if not credit:
+                return _fail(400, "need_credit", f"영상 출처가 없는 후보예요: {name}")
+            src = self._cand_src(c)
+            if reported_hit(doc.get("reported_sources") or {}, credit=credit, channel_id=src["source_channel_id"], source_url=src["source_url"]):
+                return _fail(409, "reported_source", f"신고된 출처({credit})는 다시 쓸 수 없어요")
+            vid = str(c.get("video_id") or "")
+            if vid and f"vid:{vid}" in seen_fps:
+                return _fail(409, "duplicate_video", f"이미 올린 같은 영상이에요: {name}")
+            pid = str(deal.get("product_id") or deal.get("deal_id") or "")
+            if not pid or pid in seen_pid or int(deal.get("price") or 0) <= 0:
+                return _fail(400, "list_same_product", "리스트 릴스의 상품 3개는 서로 달라야 해요")
+            seen_pid.add(pid)
+            checked_at = self._price_checked_at(deal, str(c.get("created_at") or ""))
+            if not checked_at:
+                return _fail(400, "no_check_time", f"가격을 본 때를 몰라요({name}) — '후보 새로 찾기' 뒤에 다시 해 주세요")
+            basis = resolve_price_card_basis(self.bot.db, deal)
+            block = self._deal_block(deal, basis, ref_msg, checked_at)
+            item = {
+                "deal_id": block["deal_id"], "product_id": block["product_id"], "title": block["title"], "price": block["price"],
+                "regular_price": block["regular_price"], "regular_price_source": block["regular_price_source"],
+                "lowest_price": block["lowest_price"], "discount_pct": block["discount_pct"],
+                "has_price_drop_record": block["has_price_drop_record"], "price_drop_hook_allowed": block["price_drop_hook_allowed"],
+                "price_history_count": block["price_history_count"], "image_url": str(deal.get("image_url") or ""),
+                "mall": block["mall"], "shop": block["shop"], "disclosure": block["disclosure"], "link_id": block["link_id"],
+                "source_credit": credit, "video_url": video_url,
+                **self._format_fields({**deal, **basis}, checked_at, keyword_hint=str(c.get("keyword") or "")),
+            }
+            item.pop("comment_keyword", None)
+            items_payload.append(item)
+            parts.append({
+                "deal": block, "source_credit": credit, "source_channel_id": src["source_channel_id"][:64],
+                "source_url": src["source_url"][:300], "source_video_id": vid, "candidate_id": cid,
+            })
+
+        kw = reel_copy.valid_keyword(keyword) or "모음"
+        list_title = re.sub(r"\s+", " ", str(title or "")).strip()[:30] or "가격 확인한 3가지"
+        oldest = min(p["deal"]["price_checked_at"] for p in parts)  # 가장 먼저 본 때를 적는다 (늦게 본 것으로 꾸미지 않음)
+        draft = {"reel_format": "list", "comment_keyword": kw, "price_checked_at": oldest, "list_title": list_title, "items": parts,
+                 "deal": parts[0]["deal"], "source_credit": parts[0]["source_credit"]}
+        dm_probe = ig_dm.build_reel_dm_text({
+            "price_checked_at": oldest, "disclosure": parts[0]["deal"]["disclosure"],
+            "items": [{"title": p["deal"]["title"], "price": p["deal"]["price"], "link_url": p["deal"]["link_url"]} for p in parts],
+        })
+        if len(dm_probe) > reel_copy.DM_MAX_CHARS:
+            return _fail(400, "list_dm_too_long", "링크 3개가 길어서 DM 한 통에 못 담아요 — 다른 상품으로 골라 주세요")
+        payload = {**{k: v for k, v in items_payload[0].items() if k != "video_url"},
+                   "deal_id": "list_" + secrets.token_hex(4), "reel_format": "list", "comment_keyword": kw,
+                   "price_checked_at": oldest, "list_title": list_title, "items": items_payload, "force": False}
+        try:
+            res = await asyncio.to_thread(self.shorts_call_fn, _shorts_base_url(), _shorts_api_token(), payload, None)
+        except Exception as exc:  # noqa: BLE001
+            return _fail(502, "shorts_failed", str(exc)[:240])
+        if not isinstance(res, dict) or not res.get("ok"):
+            msg = str((res or {}).get("error") or (res or {}).get("detail") or "리스트 릴스 만들기에 실패했어요")[:200]
+            bad = (res or {}).get("failed_item") if isinstance(res, dict) else None
+            if isinstance(bad, int) and 0 <= bad < len(parts):  # 그 영상만 못 받음 → 그 후보만 실패로 (유튜브는 다시 받을 수 있음)
+                self._mark_candidate_status(parts[bad]["candidate_id"], "failed", msg[:120])
+            return _fail(422, "make_failed", msg)
+        if str(res.get("reel_format") or "") != "list":
+            return _fail(502, "list_unsupported", "쇼츠 서버가 아직 리스트 형식을 몰라요 — 쇼츠 서버 업데이트 뒤에 만들 수 있어요")
+
+        shorts_base = _shorts_base_url()
+        mp4_url = str(res.get("mp4_url") or "").strip()
+        if mp4_url.startswith("/") and shorts_base:
+            mp4_url = shorts_base.rstrip("/") + mp4_url
+        qc_obj = res.get("qc") if isinstance(res.get("qc"), dict) else {}
+        probe = qc_obj.get("probe") if isinstance(qc_obj.get("probe"), dict) else {}
+        now_iso = datetime.now(UTC).isoformat(timespec="seconds")
+        record = {
+            **draft,
+            "id": f"rl_{secrets.token_hex(6)}",
+            "status": "made",
+            "comment_keyword": reel_copy.valid_keyword(res.get("comment_keyword")) or kw,
+            "track": "list",
+            "candidate_id": parts[0]["candidate_id"],
+            "source_video_id": parts[0]["source_video_id"],
+            "fingerprint": reel_finder.video_fingerprint(mp4_url=mp4_url),
+            "source_channel_id": parts[0]["source_channel_id"],
+            "source_url": parts[0]["source_url"],
+            "source_platform": "youtube",
+            "card_bg_requested": False,
+            "card_bg_applied": None,
+            "video_mode": "url",
+            "highlights": [],
+            "mp4_url": mp4_url,
+            "duration_sec": float(res.get("duration_sec") or probe.get("duration_sec") or 0.0),
+            "width": int(probe.get("width") or res.get("width") or 1080),
+            "height": int(probe.get("height") or res.get("height") or 1920),
+            "rendered_price": str(res.get("rendered_price") or f"{parts[0]['deal']['price']:,}원"),
+            "qc": qc_obj,
+            "qc_ok": bool(qc_obj.get("ok", True)),
+            "media_id": "",
+            "dm_enabled": False,
+            "created_at": now_iso,
+            "published_at": "",
+            "status_at": now_iso,
+            "report_reason": "",
+        }
+        doc = self._load()
+        doc.setdefault("reels", []).insert(0, record)
+        doc["reels"] = doc["reels"][:120]
+        self._save(doc)
+        held = self._hold_preview(record["id"]) or record
+        self._mark_parts(held, "preview", PREVIEW_NOTE, manual_upload_needed=False)
+        return {"ok": True, "published": False, "preview": True, "reel": self._reel_view(held), "reel_id": held["id"]}
 
     async def _publish_record(
         self,
@@ -1252,16 +1515,19 @@ class DealReelDesk:
         used = self._published_today(doc)
         if used >= cap:
             return None, (429, "daily_cap", f"오늘은 릴스를 이미 {used}편 올렸어요 (하루 최대 {cap}편) — 올리지 않았어요. 미리보기는 그대로 두었으니 내일 다시 확인해 주세요")
+        if target.get("reel_format") == "list" and self._published_today(doc, fmt="list") >= 1:
+            return None, (429, "list_today", "오늘은 리스트 릴스를 이미 올렸어요 (리스트는 하루 1편) — 올리지 않았어요. 한 상품 릴스로 올려 주세요")
         if self._preview_too_old(target):
             return None, (409, "preview_stale", f"미리보기가 {PREVIEW_MAX_AGE_HOURS}시간을 넘었어요 — 가격이 달라졌을 수 있으니 버리고 다시 받아 주세요")
         # 미리보기를 만든 뒤 그 상품 가격이 바뀌었으면 옛 가격 카드로 올리지 않는다 (다시 받아 새로 그리기)
-        made_price = int((target.get("deal") or {}).get("price") or 0)
-        now_price = self._current_price(target.get("deal") or {})
-        if now_price is not None and made_price > 0 and now_price != made_price:
-            target["qc_ok"] = False
-            target["qc_problems"] = [f"가격이 바뀜({made_price:,}원 → {now_price:,}원)"]
-            self._save(doc)
-            return None, (409, "preview_price_changed", f"가격이 바뀌었어요 ({made_price:,}원 → {now_price:,}원) — 이 미리보기는 버리고 다시 받아 주세요")
+        for part in self._parts(target):  # 리스트 릴스는 상품 3개 모두
+            made_price = int((part.get("deal") or {}).get("price") or 0)
+            now_price = self._current_price(part.get("deal") or {})
+            if now_price is not None and made_price > 0 and now_price != made_price:
+                target["qc_ok"] = False
+                target["qc_problems"] = [f"가격이 바뀜({made_price:,}원 → {now_price:,}원)"]
+                self._save(doc)
+                return None, (409, "preview_price_changed", f"가격이 바뀌었어요 ({made_price:,}원 → {now_price:,}원) — 이 미리보기는 버리고 다시 받아 주세요")
 
         mp4_url = str(target.get("mp4_url") or "").strip()
         if not mp4_url.startswith(("http://", "https://")):
@@ -1272,6 +1538,7 @@ class DealReelDesk:
             deal,
             source_credit=str(target.get("source_credit") or ""),
             highlights=list(target.get("highlights") or []),
+            reel=target,
         )
 
         # 발행 전 7항목 자동 검사 (하나라도 틀리면 절대 안 올림!)
@@ -1283,12 +1550,14 @@ class DealReelDesk:
             return None, (422, "qc_failed", "자동 검사 불합격(미발행): " + " · ".join(problems[:4]))
 
         # 레퍼럴 없이는 절대 올리지 않는다 — 올리기 직전에 한 번 더 (DM 등록과 같은 검사, 올린 뒤에 막히지 않게)
-        ok_ref, ref_msg = ig_dm.check_owner_referral(
-            deal.get("link_url"), shop=str(deal.get("shop") or ""), mall=str(deal.get("mall") or ""),
-            topic_kind=str(deal.get("topic_kind") or "hotdeal"),
-        )
-        if not ok_ref:
-            return None, (400, "no_referral", f"레퍼럴 확인 실패(미발행): {ref_msg}")
+        for part in self._parts(target):
+            pdeal = part.get("deal") or {}
+            ok_ref, ref_msg = ig_dm.check_owner_referral(
+                pdeal.get("link_url"), shop=str(pdeal.get("shop") or ""), mall=str(pdeal.get("mall") or ""),
+                topic_kind=str(pdeal.get("topic_kind") or "hotdeal"),
+            )
+            if not ok_ref:
+                return None, (400, "no_referral", f"레퍼럴 확인 실패(미발행): {ref_msg}")
 
         if self.publish_fn is not None:
             pub_res = self.publish_fn(mp4_url, caption)
@@ -1330,15 +1599,14 @@ class DealReelDesk:
             reel_finder.record_published_fingerprint(
                 self.bot.db,
                 str(target.get("fingerprint") or ""),
-                f"vid:{target['source_video_id']}" if target.get("source_video_id") else "",
+                *[f"vid:{p['source_video_id']}" for p in self._parts(target) if p.get("source_video_id")],
                 reel_finder.video_fingerprint(mp4_url=mp4_url),
             )
         except Exception as exc:  # noqa: BLE001
             log.warning("dealreel: fingerprint 기록 실패: %s", type(exc).__name__)
 
         if not media_id:
-            if target.get("candidate_id"):
-                self._mark_candidate_status(str(target["candidate_id"]), "published", "발행 보냄 — 게시물 번호 못 받음 (인스타에서 확인)")
+            self._mark_parts(target, "published", "발행 보냄 — 게시물 번호 못 받음 (인스타에서 확인)")
             ig = getattr(self.bot, "instagram", None)
             uname = str(getattr(ig, "username", "") or "").strip().lstrip("@") if ig is not None else ""
             link = f"https://www.instagram.com/{uname}/reels/" if re.fullmatch(r"[A-Za-z0-9._]{1,30}", uname) else "https://www.instagram.com/"
@@ -1357,8 +1625,7 @@ class DealReelDesk:
         dm_on = self._enable_ig_dm_post(media_id=media_id, reel=target)
         target["dm_enabled"] = bool(dm_on)
         self._save(doc)
-        if target.get("candidate_id"):
-            self._mark_candidate_status(str(target["candidate_id"]), "published", f"발행 완료 ({media_id})")
+        self._mark_parts(target, "published", f"발행 완료 ({media_id})")
         if not dm_on:  # 발행 전 검사에서 레퍼럴을 이미 봤으므로 거의 없는 일 — 그래도 올라간 뒤라 조용히 넘기지 않는다
             await self._owner_alert(
                 "reel_unconfirmed",
@@ -1369,7 +1636,50 @@ class DealReelDesk:
 
     def _qc(self, target: dict[str, Any], caption: str, doc: dict[str, Any]) -> tuple[bool, list[str]]:
         """발행 전 7항목 자동 검사 (미리보기 때는 결과만 보여 주고, 발행 때는 하나라도 틀리면 막는다)."""
+        ok, problems = self._qc_base(target, caption, doc)
+        problems = list(problems)
+        if "최저가" in str(caption or ""):
+            problems.append("캡션에 '최저가' 말이 들어 있음")
+        fmt = str(target.get("reel_format") or "")
+        if fmt in reel_copy.REEL_FORMATS:
+            kw = reel_copy.valid_keyword(target.get("comment_keyword")) or reel_copy.DEFAULT_KEYWORD
+            if f"'{kw}'" not in str(caption or ""):
+                problems.append(f"캡션에 댓글 낱말('{kw}') 누락")
+            if len(re.findall(r"#\S", str(caption or ""))) > reel_copy.MAX_HASHTAGS:
+                problems.append(f"해시태그가 {reel_copy.MAX_HASHTAGS}개를 넘음")
+            if not reel_copy.check_label(target.get("price_checked_at"), self._tz_name()):
+                problems.append("가격 확인 시각 없음")
+        if fmt == "list":
+            parts = self._parts(target)
+            if len(parts) != reel_copy.LIST_ITEMS:
+                problems.append("리스트 릴스의 상품이 3개가 아님")
+            seen = reel_finder._load_fingerprints(self.bot.db)
+            for part in parts[1:]:
+                pdeal = part.get("deal") or {}
+                ok_ref, ref_msg = ig_dm.check_owner_referral(
+                    pdeal.get("link_url"), shop=str(pdeal.get("shop") or ""), mall=str(pdeal.get("mall") or ""),
+                    topic_kind=str(pdeal.get("topic_kind") or "hotdeal"),
+                )
+                if not ok_ref:
+                    problems.append(f"레퍼럴 없음: {ref_msg}")
+                credit = str(part.get("source_credit") or "")
+                if not credit_key(credit):
+                    problems.append("영상 출처 표시 누락")
+                elif reported_hit(doc.get("reported_sources") or {}, credit=credit,
+                                  channel_id=str(part.get("source_channel_id") or ""), source_url=str(part.get("source_url") or "")):
+                    problems.append(f"저작권 신고·삭제된 출처({credit}) 재사용 금지")
+                if part.get("source_video_id") and f"vid:{part['source_video_id']}" in seen:
+                    problems.append(f"이미 올린 원본 영상({part['source_video_id']})과 중복됨")
+                won = f"{int(pdeal.get('price') or 0):,}원"
+                if won not in str(caption or ""):
+                    problems.append(f"캡션에 실제 가격({won}) 누락")
+        return (ok and not problems), problems
+
+    def _qc_base(self, target: dict[str, Any], caption: str, doc: dict[str, Any]) -> tuple[bool, list[str]]:
+        fmt = str(target.get("reel_format") or "")
         return reel_finder.pre_publish_qc(
+            max_duration_sec={"single": 25.5, "list": 60.5}.get(fmt),
+            min_duration_sec={"single": 14.5, "list": 39.5}.get(fmt),
             db=self.bot.db,
             deal=target.get("deal") or {},
             caption=caption,
@@ -1416,6 +1726,7 @@ class DealReelDesk:
             target.get("deal") or {},
             source_credit=str(target.get("source_credit") or ""),
             highlights=list(target.get("highlights") or []),
+            reel=target,
         )
         ok, problems = self._qc(target, caption, doc)
         target["status"] = "preview"
@@ -1447,6 +1758,9 @@ class DealReelDesk:
         source_channel_id: str = "",
         source_url: str = "",
         auto_publish: bool | None = None,
+        comment_keyword: str = "",
+        keyword_hint: str = "",
+        checked_hint: str = "",
     ) -> dict[str, Any]:
         """편집 → (주인 12/23) 미리보기에 두기. 주인이 '발행'을 눌러야 7항목 검사 → 발행 + 댓글→DM.
         PREVIEW_BEFORE_PUBLISH(코드 상수)가 켜져 있는 한 auto_publish 를 보내도 바로 발행하지 않는다 (설정으로 못 끔)."""
@@ -1461,6 +1775,9 @@ class DealReelDesk:
             candidate_id=candidate_id,
             source_channel_id=source_channel_id,
             source_url=source_url,
+            comment_keyword=comment_keyword,
+            keyword_hint=keyword_hint,
+            checked_hint=checked_hint,
         )
         if err_t is not None or rec is None:
             st, code, msg = err_t or (500, "failed", "릴스 생성 실패")
@@ -1502,7 +1819,14 @@ class DealReelDesk:
                     rec.get("deal") or {},
                     source_credit=str(rec.get("source_credit") or ""),
                     highlights=list(rec.get("highlights") or []),
+                    reel=rec,
                 )
+            # 가격을 본 지 오래됐으면 미리보기에 알려 준다 (막지는 않음 — 영상·캡션에 확인 시각이 그대로 적혀 있음)
+            try:
+                seen_at = datetime.fromisoformat(str(rec.get("price_checked_at") or ""))
+                out["price_check_age_h"] = int(max(0.0, (datetime.now(UTC) - seen_at).total_seconds() // 3600))
+            except (ValueError, TypeError):
+                pass
         return out
 
     def _mark_candidate_status(
@@ -1774,6 +2098,8 @@ class DealReelDesk:
             "preview_before_publish": bool(PREVIEW_BEFORE_PUBLISH),
             "ig_day_stop": {"on": True, "text": IG_DAY_STOP_NOTE} if self._ig_stopped_today() else {"on": False, "text": ""},
             "daily_cap": {"cap": self._daily_cap(), "used": self._published_today(doc)},
+            "format_plan": self._format_plan(doc, raw_candidates),
+            "list_job": dict(self._list_job),
             "stock_auto": bool(STOCK_AUTO_ENABLED),
             "counts": counts,
             "today_summary": summary_line,
@@ -1868,6 +2194,9 @@ class DealReelDesk:
             source_video_id=str(cand.get("video_id") or ""),
             candidate_id=cid,
             auto_publish=publish_now,
+            comment_keyword=str(body.get("comment_keyword") or ""),
+            keyword_hint=str(cand.get("keyword") or ""),
+            checked_hint=str(cand.get("created_at") or ""),
             **self._cand_src(cand),
         )
         if not res.get("ok"):
@@ -1896,6 +2225,73 @@ class DealReelDesk:
                 },
             )
         return _jresp(200, res)
+
+    def _format_plan(self, doc: dict[str, Any], cands: list[dict[str, Any]]) -> dict[str, Any]:
+        """오늘 형식 계획 (주인 12/24): 리스트에 쓸 후보가 3개 모이면 한 상품 1편 + 리스트 1편, 아니면 한 상품 2편."""
+        plan = reel_copy.plan_list(cands)
+        list_done = self._published_today(doc, fmt="list")
+        list_waiting = any(r.get("reel_format") == "list" and r.get("status") in ("preview", "made") for r in doc.get("reels") or [])
+        can_list = bool(plan["ready"]) and list_done == 0 and not list_waiting
+        if list_done:
+            text = "오늘 계획: 리스트 릴스는 올렸어요 — 남은 1편은 한 상품 릴스"
+        elif list_waiting:
+            text = "오늘 계획: 한 상품 릴스 1편 + 리스트 릴스 1편 (리스트는 미리보기에 있어요)"
+        elif can_list:
+            text = f"오늘 계획: 한 상품 릴스 1편 + 리스트 릴스 1편 ('{plan['title']}' — 영상 있는 후보 3개가 모였어요)"
+        else:
+            text = f"오늘 계획: 한 상품 릴스 2편 (리스트에 쓸 유튜브 후보가 {plan['available']}개 — 3개가 모이면 리스트 1편)"
+        return {
+            "list_ready": can_list,
+            "candidate_ids": plan["candidate_ids"] if can_list else [],
+            "title": plan["title"] if can_list else "",
+            "keyword": plan["keyword"] if can_list else "",
+            "available": plan["available"],
+            "today": {"list": list_done, "single": self._published_today(doc) - list_done},
+            "text": text,
+        }
+
+    async def api_list_make(self, body: dict[str, Any], headers: dict[str, str]) -> Any:
+        """리스트 릴스(유튜브 후보 3개) 만들기 시작 — 영상 3개를 사이 쉼을 두고 받아 몇 분 걸리므로 뒤에서 돌리고 바로 답한다.
+        끝나면 미리보기에 뜬다 (발행은 주인이 눌러야). 진행은 state 의 list_job."""
+        g = self.api.guard(headers)
+        if len(g) == 4:
+            return g
+        if self._list_task is not None and not self._list_task.done():
+            return _err(409, "list_busy", "리스트 릴스를 이미 만드는 중이에요 — 잠시 뒤 미리보기를 봐 주세요")
+        doc = self._load()
+        if any(r.get("reel_format") == "list" and r.get("status") in ("preview", "made") for r in doc.get("reels") or []):
+            return _err(409, "in_preview", "리스트 릴스가 이미 미리보기에 있어요 — 발행하거나 버려 주세요")
+        if self._published_today(doc, fmt="list") >= 1:
+            return _err(429, "list_today", "오늘은 리스트 릴스를 이미 올렸어요 (리스트는 하루 1편)")
+        all_cands = reel_finder.load_candidates(self.bot.db)
+        plan = reel_copy.plan_list(all_cands)
+        raw_ids = body.get("candidate_ids")
+        ids = [str(x) for x in raw_ids][:8] if isinstance(raw_ids, list) and raw_ids else list(plan["candidate_ids"])
+        cands = [c for cid in ids for c in all_cands if c.get("id") == cid]
+        if len(ids) != reel_copy.LIST_ITEMS or len(cands) != reel_copy.LIST_ITEMS or len(set(ids)) != reel_copy.LIST_ITEMS:
+            return _err(400, "list_need_three", f"리스트 릴스는 영상 있는 유튜브 후보가 딱 {reel_copy.LIST_ITEMS}개 있어야 해요 (지금 쓸 수 있는 후보 {plan['available']}개)")
+        same_as_plan = ids == list(plan["candidate_ids"])
+        title = str(body.get("title") or (plan["title"] if same_as_plan else ""))
+        keyword = str(body.get("comment_keyword") or (plan["keyword"] if same_as_plan else ""))
+        now_iso = datetime.now(UTC).isoformat(timespec="seconds")
+        self._list_job = {"state": "running", "at": now_iso, "text": "리스트 릴스를 만드는 중이에요 — 영상 3개를 받아서 몇 분 걸려요"}
+
+        async def _run() -> None:
+            try:
+                res = await self.make_list(cands, title=title, keyword=keyword)
+            except Exception as exc:  # noqa: BLE001
+                log.warning("dealreel: list make failed: %s", type(exc).__name__)
+                res = {"ok": False, "text": f"리스트 릴스 만들기 오류({type(exc).__name__})"}
+            done_iso = datetime.now(UTC).isoformat(timespec="seconds")
+            if res.get("ok"):
+                self._list_job = {"state": "done", "at": done_iso, "reel_id": str(res.get("reel_id") or ""),
+                                  "text": "리스트 릴스가 미리보기에 떴어요 — 확인하고 '발행'을 눌러 주세요"}
+            else:
+                self._list_job = {"state": "failed", "at": done_iso, "code": str(res.get("code") or "failed"),
+                                  "text": "리스트 릴스를 못 만들었어요: " + str(res.get("text") or "")[:200]}
+
+        self._list_task = asyncio.create_task(_run())
+        return _jresp(202, {"ok": True, "status": "running", "candidate_ids": ids, "text": self._list_job["text"]})
 
     async def api_candidate_retry(self, body: dict[str, Any], headers: dict[str, str]) -> Any:
         """실패한 후보를 다시 '대기'로 돌린다 (실패 표시 지우기). 인스타 받기 실패는 그대로 — 폰에서 저장해 올리는 길만."""
@@ -1936,6 +2332,9 @@ class DealReelDesk:
             track="share",
             source_video_id=str(cand.get("video_id") or ""),
             candidate_id=cid,
+            comment_keyword=str(body.get("comment_keyword") or ""),
+            keyword_hint=str(cand.get("keyword") or ""),
+            checked_hint=str(cand.get("created_at") or ""),
             **self._cand_src(cand),
         )
         if not res.get("ok"):
@@ -2106,6 +2505,7 @@ class DealReelDesk:
             track="manual",
             source_video_id=str(body.get("source_video_id") or ""),
             candidate_id=str(body.get("candidate_id") or "").strip(),
+            comment_keyword=str(body.get("comment_keyword") or ""),
         )
         if err_t is not None or rec is None:
             st, code, msg = err_t or (500, "failed", "릴스 생성 실패")
@@ -2237,14 +2637,27 @@ class DealReelDesk:
                 self._save(doc)  # 제외 목록을 먼저 굳힌다 (store.json + kv 사본)
 
                 this_map = {k: entry for k in keys}  # 이번에 신고된 출처만 (옛 신고 출처와 섞지 않음)
+                # 리스트 릴스는 어느 영상이 신고됐는지 알 수 없다 → 그 릴스에 쓴 출처 3개를 모두 영구 제외 (주인 12/15 '신고 오면 그 출처 영구 제외'를 넓게)
+                for part in self._parts(target)[1:]:
+                    c2 = normalize_credit(str(part.get("source_credit") or ""))
+                    keys2 = source_keys(c2, channel_id=str(part.get("source_channel_id") or ""), source_url=str(part.get("source_url") or ""))
+                    if not keys2:
+                        continue
+                    e2 = {**entry, "credit": c2, "key": keys2[0], "keys": keys2, "channel_id": str(part.get("source_channel_id") or ""),
+                          "source_url": str(part.get("source_url") or "")[:300]}
+                    for k in keys2:
+                        rep_map[k] = e2
+                        this_map[k] = e2
+                    blocked_credit = f"{blocked_credit} · {c2 or keys2[0]}"
+                self._save(doc)
 
                 def _same_source(r: dict[str, Any]) -> bool:
-                    return reported_hit(
+                    return any(reported_hit(
                         this_map,
-                        credit=str(r.get("source_credit") or ""),
-                        channel_id=str(r.get("source_channel_id") or r.get("channel_id") or ""),
-                        source_url=str(r.get("source_url") or ""),
-                    ) is not None
+                        credit=str(pt.get("source_credit") or ""),
+                        channel_id=str(pt.get("source_channel_id") or r.get("channel_id") or ""),
+                        source_url=str(pt.get("source_url") or ""),
+                    ) is not None for pt in self._parts(r))
 
                 # 같은 출처의 미리보기 대기 릴스는 버린다 (올리지 않음)
                 keep: list[dict[str, Any]] = []
@@ -2428,9 +2841,8 @@ class DealReelDesk:
         self._save(doc)
         self._drop_preview_file(reel_id)
         cid = str(target.get("candidate_id") or "")
-        if cid:
-            # 인스타 '폰에서 저장' 표시는 _mark_candidate_status 가 지우지 않는다 (버려도 서버로 다시 받지 않음)
-            self._mark_candidate_status(cid, "pending", "미리보기를 버렸어요 — 다시 받을 수 있어요", manual_upload_needed=False)
+        # 인스타 '폰에서 저장' 표시는 _mark_candidate_status 가 지우지 않는다 (버려도 서버로 다시 받지 않음) · 리스트 릴스는 후보 3개 모두
+        self._mark_parts(target, "pending", "미리보기를 버렸어요 — 다시 받을 수 있어요", manual_upload_needed=False)
         self.api.audit(session8=caller.session, client8=caller.client8, action="dealreel.discard", target=reel_id,
                        args={"candidate_id": cid}, code="done", action_id=None)
         return _jresp(200, {"ok": True, "reel_id": reel_id, "candidate_id": cid})
@@ -2538,4 +2950,5 @@ def register(
     web.route_json(f"{API_PREFIX}/candidate_retry", desk.api_candidate_retry, max_body=4 * 1024)
     web.route_json(f"{API_PREFIX}/discard", desk.api_discard, max_body=4 * 1024)
     web.route_json(f"{API_PREFIX}/takedown_done", desk.api_takedown_done, max_body=4 * 1024)
+    web.route_json(f"{API_PREFIX}/list_make", desk.api_list_make, max_body=8 * 1024)
     return desk
