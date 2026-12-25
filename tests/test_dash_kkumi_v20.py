@@ -70,8 +70,9 @@ def test_editor_path_never_calls_save_publish_or_set_document() -> None:
     assert calls == {"execCommand", "focusComponentById", "focusTitle", "getDocumentData", "getDocumentTitle", "getSelection", "isEmptyDocumentContent", "setDocumentTitle"}, calls
     # 부르는 명령은 맨 끝에 붙이기(appendComponentsCommand) · 사진 넣기(에디터 명령 표 IMAGE 의 INSERT_IMAGE_FILES → INSERT_IMAGES — 파일로만 · 하루치 v18: INSERT_IMAGES_TYPE 은 안 봄)
     assert re.findall(r"execCommand\(([\w.\[\]]+)", body) == ["AP", "AP", "IM[k]"] and "const AP = 'appendComponentsCommand';" in body
-    assert "for (const k of ['INSERT_IMAGE_FILES', 'INSERT_IMAGES']) if (P ? P === k : IM[k]) {" in body and "k[13] ? {data} : {type: 'file', data}" in body and "const data = [{file}]" in body
-    assert ".catch(e => b = e); } catch (e) { b = e; }" in body and "if (P < 2 && f.h) P = await f.h() ? 2 : 3;" in body and "return P > 2 ? 2 : (end(), nImg() > n);" in body  # v18 검수: 오류 글을 남김 · 안 누르면 안 붙임 · 누른 뒤 커서를 다시 끝으로
+    assert "for (const k of ['INSERT_IMAGE_FILES', 'INSERT_IMAGES']) if (e && (P ? P == k : IM[k])) {" in body and "k[13] ? {data} : {type: 'file', data}" in body and "data = [{file}]" in body
+    assert ".catch(e => b = e); } catch (e) { b = e; }" in body and "if (P == 1 && f.h) P = await f.h() ? 2 : 3;" in body and "return P == 3 ? 2 : (end(), nImg() > n);" in body  # v18 검수: 오류 글을 남김 · 안 누르면 안 붙임 · 누른 뒤 커서를 다시 끝으로
+    assert "const e = seek() && end()," in body and "if (!e && !T) return !1;" in body and "Y = e ? 'IMP' : 'IMP E';" in body  # v18 검수 2: 커서를 끝에 못 둬도 누름 없는 길은 까닭 'IMP E' → 본문 누름 → 붙여넣기
     assert "INSERT_IMAGES_TYPE" not in re.sub(r"//[^\n]*", "", body) and "INSERT_IMAGE_URLS" not in body and ".URL" not in body and "'url'" not in body  # 주소로 넣는 사진 길은 안 씀
     assert "'@ctype': 'image'" not in body and '"image"' not in body  # 사진 부품 JSON 을 직접 만들지 않음 (네이버 업로더를 거치지 않은 사진 금지)
     assert not re.search(r"setDocument(Data)?\(|save|publish|submit|delete|remove", body.replace("setDocumentTitle", "")), "금지 이름"
@@ -155,11 +156,11 @@ const ed = {
       add(comp(t === 'text' ? 'se-text' : t === 'quotation' ? 'se-quotation se-l-' + c.layout : 'se-horizontalLine se-l-' + c.layout,
         '<div class="se-section se-section-align-' + al + '">' + (t === 'horizontalLine' ? '<hr>' : ps) + '</div>')); } },
   getDocumentData() { return {document: {components: [{'@ctype': 'documentTitle', id: 'SE-t'}, ...(__model.length ? __model : [E0])]}}; },
-  getSelection() { return {focus: sel || {compId: E0.id, nodeId: 'SE-e0n', offset: 0}}; },
+  getSelection() { if (window.__selx) throw new Error('sel'); return {focus: sel || {compId: E0.id, nodeId: 'SE-e0n', offset: 0}}; },
   getDocumentTitle() { return window.__title || ''; },
   setDocumentTitle(t) { window.__title = t; document.querySelector('.se-documentTitle p').textContent = t; },
   isEmptyDocumentContent() { return !__model.length; },
-  focusComponentById(i) { __calls.push('focus'); sel = {compId: i, nodeId: null, offset: 0}; if (typeof wbFocus !== 'undefined') wbFocus = 'body'; },
+  focusComponentById(i) { __calls.push('focus'); if (window.__fcx) throw new Error('fc'); sel = {compId: i, nodeId: null, offset: 0}; if (typeof wbFocus !== 'undefined') wbFocus = 'body'; },
   focusTitle() { __calls.push('focusTitle'); sel = {compId: 'SE-t', nodeId: null, offset: 0}; if (typeof wbFocus !== 'undefined') wbFocus = 'title'; },
   setDocumentData() { __calls.push('setDocumentData'); }, };
 window.SE = {launcher: {_editors: {blogpc001: ed}, COMMAND: window.__noimg ? undefined : {IMAGE: window.__im
@@ -315,6 +316,11 @@ def _photo_run(setup: str, photos: int = 1) -> dict:
         posts[0]["photos"] = 2
         posts[0]["html"] = posts[0]["html"].replace("<p>첫 글 끝 문단.</p>", '<p>가운데 문단.</p><p><img src="https://dash.test/media/blog_issue_11_2_abcdef34.jpg"></p><p>첫 글 끝 문단.</p>')
         assert posts[0]["html"].count("<img") == 2
+    if "__fcx" in setup:  # 사진을 인용구 바로 뒤로 — end() 가 빈 글을 붙이고 focusComponentById 를 부르는 자리
+        img = '<p><img src="https://dash.test/media/blog_issue_11_1_abcdef12.jpg"></p>'
+        q = "<blockquote><p>포스트잇 한 줄</p></blockquote>"
+        assert img + q in posts[0]["html"]
+        posts[0]["html"] = posts[0]["html"].replace(img + q, q + img)
     editor = ta._editor().replace("</body></html>", FAKE_SE.replace("window.__model = [];", "window.__model = []; " + setup))
     out = subprocess.run([NODE, "-e", flow, editor, loader, json.dumps(posts, ensure_ascii=False), json.dumps({"mode": "xhr"})],
                          capture_output=True, text=True, timeout=300, env=env)
@@ -330,7 +336,10 @@ PHOTO_PATHS = [
     ("window.__im = 'real';", 2, 2, 0, "IMAGE_FILES", 0),   # 12/26 진짜 아이패드 표 (INSERT_IMAGES_TYPE 없음) — 두 장 모두 insertImagesByFileCommand {data:[{file}]}
     ("window.__im = 'images';", 2, 1, 2, "IMAGES", 0),      # ByFile 이 거절 → 바로 insertImagesCommand {type:'file'} (둘째 장은 ByFile 을 다시 안 부름)
     ("window.__im = 'none';", 2, 1, 1, "IMP F:0 I:Please, Input data type", 1),      # ByFile 은 조용히 아무 일 없음(10초 봄) · insertImagesCommand 는 던짐 → 본문 한 번 누름 부탁 뒤 그 사진만 파일 붙여넣기 · 둘째 장은 명령도 누름 부탁도 없이 붙여넣기
-    ("window.__noimg = 1;", 1, 0, 0, "IMP", 1),        # 사진 명령 표가 아예 없음 — 그래도 제목·글은 에디터 길 · 사진만 (본문 한 번 누른 뒤) 붙여넣기
+    ("window.__noimg = 1;", 1, 0, 0, "IMP", 1),
+    # v18 검수 2: 커서를 본문 끝에 못 둠 (진짜 기기에서 안 돌아 본 getSelection·focusComponentById 가 던짐) — 명령 없이 까닭 'IMP E' · 본문 한 번 누름 → 두 장 모두 붙여넣기 (예전: 사진 0/2 '사진 안 들어감')
+    ("window.__im = 'real'; window.__selx = 1;", 2, 0, 0, "IMP E", 1),
+    ("window.__im = 'real'; window.__fcx = 1;", 1, 0, 0, "IMP E", 1),        # 사진 명령 표가 아예 없음 — 그래도 제목·글은 에디터 길 · 사진만 (본문 한 번 누른 뒤) 붙여넣기
 ]
 
 

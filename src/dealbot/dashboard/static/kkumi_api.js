@@ -132,8 +132,8 @@ f.t = async t => {
   try {
     if (!await wait(seek, 8e3) || (Y = m() ? 'TT' : E.isEmptyDocumentContent() ? '' : 'BD')) return false;
     E.setDocumentTitle(t);
-    T = await wait(() => m() === z && d() === z, 4e3);
-    if (!T) Y = 'SC:' + (m() === z) + (d() === z), E = null, X = 1;
+    T = await wait(() => m() == z && d() == z, 4e3);
+    if (!T) Y = 'SC:' + (m() == z) + (d() == z), E = null, X = 1;
   } catch (e) { Y = 'X:' + e, E = null, X = 1; }
   return !!T;
 };
@@ -154,21 +154,22 @@ f.f = () => { try { return E.focusTitle(), 1; } catch (e) {} };
 //   본문 누름을 10분 동안 안 했으면(f.h 가 false) 그 사진과 그 글의 다음 사진은 붙여넣지 않음 (2 — 누른 적 없는 화면에 붙여넣지 않음) ·
 //   누른 뒤에는 커서를 다시 본문 맨 끝으로 (end — 주인이 누른 자리가 글 가운데일 수 있음) · 누르는 사이 늦게 들어온 사진이 있으면 붙여넣지 않음 (1) ·
 //   기억한 명령이 나중에 던지면 그때 (아직 안 눌렀으면) 본문 누름을 부탁하고 붙여넣기.
+// v18 검수 2: 커서를 본문 끝에 못 두면(end — getSelection·focusComponentById 가 진짜 기기에서 안 돌 수 있음) 명령은 건너뛰고 까닭 'IMP E' → 같은 ② 본문 누름 → 붙여넣기 (누름 없는 길만 · 누른 길은 0)
 // 돌려주는 값: 1 (true) 넘김 · 0 못 넘김 → 꾸미기 원래 길(파일 붙여넣기) · 2 붙여넣지도 않음 ('사진 안 들어감' — 커서를 본문 끝에 못 뒀고 누름 없는 길 · 본문 누름을 안 함)
 let P;
 f.i = async file => {
-  if (seek() ? !end() : 1) return T ? 2 : 0;
-  const data = [{file}], n = nImg();
-  Y = 'IMP';
-  for (const k of ['INSERT_IMAGE_FILES', 'INSERT_IMAGES']) if (P ? P === k : IM[k]) {
+  const e = seek() && end(), data = [{file}], n = nImg();
+  if (!e && !T) return !1;
+  Y = e ? 'IMP' : 'IMP E';
+  for (const k of ['INSERT_IMAGE_FILES', 'INSERT_IMAGES']) if (e && (P ? P == k : IM[k])) {
     let b = 0;
     try { Promise.resolve(E.execCommand(IM[k], k[13] ? {data} : {type: 'file', data})).catch(e => b = e); } catch (e) { b = e; }
-    if (P ? !b : (await wait(() => b || nImg() > n, 1e4), nImg() > n && R.notes.push('에디터 길 ' + (P = k).slice(7)))) return 1;
-    Y += ' ' + (k[13] || 'I') + ':' + ('' + (b && b.message || b)).slice(0, 24);
+    if (P ? !b : (await wait(() => b || nImg() > n, 1e4), nImg() > n && R.notes.push('에디터 길 ' + (P = k).slice(7)))) return !0;
+    Y += ' ' + (k[13] || 'I') + ':' + (b && b.message || '' + b).slice(0, 24);
   }
-  if (!(P > 0)) R.notes.push('에디터 길 ' + Y), P = 1;
-  if (P < 2 && f.h) P = await f.h() ? 2 : 3;
-  return P > 2 ? 2 : (end(), nImg() > n);
+  if (!+P) R.notes.push('에디터 길 ' + Y), P = 1;
+  if (P == 1 && f.h) P = await f.h() ? 2 : 3;
+  return P == 3 ? 2 : (end(), nImg() > n);
 };
 return f;
 })()
