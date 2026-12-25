@@ -403,6 +403,12 @@ async def dashboard_loop(bot: DealBot, stop: asyncio.Event) -> None:
                     log.info("earnings coupang: %s", got)
             except Exception as e:  # noqa: BLE001
                 log.warning("earnings coupang failed: %s", type(e).__name__)
+        try:  # 쿠팡 하루 수익 → 파밍 허브 가계부 (주인 12/25 — dashboard/ledger_push.py · 새로 읽었을 때만 · 15분마다 확인)
+            from dealbot.dashboard import ledger_push
+
+            await ledger_push.tick(bot)
+        except Exception as e:  # noqa: BLE001
+            log.warning("ledger push failed: %s", type(e).__name__)
         try:  # 올리기 할 일: 쇼츠 서버 일정 10분마다 읽기만 (주인 11/08 — dashboard/uploadplan.py, 5초 타임아웃)
             from dealbot.dashboard import uploadplan
 
