@@ -8,21 +8,36 @@
    사진 (v21) → 받은 사진 파일을 에디터 사진 넣기 명령(insertImagesCommand · type file)에 넘김 — 에디터 자기 업로더로 네이버 사진 서버에 올라감 (주소로 넣는 사진 부품은 쓰지 않음).
    링크 카드·태그는 꾸미기 원래 길 그대로 (툴바·발행창).
    부품 JSON 꼴은 공개 SE ONE 2.21.0 묶음을 우리 모의 화면에 띄워 확인 (12/23 — 툴바로 만든 부품의 getDocumentData 와 같은 꼴).
-   돌려주는 값: 이 식 = null (에디터 객체가 없음) 또는 함수 f(조각) → 넣었으면 true (꾸미기는 다음 조각으로) · 아니면 false (꾸미기 원래 붙여넣기 길).
+   돌려주는 값: 이 식 = 함수 f(조각) (v17 부터 늘 함수 — 전에는 에디터 객체가 없으면 null) → 넣었으면 true (꾸미기는 다음 조각으로) · 아니면 false (꾸미기 원래 붙여넣기 길).
    f.t(제목) → 빈 글에서 setDocumentTitle 로 제목을 넣고 모형·화면 모두 그 제목이면 true (하루치 한 번에가 제목 칸·본문 누름을 건너뜀).
-   f.i(사진 파일) → 커서를 본문 맨 끝에 두고 에디터 사진 넣기 명령에 넘겼으면 1 (v21 · 0·2 는 아래) · f.f() → 에디터 커서를 제목 칸으로 (v21 — 제목 가운데용). */
+   f.i(사진 파일) → 커서를 본문 맨 끝에 두고 에디터 사진 넣기 명령에 넘겼으면 1 (v21 · 0·2 는 아래) · f.f() → 에디터 커서를 제목 칸으로 (v21 — 제목 가운데용 · 됐으면 1 · 아니면 undefined).
+   하루치 v17 (12/25 — 주인 아이패드 v16 이 '① 제목 칸을 한 번 눌러 주세요': 에디터 속 길을 안 탔는데 까닭이 어디에도 안 남음):
+     ① 에디터 객체를 처음 한 번만 보던 것 → 쓸 때마다 찾음 (seek) · f.t 는 8초까지 기다림 (하루치는 글마다 글쓰기 화면을 새로 열어 .se-content 가 보이자마자 돎 — 에디터 등록이 늦으면 못 찾던 것)
+     ② 찾는 곳을 탭 없이 넣기 v3 (진짜 아이패드에서 됨)와 같게: 에디터 창의 SE · 책갈피를 누른 창의 SE × launcher · 자기 (전에는 에디터 창의 SE.launcher 만)
+     ③ 넣은 뒤 화면 제목은 제목 글 줄만 (안내 글 빼고 — 전에는 제목 칸 통째라 칸 안 단추 글자가 있으면 달랐음) · 모형 제목은 빈칸 빼고 견줌
+     ④ 이 식은 늘 함수 (에디터가 없으면 f(조각)=false · f.t=false · f.i=0 · f.f=0 — 예전 길 그대로) · f.y() = 에디터 속 길을 못 탄 까닭 (하루치가 화면 한 줄·요약·대시보드 메모에 적음):
+        SE 에디터 전역 없음 · FN:ED<n> _editors 는 있는데 blogpc001 도 하나뿐인 에디터도 아님(n개) · FN:<없는 메서드>1 · IM:<IMAGE 표 열쇠> 사진 넣기 명령 없음 · TT 모형 제목이 이미 있음 · BD 모형 본문이 안 빔 ·
+        X:<오류> · SC:<모형 제목이 맞나><화면 제목이 맞나> 넣었는데 다름 (SC:truefalse = 모형은 맞고 화면이 다름) · '' 됨 */
 (() => {
-let E = null;
-try {
-  const es = W.SE && W.SE.launcher && W.SE.launcher._editors || {}, ks = Object.keys(es);
-  const e = es.blogpc001 || (ks.length === 1 ? es[ks[0]] : null);
-  if (e && [e.execCommand, e.getDocumentData, e.setDocumentTitle, e.getDocumentTitle, e.isEmptyDocumentContent].every(x => typeof x === 'function')) E = e;
-} catch (e) {}
-if (!E) return null;
+let E = null, IM = 0, Y = '', T = 0;
+// 에디터 찾기 (찾았으면 1 · 못 찾았으면 까닭을 Y 에) — 명령 표는 빌드에 따라 SE.launcher.COMMAND (2.21.0) 또는 SE.COMMAND (주인 12/22 진단)
+// 책갈피 주소에서 { } [ ] 는 세 글자라 되도록 안 씀 (IM 처음 값 0 — 0.이름 은 undefined · Object.keys(0) 은 빈 목록)
+const seek = () => {
+  if (E) return 1;
+  Y = 'SE';
+  try {
+    for (const s of [W.SE, window.SE]) for (const l of [s && s.launcher, s]) {
+      const es = l && l._editors, ks = Object.keys(es || 0), e = es && (es.blogpc001 || (ks[1] ? 0 : es[ks[0]]));
+      const m = e ? '' + ['execCommand', 'getDocumentData', 'setDocumentTitle', 'getDocumentTitle', 'isEmptyDocumentContent'].filter(k => !e[k]) : 'ED';
+      if (!m) return E = e, IM = (l.COMMAND || s.COMMAND || 0).IMAGE || 0, 1;
+      if (es) Y = 'FN:' + m + ks.length;
+    }
+  } catch (e) {}
+};
 const AP = 'appendComponentsCommand';
 const FS = [11, 13, 15, 16, 19, 24, 28, 30, 34, 38];
 const FF = /nanum(gothic|myeongjo|barungothic|square|maruburi|uriddalsongeulssi|dasisijaghae|bareunhipi)/;
-const id = () => 'SE-' + (W.crypto && W.crypto.randomUUID ? W.crypto.randomUUID() : Date.now().toString(16) + '-' + Math.random().toString(16).slice(2));
+const id = () => 'SE-' + (W.crypto.randomUUID ? W.crypto.randomUUID() : Math.random().toString(16).slice(2));
 const hex = c => { const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)(,\s*0(\.0*)?\))?/.exec(c || ''); return m ? (m[4] ? '' : '#' + m.slice(1, 4).map(x => (+x).toString(16).padStart(2, '0')).join('')) : /^#[0-9a-f]{3,6}$/i.test(c || '') ? c.toLowerCase() : ''; };
 // 글자 하나의 꾸밈: 그 글자에서 문단(p)까지 감싼 칸을 거슬러 올라가며 가장 안쪽 값
 const st = (n, p) => {
@@ -75,53 +90,53 @@ const end = () => {
 };
 // 사진: 에디터의 사진 넣기 명령(SE.COMMAND.IMAGE.INSERT_IMAGES · type file)에 파일을 넘김 — 툴바 사진 단추와 같은 길이라 네이버 사진 서버로 올라감 (누름·붙여넣기 없음).
 // 돌려주는 값: 1 넘김 · 0 못 넘김 → 꾸미기 원래 길(파일 붙여넣기 — 주인이 본문을 누른 뒤라 자리가 맞음) · 2 못 넘겼고 누름 없는 길(f.t 로 제목을 넣은 글)이라 붙여넣지도 않음 ('사진 안 들어감')
-// 명령 표는 빌드에 따라 SE.launcher.COMMAND (2.21.0) 또는 SE.COMMAND (주인 12/22 진단)
-const IM = ((W.SE.launcher || {}).COMMAND || W.SE.COMMAND || {}).IMAGE || {};
 const kids = h => [...new DOMParser().parseFromString(h, 'text/html').body.children];
 // 화면 글 세기 (빈칸·안 보이는 글자 모두 빼고 — SE ONE 은 글자 조각마다 \ufeff 를 붙임)
 const cnt = s => tz(content().textContent).split(tz(s)).length - 1;
 const g = async p => {
   let c;
+  if (!seek()) return false;
   if (p.k === 'text') {
     const ch = kids(p.html);
     if (!ch.length || ch.some(e => !/^(P|H[1-6]|DIV)$/.test(e.tagName) || e.querySelector('img,table,iframe,video'))) return false;
     c = {id: id(), layout: 'default', value: ch.map(e => par(e, p.align === 'center')), '@ctype': 'text'};
   } else if (p.k === 'quote') c = {id: id(), layout: p.h ? 'default' : 'quotation_postit', value: kids(p.html).map(e => par(e)), '@ctype': 'quotation'};
   else if (p.k === 'rule') c = {id: id(), layout: p.L ? 'line1' : 'default', '@ctype': 'horizontalLine'};
-  else {
 // 링크 카드는 꾸미기 원래 길(툴바) — 그 전에 에디터 커서를 맨 끝으로 (v21 · 사진은 꾸미기 pic 이 f.i 로)
-    if (p.k === 'card') end();
-    return false;
-  }
+  else return p.k === 'card' && end(), false;
   const q0 = quotes(), l0 = lines(), pr = p.k === 'text' ? (p.lines[p.lines.length - 1] || '').slice(0, 20) : '', n0 = pr && cnt(pr), i0 = new Set(cs().map(x => x.id));
   try { E.execCommand(AP, {data: {components: [c]}}); } catch (e) { return false; }
 // 모형에 들어갔는지 — 에디터는 부품 id 를 새로 매기므로 '전에 없던 id + 같은 종류' 부품이 생겼는지 (안 생겼으면 꾸미기 원래 길로)
   if (!await wait(() => cs().some(x => !i0.has(x.id) && x['@ctype'] === c['@ctype']), 3000)) return false;
   const ok = await wait(() => p.k === 'quote' ? newOf(quotes, q0) : p.k === 'rule' ? newOf(lines, l0) : !pr || cnt(pr) > n0, 4000);
-  if (p.k === 'quote') { R.quotes[1]++; if (ok) R.quotes[0]++; }
-  if (p.k === 'rule') { R.lines[1]++; if (ok) R.lines[0]++; }
+  if (p.k === 'quote') R.quotes[1]++, ok && R.quotes[0]++;
+  if (p.k === 'rule') R.lines[1]++, ok && R.lines[0]++;
   if (!ok) R.bad.push('에디터 속 ' + p.k + ' 화면에 안 보임');
   R.api = (R.api || 0) + 1;
   await S(200);
   return true;
 };
 // 못 넣은 큰 따옴표 소제목은 꾸미기 원래 길(포스트잇)로 가므로 원래 차례(R.want)도 포스트잇으로
-const f = async p => { const ok = await g(p); if (!ok && p.h) { p.h = 0; R.want = want(ps); } return ok; };
+const f = async p => { const ok = await g(p); if (!ok && p.h) p.h = 0, R.want = want(ps); return ok; };
 // 제목: 빈 글(모형 제목·본문 모두 빈)에서만 · 넣은 뒤 모형·화면 모두 그 제목일 때만 true
 // v21: 사진 넣기 명령이 없는 에디터면 false — 누름 없는 길에서는 사진을 넣을 길이 없으므로 처음부터 예전 두 번 누름으로 (누름 없이 붙여넣는 사진은 자리를 믿을 수 없음)
-let T = 0;
+// v17: 에디터가 늦게 생기면 8초까지 기다림 · 못 탄 까닭은 Y (f.y)
 f.t = async t => {
-  const dt = () => tz((D.querySelector('.se-documentTitle') || {}).textContent || '');
+  const z = tz(t), m = () => tz(E.getDocumentTitle()), d = () => tz(qa(D, '.se-text-paragraph').filter(inTitle).map(real).join(''));
   try {
-    if (!IM.INSERT_IMAGES || !IM.INSERT_IMAGES_TYPE || E.getDocumentTitle() || !E.isEmptyDocumentContent()) return false;
+    if (!await wait(() => seek() && !(Y = m() ? 'TT' : E.isEmptyDocumentContent() ? '' : 'BD'), 8e3)) return false;
+    if (!IM.INSERT_IMAGES || !IM.INSERT_IMAGES_TYPE) return Y = 'IM:' + Object.keys(IM), false;
     E.setDocumentTitle(t);
-  } catch (e) { return false; }
-  return !!(T = await wait(() => E.getDocumentTitle() === t && dt() === tz(t), 3000));
+    T = await wait(() => m() === z && d() === z, 4e3);
+    if (!T) Y = 'SC:' + (m() === z) + (d() === z);
+  } catch (e) { Y = 'X:' + e; }
+  return !!T;
 };
+f.y = () => Y.slice(0, 60);
 // v21: 에디터 커서를 제목 칸으로 (focusTitle — 누름 없이) → 꾸미기 titleMid 의 도구줄 '가운데'가 제목에 먹음 (진짜 SE ONE 2.21.0 모의 화면: 제목 부품 align center)
-f.f = () => { try { E.focusTitle(); return 1; } catch (e) { return 0; } };
+f.f = () => { try { return E.focusTitle(), 1; } catch (e) {} };
 f.i = file => {
-  if (IM.INSERT_IMAGES && IM.INSERT_IMAGES_TYPE && end()) try { E.execCommand(IM.INSERT_IMAGES, {type: IM.INSERT_IMAGES_TYPE.FILE, data: [{file}]}); return 1; } catch (e) {}
+  if (seek() && IM.INSERT_IMAGES && IM.INSERT_IMAGES_TYPE && end()) try { return E.execCommand(IM.INSERT_IMAGES, {type: IM.INSERT_IMAGES_TYPE.FILE, data: [{file}]}), 1; } catch (e) {}
   return T ? 2 : 0;
 };
 return f;

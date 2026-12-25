@@ -49,7 +49,7 @@ def test_on_by_default_since_1224_and_off_switch_keeps_the_old_bookmarklet(monke
     assert not kkumi.api_on(None) and not kkumi.api_on(KV({"kkumi_api": "1"}))
     monkeypatch.setenv("KKUMI_API", "1")
     assert kkumi.api_on(KV({"kkumi_api": "0"}))
-    assert kkumi.version() == 21 and autopub.version() == 16
+    assert kkumi.version() == 21 and autopub.version() == 17
 
 
 def test_view_and_ack_follow_the_flag(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -313,6 +313,10 @@ def test_photo_goes_through_the_editor_image_command_and_without_it_the_run_goes
         assert ("insertImagesCommand" in calls) is (not noimg) and "setDocumentData" not in calls, calls
         asked = [x for x in got["bars"] if "눌러 주세요" in x]
         assert (got.get("hands", 0), bool(asked)) == ((2, True) if noimg else (0, False)), (noimg, got.get("hands"), asked)
+        # v17: 못 탄 까닭이 ① 안내 줄·끝 요약·메모에 (IM: = 사진 넣기 명령 표 없음) · 탄 판에는 아무것도 안 붙음
+        why = "에디터 길 IM:"
+        assert any("① 제목 칸을 한 번 눌러 주세요 · " + why in x for x in asked) is noimg and (why in got["bars"][-1]) is noimg and got["bars"][-1].endswith(" · v17"), (noimg, asked, got["bars"][-1])
+        assert (why in (got["done"][-1]["n"] or "")) is noimg and ("에디터 길" in " ".join(got["bars"])) is noimg, got["done"]
 
 
 @needs_node
@@ -332,3 +336,58 @@ def test_editor_path_build_still_asks_for_the_two_taps_when_the_page_has_no_edit
     a, b = got["pub"]
     assert a["title"] == "첫 글 제목이에요" and a["imgs"] == 1 and a["text"].lstrip().startswith("첫 글 첫 문단.") and b["title"] == "둘째 글 제목" and b["book"] is True
     assert got["hands"] == 4 and any("① 제목 칸을 한 번 눌러 주세요" in x for x in got["bars"]) and any("② 본문을 한 번 눌러 주세요" in x for x in got["bars"])
+    # v17: 까닭 SE (에디터 전역이 어느 창에도 없음) — ① 안내 줄 · 끝 요약 · 대시보드 메모
+    assert any("① 제목 칸을 한 번 눌러 주세요 · 에디터 길 SE" in x for x in got["bars"]) and "에디터 길 SE · v17" in got["bars"][-1], got["bars"][-3:]
+    assert all("에디터 길 SE" in d["n"] for d in got["done"] if d["r"] == "ok"), got["done"]
+
+
+def _flow_fake(fake: str, n: int = 1) -> dict:
+    from tests import test_dash_autopub as ta
+    env = _playwright_env()
+    if env is None:
+        pytest.skip("node playwright·크롬 없음")
+    loader = unquote(autopub.bookmarklet("https://dash.test/dashboard/api/autopub_act", "KEY", True)[len("javascript:"):])
+    out = subprocess.run([NODE, "-e", ta.FLOW, ta._editor().replace("</body></html>", fake), loader, json.dumps(ta._posts(ta._tomorrow())[:n], ensure_ascii=False), json.dumps({"mode": "xhr"})],
+                         capture_output=True, text=True, timeout=300, env=env)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout)
+
+
+SE_LINE = "window.SE = {launcher: {_editors: {blogpc001: ed}, COMMAND:"
+
+
+@needs_node
+def test_v17_editor_that_registers_late_is_still_found_and_needs_no_tap() -> None:
+    """v17 (12/25 주인 아이패드 v16 '① 제목 칸을 한 번 눌러 주세요'): 하루치는 글마다 글쓰기 화면을 새로 열어 .se-content 가 보이자마자 돎 —
+    에디터가 그 뒤에 등록돼도(여기서는 5초 뒤 · 그 전에는 _editors 가 빈 표) 8초까지 기다려 누름 없이 끝까지. v16 은 처음 한 번만 봐서 두 번 누름으로 갔음."""
+    assert FAKE_SE.count(SE_LINE) == 1
+    late = FAKE_SE.replace(SE_LINE, "window.SE = {launcher: {_editors: {}}}; setTimeout(() => { SE.launcher._editors.blogpc001 = ed; }, 5000); SE.launcher.COMMAND = 0 || {launcher: {_editors: 0, COMMAND:").replace(
+        "{FILE: 'file', URL: 'url'}}}}};", "{FILE: 'file', URL: 'url'}}}}}.launcher.COMMAND;")
+    got = _flow_fake(late, 2)
+    assert got["dialogs"] == [] and [d["r"] for d in got["done"]] == ["hold", "ok", "hold", "ok"], (got["done"], got["bars"][-6:])
+    assert got.get("hands", 0) == 0 and not any("눌러 주세요" in x or "에디터 길" in x for x in got["bars"]), [x for x in got["bars"] if "눌러" in x or "에디터 길" in x]
+    assert [a["title"] for a in got["pub"]] == ["첫 글 제목이에요", "둘째 글 제목"] and got["pub"][0]["imgs"] == 1 and got["bars"][-1].endswith(" · v17")
+
+
+@needs_node
+def test_v17_editor_on_the_bookmark_window_or_under_se_itself_and_title_box_with_extra_text() -> None:
+    """v17: 탭 없이 넣기 v3(진짜 아이패드에서 됨)처럼 넓게 찾음 — _editors·COMMAND 가 SE.launcher 가 아니라 SE 자신에 있어도 ·
+    화면 제목은 제목 글 줄만 견줌 (제목 칸 안에 단추 글자가 있어도 — v16 은 칸 통째라 달랐음)."""
+    flat = FAKE_SE.replace(SE_LINE, "document.querySelector('.se-documentTitle').insertAdjacentHTML('beforeend', '<button type=\"button\"><span>사진</span></button>');"
+                           " window.SE = {launcher: {}, _editors: {blogpc001: ed}, COMMAND:").replace("{FILE: 'file', URL: 'url'}}}}};", "{FILE: 'file', URL: 'url'}}}};")
+    assert flat != FAKE_SE
+    got = _flow_fake(flat)
+    assert [d["r"] for d in got["done"]] == ["hold", "ok"] and got.get("hands", 0) == 0 and not any("에디터 길" in x for x in got["bars"]), (got["done"], got["bars"][-4:])
+    assert got["pub"][0]["title"] == "첫 글 제목이에요" and got["pub"][0]["imgs"] == 1
+
+
+@needs_node
+def test_v17_records_why_the_editor_path_was_skipped() -> None:
+    """v17: 에디터 속 길을 못 탄 까닭이 ① 안내 줄 끝 · 끝 요약 · 대시보드 메모(done n)에 남음 — 다음 진짜 기기 시험에서 바로 보이게.
+    FN:<없는 메서드><에디터 수> · BD (모형 본문이 안 빔 — 8초 기다린 뒤)."""
+    for fake, why in ((FAKE_SE.replace("  getDocumentTitle() { return window.__title || ''; },\n", ""), "에디터 길 FN:getDocumentTitle1"),
+                      (FAKE_SE.replace("isEmptyDocumentContent() { return !__model.length; }", "isEmptyDocumentContent() { return false; }"), "에디터 길 BD")):
+        assert fake != FAKE_SE
+        got = _flow_fake(fake)
+        assert [d["r"] for d in got["done"]] == ["hold", "ok"] and got["hands"] == 2, (why, got["done"], got["bars"][-4:])
+        assert any("① 제목 칸을 한 번 눌러 주세요 · " + why in x for x in got["bars"]) and (why + " · v17") in got["bars"][-1] and why in got["done"][-1]["n"], (why, got["bars"][-3:], got["done"])
