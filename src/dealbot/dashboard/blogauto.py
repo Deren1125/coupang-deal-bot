@@ -579,6 +579,30 @@ def _cover_preview(v: Any) -> dict[str, Any] | None:
             "items": items}
 
 
+COVER_POSTS_MAX = 24
+COVER_SKIPS_MAX = 8
+
+
+def _cover_previews(v: Any) -> dict[str, Any] | None:
+    """대표 시안 모아 보기 (Blog-Auto dashview._cover_preview · 주인 12/25 '대표 시안 보기가 안 보여' — 글이 발행되면 posts 칸에서 빠져 시안도 사라졌음):
+    {note, shown, today, day_max, skips: {까닭: 글 수}, posts: [{pid, title, phrase, published, sample, items}]} — 시안이 0편이어도 note(왜 없는지).
+    칸이 없거나 틀리면 None (예전 Blog-Auto · 미리보기 꺼짐 → coverprev 가 글마다 칸으로)."""
+    if not isinstance(v, dict) or not isinstance(v.get("posts"), list):
+        return None
+    posts = []
+    for x in v["posts"][:COVER_POSTS_MAX]:
+        if not isinstance(x, dict) or not (pid := _count(x.get("pid"), top=10**9)) or (cv := _cover_preview(x)) is None:
+            continue
+        posts.append({"pid": pid, "title": _one_line(x.get("title"), 60) or "", "phrase": cv["phrase"], "items": cv["items"],
+                      "published": x.get("published") is True, "sample": x.get("sample") is True})
+    skips = {}
+    for k, n in list(v["skips"].items())[:COVER_SKIPS_MAX] if isinstance(v.get("skips"), dict) else []:
+        if (name := _one_line(k, 20)) and (cnt := _count(n, top=10**4)):
+            skips[name] = cnt
+    return {"note": _one_line(v.get("note"), 160) or "", "shown": _count(v.get("shown"), top=10**4) or 0,
+            "today": _count(v.get("today"), top=1000) or 0, "day_max": _count(v.get("day_max"), top=1000) or 0, "skips": skips, "posts": posts}
+
+
 FAIL_KINDS = ("memory", "busy", "login", "editor", "ai", "other")
 FAIL_AUTO = ("pending", "done", "no")
 
@@ -2027,7 +2051,8 @@ def parse_v2(data: dict[str, Any], media_base: str | None = None) -> dict[str, A
                            "lookbook": _lookbook(data.get("lookbook")),
                            "ably_rank": _ably_rank(data.get("ably_rank")),  # 에이블리 코디 랭킹 캡처 (LB-15 주인 11/07)
                            "ably_requests": _ably_requests(data.get("ably_requests")),  # 에이블리 링크 부탁 (주인 10/28 — 할 일 탭)
-                           "public_stats": _public_stats(data.get("public_stats"))}  # 로그인 없이 읽은 숫자 (주인 10/30)
+                           "public_stats": _public_stats(data.get("public_stats")),  # 로그인 없이 읽은 숫자 (주인 10/30)
+                           "cover_preview": _cover_previews(data.get("cover_preview"))}  # 대표 시안 모아 보기 (주인 12/25 — 발행된 글 시안도)
     posts = data.get("posts") if isinstance(data.get("posts"), dict) else {}
     for blog in V2_BLOGS:
         rows = posts.get(blog) if isinstance(posts.get(blog), list) else []

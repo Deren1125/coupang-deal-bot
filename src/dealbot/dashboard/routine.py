@@ -427,7 +427,7 @@ def view(bot: Any, now: float | None = None) -> dict[str, Any]:
         ex = {"rising": [], "rests": []}
     ex["stats"] = None  # '오늘 통계 보내기' 할 일 줄은 뺌 (주인 11/14 — 알림으로: notify/stats_remind)
     ex.update(meta(bot, now))
-    try:  # '대표 시안 보기 (n편)' 한 줄 (주인 12/23 — coverprev · 미리보기 글이 없으면 칸 없음)
+    try:  # '대표 시안 보기 (n편)' 한 줄 (주인 12/23 — coverprev · 12/25: 0편이어도 '0편 · 아직 만든 시안 없음' 으로 보임 — 예전 Blog-Auto·미리보기 꺼짐이면 칸 없음)
         from dealbot.dashboard import coverprev
 
         if (cv := coverprev.link(bot)):
