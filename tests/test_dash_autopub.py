@@ -104,8 +104,8 @@ def test_bookmarklet_carries_the_whole_runner_and_fetches_no_code() -> None:
     assert "u:'https://dash.example/dashboard/api/autopub_act'" in js and f"k:'{autopub.key(db)}'" in js and "@@" not in js
     # v16: 책갈피 = 이름 줄이기(jsmangle) 한 것 — 줄이기 전 코드(_plain)에 꾸미기 코드가 통째로 (한글 글만 글자 표로 다시 쌈 · test_dash_jsmangle 이 줄인 것과 같은 코드임을 봄)
     plain = autopub._plain()
-    assert '["derenpick","issue","데런픽"]' in js and "credentials:'omit'" in plain and js[:-len(autopub.TAIL)] != plain[:-len(autopub.TAIL)]
-    assert js == jsmangle.mangle(plain).replace("@@URL@@", "https://dash.example/dashboard/api/autopub_act").replace("@@KEY@@", autopub.key(db)).replace("@@BLOGS@@", seoi.blogs_json())
+    assert '["derenpick","issue"]' in js and "데런픽" not in js and "credentials:'omit'" in plain and js[:-len(autopub.TAIL)] != plain[:-len(autopub.TAIL)]
+    assert js == jsmangle.mangle(plain).replace("@@URL@@", "https://dash.example/dashboard/api/autopub_act").replace("@@KEY@@", autopub.key(db)).replace("@@BLOGS@@", autopub._blogs())
     assert autopub._repack(autopub._join(seoi.pack(kkumi.minify(autopub._shell(), let=True)).replace(autopub.SLOT, autopub._zcore(kkumi.minify(autopub._core(), let=True))))) in plain
     # 원격 코드 실행 없음: 받은 글을 코드로 돌리는 길이 없고, 대시보드에 코드를 달라고 하지 않음 · 쿠키를 읽지 않음 (줄이기 전·뒤 모두 — 줄인 뒤는 여러 번 나오는 따옴표 글이 이름으로 바뀜)
     for word in ("new Function", "Function(", "eval(", "a:'code'", "import(", "createElement('script')", "prompt(", "cookie"):
@@ -166,6 +166,24 @@ PUBBED = {"finance": 1, "issue": 1, "hotdeal": 1}
 
 def _go(bot: DealBot, now: float, pub: dict[str, Any] | None = PUBBED, **form: str) -> dict[str, Any]:
     return autopub.act(bot.db, {"k": autopub.key(bot.db), **form}, tz=TZ, now=now, rv=routine.view(bot, now=now), rng=Rng(), pub=pub)
+
+
+def test_finished_run_leaves_an_end_line_for_the_todo_tab(bot: DealBot, tmp_path: Path) -> None:
+    """v17 검수 (주인 12/25 — 마지막 글이 발행되면 네이버가 글 화면으로 옮겨 책갈피 끝 요약이 사라짐): 마지막 ok 뒤 남은 글이 0 이면 서버가 '판 끝'을 남겨
+    할 일 탭 그 블로그 줄에 '✓ 오늘 하루치 끝 HH:MM — ○편 올림' (에디터 길을 못 탄 글이 있었으면 그 까닭도) — 화면이 옮겨져도 보임."""
+    with_routine(tmp_path, _rows(DAY))
+    t = at(bot, DAY, "10:00")
+    d: dict[str, Any] = {}
+    line = ""
+    for i in range(3):
+        now = t + i * 100
+        rid = _go(bot, now, a="next", b="issue")["next"]["id"]
+        _go(bot, now + 5, a="done", b="issue", id=rid, r="hold")
+        d = _go(bot, now + 20, a="done", b="issue", id=rid, r="ok", n="에디터 길 SE" if i == 0 else "")
+        line = autopub.today(bot.db, now + 30, TZ, routine.view(bot, now=now + 30))["by"]["issue"]["line"]
+        assert d["left"] == 2 - i and ("하루치 끝" in line) == (i == 2), (i, d, line)
+    assert line.startswith("하루치 한 번에: 올린 글 3 · ✓ 오늘 하루치 끝 10:03 — 데런픽 3편 올림 (에디터 길 SE)"), line
+    assert routine.view(bot, now=t + 300)["autopub"]["issue"] == line
 
 
 def test_act_serves_only_fit_posts_in_slot_order_with_their_reserve_times(bot: DealBot, tmp_path: Path) -> None:
@@ -701,7 +719,10 @@ def test_one_tap_fills_checks_and_publishes_two_posts() -> None:
     assert any("1/2 「첫 글 제목이에요」 지금 발행 — 확인하는 중" in x for x in got["bars"]) and any("2/2 「둘째 글 제목」 예약 " in x and "19:40 발행 — 확인하는 중" in x for x in got["bars"])
     assert any("다음 글 2/2 — 1초 쉬어요" in x for x in got["bars"])
     assert got["end"].startswith("하루치 한 번에 · 데런픽: 지금 올릴 준비된 글이 없어요 · 올린 글 2 · 할 일 체크 2") and got["end"].endswith(f" · v{autopub.version()}"), got["end"]
-    assert len(got["lines"]) == 2 and all(x.startswith("✓ 올렸어요") and "할 일 줄 체크 ✓" in x for x in got["lines"]) and "글 번호 223000000001" in got["lines"][0]
+    # v17 검수 (주인 12/25 '마지막 글 뒤 끝 요약이 안 보임'): 마지막 글은 발행 전에 요약 줄(이 글까지 센 것)을 먼저 (둘째 줄) — 그 뒤 발행 · ✓ 줄
+    ok_lines = [got["lines"][0], got["lines"][2]]
+    assert len(got["lines"]) == 3 and got["lines"][1] == f"2/2 끝 — 할 일 탭에 남아요 · 올린 글 2 · 할 일 체크 2 · v{autopub.version()}", got["lines"]
+    assert all(x.startswith("✓ 올렸어요") and "할 일 줄 체크 ✓" in x for x in ok_lines) and "글 번호 223000000001" in got["lines"][0]
     # 네이버 화면이 맨 위 창을 글 주소로 옮기려 했지만 진행기는 누른 화면에 그대로 (sandbox) · 끝나면 글쓰기 창을 치움
     assert got["url"] == "https://blog.naver.com/derenpick/postwrite" and got["frames"] == 0 and got["next"] == ["", "", ""] and got["taps"] == 1
 

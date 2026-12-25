@@ -17,16 +17,22 @@
      ③ 넣은 뒤 화면 제목은 제목 글 줄만 (안내 글 빼고 — 전에는 제목 칸 통째라 칸 안 단추 글자가 있으면 달랐음) · 모형 제목은 빈칸 빼고 견줌
      ④ 이 식은 늘 함수 (에디터가 없으면 f(조각)=false · f.t=false · f.i=0 · f.f=0 — 예전 길 그대로) · f.y() = 에디터 속 길을 못 탄 까닭 (하루치가 화면 한 줄·요약·대시보드 메모에 적음):
         SE 에디터 전역 없음 · FN:ED<n> _editors 는 있는데 blogpc001 도 하나뿐인 에디터도 아님(n개) · FN:<없는 메서드>1 · IM:<IMAGE 표 열쇠> 사진 넣기 명령 없음 · TT 모형 제목이 이미 있음 · BD 모형 본문이 안 빔 ·
-        X:<오류> · SC:<모형 제목이 맞나><화면 제목이 맞나> 넣었는데 다름 (SC:truefalse = 모형은 맞고 화면이 다름) · '' 됨 */
+        X:<오류> · SC:<모형 제목이 맞나><화면 제목이 맞나> 넣었는데 다름 (SC:truefalse = 모형은 맞고 화면이 다름) · '' 됨
+   v17 검수 고침 (12/25):
+     ① 하루치 이어가기 길(글쓰기를 새 iframe 으로 엶)은 f.o = 1 → 글을 쓰는 창(W)의 SE 만 봄. 책갈피를 누른 창이 글쓰기 화면이면 그 창의 SE 는 이미 비운 옛 화면의 에디터 —
+        새 창 에디터가 늦게 등록되면 옛 에디터를 먼저 잡아 글이 옛 모형으로 들어가던 것 (발행 0편). 꾸미기 책갈피·글마다 한 번 길은 그대로 두 창 모두.
+     ② 제목을 넣었는데 화면(D)에 안 보이면(SC) 그 에디터는 이 문서 것이 아님 → 버리고 다시 찾지 않음 (X) — 그 글은 본문·사진도 예전 두 번 누름 길.
+     ③ 모형이 빈 글이 아니면(TT·BD) 8초 기다리지 않고 바로 예전 길. */
 (() => {
-let E = null, IM = 0, Y = '', T = 0;
+let E = null, IM = 0, Y = '', T = 0, X = 0;
 // 에디터 찾기 (찾았으면 1 · 못 찾았으면 까닭을 Y 에) — 명령 표는 빌드에 따라 SE.launcher.COMMAND (2.21.0) 또는 SE.COMMAND (주인 12/22 진단)
 // 책갈피 주소에서 { } [ ] 는 세 글자라 되도록 안 씀 (IM 처음 값 0 — 0.이름 은 undefined · Object.keys(0) 은 빈 목록)
 const seek = () => {
   if (E) return 1;
+  if (X) return;
   Y = 'SE';
   try {
-    for (const s of [W.SE, window.SE]) for (const l of [s && s.launcher, s]) {
+    for (const s of [W.SE, f.o ? 0 : window.SE]) for (const l of [s && s.launcher, s]) {
       const es = l && l._editors, ks = Object.keys(es || 0), e = es && (es.blogpc001 || (ks[1] ? 0 : es[ks[0]]));
       const m = e ? '' + ['execCommand', 'getDocumentData', 'setDocumentTitle', 'getDocumentTitle', 'isEmptyDocumentContent'].filter(k => !e[k]) : 'ED';
       if (!m) return E = e, IM = (l.COMMAND || s.COMMAND || 0).IMAGE || 0, 1;
@@ -120,23 +126,24 @@ const g = async p => {
 const f = async p => { const ok = await g(p); if (!ok && p.h) p.h = 0, R.want = want(ps); return ok; };
 // 제목: 빈 글(모형 제목·본문 모두 빈)에서만 · 넣은 뒤 모형·화면 모두 그 제목일 때만 true
 // v21: 사진 넣기 명령이 없는 에디터면 false — 누름 없는 길에서는 사진을 넣을 길이 없으므로 처음부터 예전 두 번 누름으로 (누름 없이 붙여넣는 사진은 자리를 믿을 수 없음)
-// v17: 에디터가 늦게 생기면 8초까지 기다림 · 못 탄 까닭은 Y (f.y)
+// v17: 에디터가 늦게 생기면 8초까지 기다림 · 못 탄 까닭은 Y (f.y) · 빈 글이 아니면 바로 false · 화면에 안 보이면 그 에디터를 버림 (E = null · X)
 f.t = async t => {
   const z = tz(t), m = () => tz(E.getDocumentTitle()), d = () => tz(qa(D, '.se-text-paragraph').filter(inTitle).map(real).join(''));
   try {
-    if (!await wait(() => seek() && !(Y = m() ? 'TT' : E.isEmptyDocumentContent() ? '' : 'BD'), 8e3)) return false;
+    if (!await wait(seek, 8e3) || (Y = m() ? 'TT' : E.isEmptyDocumentContent() ? '' : 'BD')) return false;
     if (!IM.INSERT_IMAGES || !IM.INSERT_IMAGES_TYPE) return Y = 'IM:' + Object.keys(IM), false;
     E.setDocumentTitle(t);
     T = await wait(() => m() === z && d() === z, 4e3);
-    if (!T) Y = 'SC:' + (m() === z) + (d() === z);
-  } catch (e) { Y = 'X:' + e; }
+    if (!T) Y = 'SC:' + (m() === z) + (d() === z), E = null, X = 1;
+  } catch (e) { Y = 'X:' + e, E = null, X = 1; }
   return !!T;
 };
 f.y = () => Y.slice(0, 60);
 // v21: 에디터 커서를 제목 칸으로 (focusTitle — 누름 없이) → 꾸미기 titleMid 의 도구줄 '가운데'가 제목에 먹음 (진짜 SE ONE 2.21.0 모의 화면: 제목 부품 align center)
 f.f = () => { try { return E.focusTitle(), 1; } catch (e) {} };
 f.i = file => {
-  if (seek() && IM.INSERT_IMAGES && IM.INSERT_IMAGES_TYPE && end()) try { return E.execCommand(IM.INSERT_IMAGES, {type: IM.INSERT_IMAGES_TYPE.FILE, data: [{file}]}), 1; } catch (e) {}
+// (INSERT_IMAGES_TYPE 이 없으면 아래 .FILE 에서 오류 → catch — 못 넘김)
+  if (seek() && IM.INSERT_IMAGES && end()) try { return E.execCommand(IM.INSERT_IMAGES, {type: IM.INSERT_IMAGES_TYPE.FILE, data: [{file}]}), 1; } catch (e) {}
   return T ? 2 : 0;
 };
 return f;

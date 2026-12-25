@@ -145,6 +145,6 @@ def test_v11_late_card_publishes_without_a_stop() -> None:
 def test_v11_dropped_card_does_not_trip_the_order_check_and_publishes_with_a_note() -> None:
     got = _ap({"never": 1})
     assert [d["r"] for d in got["done"]] == ["hold", "ok"], got["done"]
-    assert got["done"][-1]["n"] == "카드 안 됨 (건너뜀)" and "카드 안 됨" in got["lines"][0], (got["done"], got["lines"])
+    assert got["done"][-1]["n"] == "카드 안 됨 (건너뜀)" and "카드 안 됨" in got["lines"][-1], (got["done"], got["lines"])
     assert URL not in got["pub"][0]["text"] and "카드 아래 끝 문단이에요." in got["pub"][0]["text"]
 

@@ -108,7 +108,7 @@ def test_autopub_with_the_editor_path_fits_the_bookmark_limit(monkeypatch: pytes
     b0 = shortcut.build_shortcut_script("https://x.example", autopub_key="a", seoi_key="b", stat_key="c", post_audit_key="d")
     assert "appendComponentsCommand" not in json.dumps(b0, ensure_ascii=False)
     js = autopub.runner(True)
-    assert "const A = k.API && body0 && !tt() && await k.API.t(it.title);" in js and "if (!A) await settle(name, 1);" in js
+    assert "const C = k.API && body0 && !tt(), A = C && await k.API.t(it.title);" in js and "if (k.API) k.API.o = !DIR;" in js and "if (!A) await settle(name, 1);" in js
     # 한도를 넘는 판이 다시 생기면: 연결 탭은 예전 길 판 + 안내 (안전망 그대로)
     monkeypatch.setattr(autopub, "LEN_MAX", len(v0["code"]) + 10)
     db.v["kkumi_api"] = "1"
@@ -315,7 +315,7 @@ def test_photo_goes_through_the_editor_image_command_and_without_it_the_run_goes
         assert (got.get("hands", 0), bool(asked)) == ((2, True) if noimg else (0, False)), (noimg, got.get("hands"), asked)
         # v17: 못 탄 까닭이 ① 안내 줄·끝 요약·메모에 (IM: = 사진 넣기 명령 표 없음) · 탄 판에는 아무것도 안 붙음
         why = "에디터 길 IM:"
-        assert any("① 제목 칸을 한 번 눌러 주세요 · " + why in x for x in asked) is noimg and (why in got["bars"][-1]) is noimg and got["bars"][-1].endswith(" · v17"), (noimg, asked, got["bars"][-1])
+        assert any("① 제목 칸을 한 번 눌러 주세요 · " + why in x for x in asked) is noimg and ("에디터 길 1편 IM:" in got["bars"][-1]) is noimg and got["bars"][-1].endswith(" · v17"), (noimg, asked, got["bars"][-1])
         assert (why in (got["done"][-1]["n"] or "")) is noimg and ("에디터 길" in " ".join(got["bars"])) is noimg, got["done"]
 
 
@@ -337,7 +337,7 @@ def test_editor_path_build_still_asks_for_the_two_taps_when_the_page_has_no_edit
     assert a["title"] == "첫 글 제목이에요" and a["imgs"] == 1 and a["text"].lstrip().startswith("첫 글 첫 문단.") and b["title"] == "둘째 글 제목" and b["book"] is True
     assert got["hands"] == 4 and any("① 제목 칸을 한 번 눌러 주세요" in x for x in got["bars"]) and any("② 본문을 한 번 눌러 주세요" in x for x in got["bars"])
     # v17: 까닭 SE (에디터 전역이 어느 창에도 없음) — ① 안내 줄 · 끝 요약 · 대시보드 메모
-    assert any("① 제목 칸을 한 번 눌러 주세요 · 에디터 길 SE" in x for x in got["bars"]) and "에디터 길 SE · v17" in got["bars"][-1], got["bars"][-3:]
+    assert any("① 제목 칸을 한 번 눌러 주세요 · 에디터 길 SE" in x for x in got["bars"]) and "에디터 길 1편 SE,2편 SE · v17" in got["bars"][-1], got["bars"][-3:]
     assert all("에디터 길 SE" in d["n"] for d in got["done"] if d["r"] == "ok"), got["done"]
 
 
@@ -385,9 +385,85 @@ def test_v17_editor_on_the_bookmark_window_or_under_se_itself_and_title_box_with
 def test_v17_records_why_the_editor_path_was_skipped() -> None:
     """v17: 에디터 속 길을 못 탄 까닭이 ① 안내 줄 끝 · 끝 요약 · 대시보드 메모(done n)에 남음 — 다음 진짜 기기 시험에서 바로 보이게.
     FN:<없는 메서드><에디터 수> · BD (모형 본문이 안 빔 — 8초 기다린 뒤)."""
-    for fake, why in ((FAKE_SE.replace("  getDocumentTitle() { return window.__title || ''; },\n", ""), "에디터 길 FN:getDocumentTitle1"),
-                      (FAKE_SE.replace("isEmptyDocumentContent() { return !__model.length; }", "isEmptyDocumentContent() { return false; }"), "에디터 길 BD")):
+    for fake, why in ((FAKE_SE.replace("  getDocumentTitle() { return window.__title || ''; },\n", ""), "FN:getDocumentTitle1"),
+                      (FAKE_SE.replace("isEmptyDocumentContent() { return !__model.length; }", "isEmptyDocumentContent() { return false; }"), "BD")):
         assert fake != FAKE_SE
         got = _flow_fake(fake)
         assert [d["r"] for d in got["done"]] == ["hold", "ok"] and got["hands"] == 2, (why, got["done"], got["bars"][-4:])
-        assert any("① 제목 칸을 한 번 눌러 주세요 · " + why in x for x in got["bars"]) and (why + " · v17") in got["bars"][-1] and why in got["done"][-1]["n"], (why, got["bars"][-3:], got["done"])
+        assert any("① 제목 칸을 한 번 눌러 주세요 · 에디터 길 " + why in x for x in got["bars"]) and ("에디터 길 1편 " + why + " · v17") in got["bars"][-1], (why, got["bars"][-3:])
+        assert ("에디터 길 " + why) in got["done"][-1]["n"], (why, got["done"])
+
+
+# ---------------------------------------------------------------- v17 검수 고침 (12/25)
+TOP_PROBE = "out.top = await p.evaluate(() => [window.__model.length, window.__title || '', window.__calls.length]).catch(e => String(e));\n  out.url = p.url();"
+
+
+def _flow_x(fake: str, flow: str, n: int = 1, **opt: object) -> dict:
+    from tests import test_dash_autopub as ta
+    env = _playwright_env()
+    if env is None:
+        pytest.skip("node playwright·크롬 없음")
+    loader = unquote(autopub.bookmarklet("https://dash.test/dashboard/api/autopub_act", "KEY", True)[len("javascript:"):])
+    out = subprocess.run([NODE, "-e", flow, ta._editor().replace("</body></html>", fake), loader, json.dumps(ta._posts(ta._tomorrow())[:n], ensure_ascii=False),
+                          json.dumps({"mode": "xhr", **opt})], capture_output=True, text=True, timeout=400, env=env)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout)
+
+
+@needs_node
+@pytest.mark.parametrize("tolerant", [False, True])
+def test_v17_stale_editor_of_the_pressed_window_is_never_used(tolerant: bool) -> None:
+    """검수 (12/25): 책갈피를 누른 창이 글쓰기 화면 자체(PostWriteForm)면 그 창의 SE 에는 이미 비운 옛 화면의 에디터가 등록돼 있음 —
+    새 iframe 의 에디터가 5초 늦게 등록되면 v17 은 옛 에디터를 먼저 잡아 글이 옛 모형으로 들어가고 발행 0편.
+    이어가기 길은 글을 쓰는 창의 에디터만 봄 (API.o) → 누름 없이 끝까지 발행하고, 누른 창의 옛 에디터에는 아무것도 안 씀.
+    tolerant = 옛 에디터의 setDocumentTitle 이 오류 없이 모형만 바꾸는 꼴 (화면 확인 SC 로만 드러남)."""
+    from tests import test_dash_autopub as ta
+    late = FAKE_SE.replace(SE_LINE, "window.SE = {launcher: {_editors: {}}}; setTimeout(() => { SE.launcher._editors.blogpc001 = ed; }, window.top === window ? 0 : 5000);"
+                           " SE.launcher.COMMAND = 0 || {launcher: {_editors: 0, COMMAND:").replace("{FILE: 'file', URL: 'url'}}}}};", "{FILE: 'file', URL: 'url'}}}}}.launcher.COMMAND;")
+    if tolerant:
+        late = late.replace("document.querySelector('.se-documentTitle p').textContent = t;", "(document.querySelector('.se-documentTitle p') || {}).textContent = t;")
+    assert late.count("window.top === window ? 0 : 5000") == 1 and (not tolerant or "|| {}).textContent = t;" in late)
+    flow = ta.FLOW.replace("const write = 'https://blog.naver.com/' + (opt.blog || 'derenpick') + '/postwrite';", "const write = 'https://blog.naver.com/PostWriteForm.naver?blogId=derenpick&mode=xhr';").replace(
+        "await p.frames()[1].waitForSelector('.se-content')", "await p.mainFrame().waitForSelector('.se-content')").replace("out.url = p.url();", TOP_PROBE)
+    assert flow.count("PostWriteForm.naver?blogId=derenpick") == 1 and "p.mainFrame().waitFor" in flow and flow.count("out.top = ") == 1
+    got = _flow_x(late, flow, give_up=150)
+    assert got["dialogs"] == [] and [d["r"] for d in got["done"]] == ["hold", "ok"], (got["done"], got["bars"][-6:])
+    assert [(a["title"], a["imgs"]) for a in got["pub"]] == [("첫 글 제목이에요", 1)] and got["pub"][0]["text"].lstrip("\ufeff").startswith("첫 글 첫 문단."), got["pub"]
+    assert got["top"] == [0, "", 0], got["top"]  # 누른 창의 옛 에디터: 모형·제목·명령 모두 그대로
+    assert got.get("hands", 0) == 0 and not any("에디터 길" in x for x in got["bars"]), got["bars"][-4:]
+
+
+@needs_node
+def test_v17_editor_whose_title_never_shows_on_this_screen_is_dropped_for_the_whole_post() -> None:
+    """검수 (12/25): 제목을 넣었는데 이 글쓰기 화면에 안 보이면(SC) 그 에디터는 이 문서 것이 아님 → 버림 —
+    그 글은 본문도 에디터 명령(appendComponents)으로 넣지 않고 예전 두 번 누름·붙여넣기로 끝까지 (전에는 제목만 예전 길 · 본문은 그 에디터로)."""
+    from tests import test_dash_autopub as ta
+    fake = FAKE_SE.replace("document.querySelector('.se-documentTitle p').textContent = t;", "")
+    assert fake != FAKE_SE
+    flow = ta.FLOW.replace("if (u.pathname === '/RabbitWrite.naver') {", "if (u.pathname === '/RabbitWrite.naver') { out.calls = (out.calls || []).concat([await q.frame().evaluate(() => window.__calls)]);")
+    assert flow.count("window.__calls") == 1
+    got = _flow_x(fake, flow)
+    assert [d["r"] for d in got["done"]] == ["hold", "ok"] and got["hands"] == 2, (got["done"], got["bars"][-4:])
+    assert any("① 제목 칸을 한 번 눌러 주세요 · 에디터 길 SC:truefalse" in x for x in got["bars"]) and "에디터 길 1편 SC:truefalse · v17" in got["bars"][-1], got["bars"][-3:]
+    assert got["calls"] == [[]] and got["pub"][0]["title"] == "첫 글 제목이에요" and got["pub"][0]["text"].lstrip("\ufeff").startswith("첫 글 첫 문단."), (got["calls"], got["pub"])
+
+
+@needs_node
+def test_v17_reason_is_per_post_and_the_last_post_shows_the_summary_before_publishing() -> None:
+    """검수 (12/25): ① 에디터 길 까닭은 글마다 새로 — 첫 글만 못 탔으면(BD) 둘째 글의 안내·메모에는 안 붙고, 끝 요약에는 글마다 한 번씩 '에디터 길 1편 BD,2편 ok'.
+    ② 빈 글이 아니면(BD) 8초 기다리지 않고 바로 ① 안내. ③ 주인 12/25 '마지막 글 뒤 끝 요약이 안 보임' (네이버가 글 화면으로 옮김):
+    마지막 글은 발행을 누르기 전에 요약 줄(이 글까지 센 것)을 먼저 보임."""
+    # 글쓰기 화면이 뜬 차례 (누른 화면 1 · 첫 글 2 · 둘째 글 3) — 첫 글의 에디터만 본문이 안 빈 모형
+    fake = FAKE_SE.replace("isEmptyDocumentContent() { return !__model.length; }", "isEmptyDocumentContent() { return NTH !== 2 && !__model.length; }").replace(
+        "window.__model = [];", "window.__model = []; const NTH = window.top.__nth = (window.top.__nth || 0) + 1;")
+    assert "NTH !== 2" in fake and "const NTH" in fake
+    from tests import test_dash_autopub as ta
+    got = _flow_x(fake, ta.FLOW, 2)
+    assert [d["r"] for d in got["done"]] == ["hold", "ok", "hold", "ok"] and got["hands"] == 2, (got["done"], got["bars"][-6:])
+    first = [x for x in got["bars"] if "1/2 「" in x]
+    assert any(x.endswith("① 제목 칸을 한 번 눌러 주세요 · 에디터 길 BD") for x in first) and not any("에디터 길" in x for x in got["bars"] if "2/2 「" in x), got["bars"]
+    assert "에디터 길 BD" in got["done"][1]["n"] and "에디터 길" not in (got["done"][3]["n"] or ""), got["done"]
+    assert got["bars"][-1].endswith(" · 올린 글 2 · 할 일 체크 2 · 에디터 길 1편 BD,2편 ok · v17"), got["bars"][-1]
+    last = [x for x in got["lines"] if x.startswith("2/2 끝 — 할 일 탭에 남아요 · 올린 글 2 · 할 일 체크 2")]
+    assert len(last) == 1 and last[0].endswith(" · 에디터 길 1편 BD,2편 ok · v17") and got["lines"].index(last[0]) == 1, got["lines"]
+

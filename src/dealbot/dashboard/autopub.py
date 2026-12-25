@@ -97,6 +97,7 @@ DISC_RE = re.compile(r"수수료를\s*(받|제공|지급)")  # static/autopub.js
 AFF_HOSTS = ("link.coupang.com", "coupa.ng", "s.zigzag.kr", "a-bly.com", "ably.link", "naver.me")  # 주소만 봐도 제휴 링크 (Blog-Auto issue_similar.AFF_HOSTS + 쇼핑커넥트 짧은 주소)
 _TAG = re.compile(r"<[^>]+>")
 U_RE = re.compile(r"\d{6,20}")
+EG_RE = re.compile(r"에디터 길 (\S+)")  # 책갈피가 메모(done n)에 적는 '에디터 길 <까닭>' (static/autopub.js EG · kkumi_api.js f.y)
 # kkumi.js 의 옛 줄 → 진행기 안에서만 바뀌는 줄 (딱 한 번씩 나와야 함)
 # v10: 껍데기가 쓰지 않는 도구(S·tap·tagIn·pubBtn)는 넘기지 않음 — 주소를 짧게 (BOTTOM·setSel 은 옛 껍데기 시험 tests/fixtures/autopub_v3.js 가 씀)
 TOOLS = "API, D, W, R, vis, press, wait, real, comps, body_, host, setSel, count, BOTTOM, any, nImg, quotes, cards, shape, centered, titleMid, MAIN_CENTER, tagsIn, catIn, bookIn"
@@ -142,7 +143,9 @@ STEPS = (
     "쓰는 법: 그 블로그로 로그인한 사파리 프로필에서 PC 글쓰기 화면(blog.naver.com/GoBlogWrite.naver)을 열고 '하루치 한 번에'를 한 번 → "
     "v16 부터는 제목 칸·본문을 누르지 않아도 돼요 — 손대지 않으면 제목·본문·꾸미기·사진·태그·카테고리·예약 시각까지 채우고, 스스로 점검한 뒤 깨끗하면 발행(예약)까지 눌러요 "
     "(화면 위 한 줄이 '① 제목 칸을 한 번 눌러 주세요'라고 할 때만 예전처럼 ① 제목 칸 ② 본문을 한 번씩 눌러 주세요 — 새 길이 안 될 때예요 · v17 부터 그 줄 끝과 끝 요약에 '에디터 길 ○○'(안 된 까닭)이 붙어요 — 그 글자를 Claude 에게 알려 주세요) → "
-    f"{GAP[0]}~{GAP[1]}초 쉬고 다음 글 → 한 번에 {RUN_MAX}편까지 → 끝나면 할 일 줄이 체크되고 화면에 요약이 남아요. 화면을 켜 둔 채 그 탭에 두세요.",
+    f"{GAP[0]}~{GAP[1]}초 쉬고 다음 글 → 한 번에 {RUN_MAX}편까지 → 끝나면 할 일 줄이 체크되고 화면에 요약이 남아요. 화면을 켜 둔 채 그 탭에 두세요. "
+    "(마지막 글이 발행되면 네이버가 글 화면으로 넘어가 요약이 안 보일 수 있어요 — 그래서 마지막 글은 발행 전에 요약 줄을 먼저 보이고, "
+    "할 일 탭 그 블로그 줄에 '✓ 오늘 하루치 끝 ○○:○○ — ○편 올림'이 남아요 · 할 일 탭은 다시 열거나 새로 고치면 바뀌어요)",
     "점검에 하나라도 걸리면 (사진이 많이 빠짐 · 제목/본문이 원고와 다름 · 포스트잇 · 카테고리 못 찾음 · 예약 시각 못 채움 · 제휴 고지 · 태그가 여럿 빠짐 · 가운데 정렬) 그 글은 발행하지 않고 멈춰요 — "
     "사진은 원고의 90% 넘고 2장까지, 태그는 1개(또는 10%)까지 빠진 것은 발행하고 요약 줄에 적어요. "
     "화면에 적힌 것을 고친 뒤 '고쳤어요 — 다시 점검하고 발행' 단추(또는 책갈피 한 번 더)를 누르면 다시 점검하고 이어 가요. 멈추려면 탭을 닫으면 돼요.",
@@ -161,8 +164,8 @@ RICH_V = 15  # 큰 따옴표 소제목·긴 선 표시(kkumi.MARK_RICH)를 알�
 LEN_MAX = 50500  # 11/28 꾸미기 v16 (대표 한 장) +0.2KB → 50.1KB · 49.9KB 가 아이패드에서 돎 — '글쓰기 한 번에'(writebm.LEN_MAX)와 같은 한도 — 꾸미기(29KB) + 껍데기 · 넘으면 ValueError (연결 탭이 503)
 HEAD = "(async()=>{const W=window;if(W.__apr){W.__apb&&W.__apb();return}W.__apr=1;try{await("
 TAIL = (")({u:'@@URL@@',k:'@@KEY@@',bl:JSON.parse('@@BLOGS@@')})}catch(e){const o=document.createElement('div');"
-        "o.style.cssText='position:fixed;left:8px;right:8px;top:8px;z-index:2147483647;padding:14px;border-radius:12px;background:#111;color:#fff;"
-        "font:16px/1.5 sans-serif;text-align:center';o.textContent='하루치 한 번에 오류: '+e;(document.body||document.documentElement).appendChild(o)}W.__apr=0})()")
+        "o.style.cssText='position:fixed;left:8px;right:8px;top:8px;z-index:2147483647;padding:14px;background:#111;color:#fff;"
+        "font:16px/1.5 sans-serif;text-align:center';o.textContent='하루치 오류: '+e;(document.body||document.documentElement).appendChild(o)}W.__apr=0})()")
 
 
 def _secret(db: Any) -> bytes:
@@ -368,11 +371,16 @@ def _zcore(core: str) -> str:
     return _ZLIT.sub(sub, core)
 
 
+def _blogs() -> str:
+    """책갈피에 싣는 블로그 표 [[네이버 아이디, 블로그 열쇠], …] — 이름은 진행기가 안 써서 뺌 (v17 검수 12/25 · 한글 한 자가 주소에서 9자)."""
+    return json.dumps([x[:2] for x in json.loads(seoi.blogs_json())], separators=(",", ":"))
+
+
 def bookmarklet(endpoint: str, k: str, api: bool = False) -> str:
     """javascript: 주소 — 진행기 통째 + 주소·열쇠·블로그 표 (따옴표·역슬래시 없는 글자만)."""
     if not re.fullmatch(r"https://[A-Za-z0-9.\-:]+/[A-Za-z0-9_/\-]+", endpoint) or not re.fullmatch(r"[A-Za-z0-9_\-]+", k):
         raise ValueError("bad endpoint or key")
-    return "javascript:" + kkumi.encode_short(_code(api).replace("@@URL@@", endpoint).replace("@@KEY@@", k).replace("@@BLOGS@@", seoi.blogs_json()))
+    return "javascript:" + kkumi.encode_short(_code(api).replace("@@URL@@", endpoint).replace("@@KEY@@", k).replace("@@BLOGS@@", _blogs()))
 
 
 # ── 그날 기록
@@ -397,6 +405,7 @@ def _load(db: Any, day: str) -> dict[str, Any]:
     return {"tried": {str(k): str(x) for k, x in d("tried").items()}, "stops": {str(k): int(_num(x)) for k, x in d("stops").items()},
             "last": {str(k): _num(x) for k, x in d("last").items()}, "gap": {str(k): _num(x) for k, x in d("gap").items()},
             "run": {str(k): {"n": int(_num(x.get("n"))), "last": _num(x.get("last"))} for k, x in d("run").items() if isinstance(x, dict)},
+            "end": {str(k): _num(x) for k, x in d("end").items()},  # 판이 끝난 때 {블로그: 시각} (v17 검수 12/25 — 마지막 글 발행 뒤 화면이 옮겨져 끝 요약을 못 봐도 할 일 탭에)
             "res": [r for r in (v.get("res") if isinstance(v.get("res"), list) else []) if isinstance(r, dict)][-RES_MAX:]}
 
 
@@ -1100,6 +1109,9 @@ def today(db: Any, now: float, tz: ZoneInfo, rv: Any = None) -> dict[str, Any]:
         bits = []
         if ok or unsure or stop or skip:
             bits.append(f"올린 글 {ok}")
+        if ok and c["end"].get(b):  # 판이 끝남 (마지막 ok 뒤 남은 글 0 — act done) · 에디터 길을 못 탄 글이 있었으면 그 까닭도 (책갈피 끝 요약과 같은 것)
+            why = sorted({w for r in mine if r.get("r") == "ok" for w in EG_RE.findall(str(r.get("n") or ""))})
+            bits.append(f"✓ 오늘 하루치 끝 {datetime.fromtimestamp(c['end'][b], tz):%H:%M} — {name} {ok}편 올림" + (f" (에디터 길 {'·'.join(why)[:40]})" if why else ""))
         if ahead:
             bits.append(f"내일 예약 {len(ahead)}편 넣음")
         if unsure:
@@ -1284,6 +1296,12 @@ def act(db: Any, form: dict[str, str], *, tz: ZoneInfo, now: float | None = None
                 k for k, t in ((_plans(db).get(blog) or {}).get("slots") or {}).items() if t[:10] > day}  # 낮: 내일 자리 글은 남은 글로 세지 않음
             left = sum(1 for i in ready(rv, blog, c["tried"]) if i["id"] not in later)
             out["left"] = min(left, max(0, RUN_MAX - _run_n(c, blog, now)))
+            # v17 검수 (주인 12/25 — 마지막 글이 발행되면 네이버가 글 화면으로 옮겨 책갈피 끝 요약이 사라짐): 남은 글이 없으면 '판 끝'을 남겨 할 일 탭 줄(today)에 보이게
+            if out["left"]:
+                c["end"].pop(blog, None)
+            else:
+                c["end"][blog] = now
+            _save(db, day, c)
         return out
     if a == "dg":  # 달력 모양 하나 (v10: 지운 뒤 9,000자까지 · 보이는 글자만 · 주소·style·svg d 는 지우고 빈칸은 하나로) — 대시보드 kv 에만 남김
         h = DG_STRIP[1].sub("~", DG_STRIP[0].sub("", "".join(ch for ch in str(form.get("n") or "") if ch.isprintable())))

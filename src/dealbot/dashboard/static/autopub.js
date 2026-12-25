@@ -1,4 +1,4 @@
-/* '하루치 한 번에 (발행까지)' 진행기 v17 (v17: 12/25 주인 아이패드 v16 '① 제목 칸을 한 번 눌러 주세요' — 에디터 속 길(kkumi_api.js)이 에디터를 늦게까지 찾고, 못 탔으면 까닭 '에디터 길 ○○'을 ① 안내 줄·끝 요약·메모에 · v16: 12/24 주인 '전부 자동' — 에디터 속 길 기본 켜짐 · 꾸미기 v21: 사진도 에디터 사진 넣기 명령으로(누름 없음) · 가운데 글 제목은 focusTitle 뒤 도구줄 가운데 · 책갈피는 이름 줄이기(jsmangle)·한글 글자 표로 50.5KB 안 · v15: 12/23 꾸미기 v20 — 설정 kkumi_api 가 켜지면 에디터 속 길: 제목 setDocumentTitle · 글·인용구·선 appendComponents (제목 칸·본문 누름 없음 · 안 되면 예전 두 번 누름) · 큰 따옴표 소제목·긴 선 · v12: 12/03 꾸미기 v17 — 실제 네이버 달력 `<button class="ui-state-default">`·다음달 버튼의 type 없음으로 tap() 이 submit 오차단하던 오류 근본 수정 · v11: 11/27 꾸미기 v15 링크 카드 — 늦은 카드 기다림 · 못 만든 카드는 주소 줄을 지우고 요약에 메모만, 차례 점검에서 뺌 · 줄을 못 지우면 그 줄만 지워 달라고 멈춤 · 주소를 짧게 하려고 안내 글 몇 개를 줄임 · v10: 11/26 다음 날 예약 날짜를 실제 네이버 발행창 모양으로 고름 — 꾸미기 v14 · 진단 9,000자 · v8: v8: 11/25 주인 '본문은 가운데인데 제목은 왼쪽' — 가운데 글은 제목을 넣은 뒤 꾸미기 v12 titleMid(3번까지) · 안 되면 본문 넣기 전에 주인이 도구줄 '가운데'를 누를 때까지 멈춤 · 그래도 왼쪽이면 그 글은 보류(발행 안 함 · 다음 글로) · 같은 판에서 2편 연속 보류면 나머지는 메모만 남기고 발행 · 끝 요약에 '제목 가운데 안 됨 n편' · 왼쪽 글(라커룸)은 안 건드림 · v7: 11/24 밤 아이패드 v6 — 제목에 포스트잇 글과 같은 말(「120억 그다음」)이 있으면 '포스트잇 밖에도 있어요'로 잘못 멈춤: 에디터의 .se-content 글에는 제목 칸도 들어 있음 → 포스트잇 밖 세기에서 제목 칸 글을 뺌 (원고 쪽엔 제목이 없으니 같은 것끼리) · 서버가 안 보내는 주말 신호의 단추를 뺌 · v6: 11/24 주인 — 사진은 원고의 90% 넘고 2장까지 빠지면, 태그는 90% 넘거나 1개만 빠지면 발행하고 요약에 적음 (다시 점검도 같게) · 원고보다 사진이 많으면(같은 사진 겹침) 멈춤 · 가운데 블로그(드라마·데런픽)는 원고에서 가운데인 글 줄이 화면에서도 가운데인지 봄 (2줄 넘게 어긋나면 멈춤고 '전체 선택 → 가운데 단추') · 꾸미기 v11: 사진이 30초 안에 다 안 올라가도 주소로 한 번 더 넣지 않음 (같은 사진 두 장의 원인) · 태그는 네이버처럼 글자·숫자만 남겨 넣고 비교·한 번 더 넣어 봄 · v5: 11/23 13시 아이패드 v4 — 제목·본문·발행창은 됐는데 '포스트잇 글이 안 들어감': 주인 손이 본문에 남은 채(꾸미기는 붙여넣기 칸으로 손이 빠진 뒤) 붙여넣어 꾸미기 v7 의 포스트잇 칸 고르기가 안 먹음 → 본문을 누른 뒤 꾸미기처럼 편집 칸 밖 칸으로 포커스를 뺐다가 시작 · 포스트잇마다 화면에서 다시 읽어 빠진 글을 적고 「포스트잇 글 복사」 · 본문을 눌렀는데 첫 조각이 안 들어가면(13:40 3/4) 본문이 빈 때만 '한 번 더 눌러 주세요' · 예약 시각은 누른 때 기준 계획을 맨 위에 · v4: 11/23 12시 아이패드 v3 — 제목·본문 둘 다 빈 칸: 스크립트는 SE ONE 커서를 못 옮기고(새 창 포커스 → 본문) v3 는 본문에 든 제목을 DOM 에서 지워 에디터가 붙여넣기를 안 받음 → 글마다 주인이 제목 칸·본문을 한 번씩 누르면(진짜 누름) 그 자리에 붙여넣기 · 에디터 글을 스크립트로 지우지 않음 · v3: 11/23 11:36 아이패드 — v2 도 제목을 못 넣음: 아무것도 누르기 전에 처음 커서(제목)로 붙여넣기 · 늦게 그리는 제목을 기다려 두 번 읽음 · 끝내 안 되면 본문만 넣고 발행 전에 멈춤 + '제목 복사' · v2: 제목이 본문에 들어가던 것 · 주인 11/23 — "책갈피 누르면 한 번에 글 여러 개를 넣고, 발행 누르는 것까지"). autopub.py 가 줄여 책갈피 주소에 통째로 넣는다
+/* '하루치 한 번에 (발행까지)' 진행기 v17 (v17: 12/25 검수 고침 — 이어가기 길은 글 쓰는 창의 에디터만(누른 창의 옛 에디터 안 잡음) · 에디터 길 까닭은 글마다 새로, 끝 요약에 '에디터 길 1편 SE,2편 ok' · 마지막 글은 발행 전에 요약 줄 먼저(발행 뒤 네이버가 글 화면으로 옮겨 요약이 사라짐 — 주인 12/25) · 책갈피의 블로그 표는 이름 없이 · 12/25 주인 아이패드 v16 '① 제목 칸을 한 번 눌러 주세요' — 에디터 속 길(kkumi_api.js)이 에디터를 늦게까지 찾고, 못 탔으면 까닭 '에디터 길 ○○'을 ① 안내 줄·끝 요약·메모에 · v16: 12/24 주인 '전부 자동' — 에디터 속 길 기본 켜짐 · 꾸미기 v21: 사진도 에디터 사진 넣기 명령으로(누름 없음) · 가운데 글 제목은 focusTitle 뒤 도구줄 가운데 · 책갈피는 이름 줄이기(jsmangle)·한글 글자 표로 50.5KB 안 · v15: 12/23 꾸미기 v20 — 설정 kkumi_api 가 켜지면 에디터 속 길: 제목 setDocumentTitle · 글·인용구·선 appendComponents (제목 칸·본문 누름 없음 · 안 되면 예전 두 번 누름) · 큰 따옴표 소제목·긴 선 · v12: 12/03 꾸미기 v17 — 실제 네이버 달력 `<button class="ui-state-default">`·다음달 버튼의 type 없음으로 tap() 이 submit 오차단하던 오류 근본 수정 · v11: 11/27 꾸미기 v15 링크 카드 — 늦은 카드 기다림 · 못 만든 카드는 주소 줄을 지우고 요약에 메모만, 차례 점검에서 뺌 · 줄을 못 지우면 그 줄만 지워 달라고 멈춤 · 주소를 짧게 하려고 안내 글 몇 개를 줄임 · v10: 11/26 다음 날 예약 날짜를 실제 네이버 발행창 모양으로 고름 — 꾸미기 v14 · 진단 9,000자 · v8: v8: 11/25 주인 '본문은 가운데인데 제목은 왼쪽' — 가운데 글은 제목을 넣은 뒤 꾸미기 v12 titleMid(3번까지) · 안 되면 본문 넣기 전에 주인이 도구줄 '가운데'를 누를 때까지 멈춤 · 그래도 왼쪽이면 그 글은 보류(발행 안 함 · 다음 글로) · 같은 판에서 2편 연속 보류면 나머지는 메모만 남기고 발행 · 끝 요약에 '제목 가운데 안 됨 n편' · 왼쪽 글(라커룸)은 안 건드림 · v7: 11/24 밤 아이패드 v6 — 제목에 포스트잇 글과 같은 말(「120억 그다음」)이 있으면 '포스트잇 밖에도 있어요'로 잘못 멈춤: 에디터의 .se-content 글에는 제목 칸도 들어 있음 → 포스트잇 밖 세기에서 제목 칸 글을 뺌 (원고 쪽엔 제목이 없으니 같은 것끼리) · 서버가 안 보내는 주말 신호의 단추를 뺌 · v6: 11/24 주인 — 사진은 원고의 90% 넘고 2장까지 빠지면, 태그는 90% 넘거나 1개만 빠지면 발행하고 요약에 적음 (다시 점검도 같게) · 원고보다 사진이 많으면(같은 사진 겹침) 멈춤 · 가운데 블로그(드라마·데런픽)는 원고에서 가운데인 글 줄이 화면에서도 가운데인지 봄 (2줄 넘게 어긋나면 멈춤고 '전체 선택 → 가운데 단추') · 꾸미기 v11: 사진이 30초 안에 다 안 올라가도 주소로 한 번 더 넣지 않음 (같은 사진 두 장의 원인) · 태그는 네이버처럼 글자·숫자만 남겨 넣고 비교·한 번 더 넣어 봄 · v5: 11/23 13시 아이패드 v4 — 제목·본문·발행창은 됐는데 '포스트잇 글이 안 들어감': 주인 손이 본문에 남은 채(꾸미기는 붙여넣기 칸으로 손이 빠진 뒤) 붙여넣어 꾸미기 v7 의 포스트잇 칸 고르기가 안 먹음 → 본문을 누른 뒤 꾸미기처럼 편집 칸 밖 칸으로 포커스를 뺐다가 시작 · 포스트잇마다 화면에서 다시 읽어 빠진 글을 적고 「포스트잇 글 복사」 · 본문을 눌렀는데 첫 조각이 안 들어가면(13:40 3/4) 본문이 빈 때만 '한 번 더 눌러 주세요' · 예약 시각은 누른 때 기준 계획을 맨 위에 · v4: 11/23 12시 아이패드 v3 — 제목·본문 둘 다 빈 칸: 스크립트는 SE ONE 커서를 못 옮기고(새 창 포커스 → 본문) v3 는 본문에 든 제목을 DOM 에서 지워 에디터가 붙여넣기를 안 받음 → 글마다 주인이 제목 칸·본문을 한 번씩 누르면(진짜 누름) 그 자리에 붙여넣기 · 에디터 글을 스크립트로 지우지 않음 · v3: 11/23 11:36 아이패드 — v2 도 제목을 못 넣음: 아무것도 누르기 전에 처음 커서(제목)로 붙여넣기 · 늦게 그리는 제목을 기다려 두 번 읽음 · 끝내 안 되면 본문만 넣고 발행 전에 멈춤 + '제목 복사' · v2: 제목이 본문에 들어가던 것 · 주인 11/23 — "책갈피 누르면 한 번에 글 여러 개를 넣고, 발행 누르는 것까지"). autopub.py 가 줄여 책갈피 주소에 통째로 넣는다
    (대시보드에서 코드를 받지 않음 — 데이터만 · 화면에서 바로 받지 않는 파일). 서버는 네이버를 열지도 로그인하지도 않는다 — 모두 주인이 로그인한 자기 사파리에서.
    한 번 누르면: 그 블로그(로그인한 아이디 — 우리 블로그가 아니면 거절)의 준비된 글을 차례로 받아 → 새 글쓰기 화면 → 제목 → 본문·꾸미기·사진·태그·카테고리·예약 시각
    (아래 CORE = 꾸미기 책갈피 kkumi.js 그대로) → 스스로 점검 → 깨끗하면 '해 봄'을 먼저 남기고 마지막 발행 단추를 누름 → 발행 확인(저장 요청 답 · 글 주소 · 끝 알림)
@@ -28,6 +28,8 @@ const DOWN = '대시보드에 닿지 못했어요 — 잠시 뒤 다시 눌러 �
 const TAG = '하루치 한 번에 · ', BK = '발행창이 예약으로 되어 있어요 (지금 발행할 글)', NT = '태그 줄이 없어 발행창을 못 채웠어요';
 const sp = t => (t || '').replace(/\s+/g, ' ').trim(), QA = (e, q) => [...e.querySelectorAll(q)], mk = t => D0.createElement(t);
 let fr = null, K = null, sig = {}, sbOn = 1, DIR = 0, h2 = 0, tn = 0, AW = '';
+// v17 검수: 에디터 길 까닭(AW)은 글마다 새로 · 끝 요약에는 글마다 한 번씩 '에디터 길 1편 SE,2편 ok' (AL — 못 탄 글이 있을 때만)
+const AL = [], EG = ' · 에디터 길 ';
 try { DIR = W.localStorage.getItem('apbd') === '1'; } catch (e) {}
 // 창과 그 안쪽 창들의 문서 (같은 출처만 — 못 읽는 창은 건너뜀)
 const docs = (w, o = []) => {
@@ -66,7 +68,7 @@ const copy = (t, l) => { cp.textContent = l || '제목 복사'; cp.style.display
 }; };
 const put = fixed => {
   const d = first.find(x => x.body.tagName !== 'FRAMESET') || D0;
-  if (fixed) ui.style.cssText = 'position:fixed;left:0;right:0;bottom:0;z-index:2147483647;box-shadow:0 -2px 12px rgba(0,0,0,.3)';
+  if (fixed) ui.style.cssText = 'position:fixed;left:0;right:0;bottom:0;z-index:2147483647';
   (d.body || d.documentElement).appendChild(ui);
 };
 if (!E0) { put(1); say('블로그 글쓰기 화면에서 눌러 주세요'); setTimeout(() => ui.remove(), 9000); return; }
@@ -94,7 +96,8 @@ else {
   ui.style.flex = 'none';
   box.append(ui);
   nb.append(box);
-  if (D0.body) D0.documentElement.replaceChild(nb, D0.body); else D0.documentElement.appendChild(nb);
+  // 누른 화면에는 늘 body(또는 frameset)가 있음 (없으면 위에서 끝남)
+  D0.body.replaceWith(nb);
 }
 // ── 글쓰기 창 열기 (글마다 새로) → 글쓰기 문서 | 'login' | null
 const open = async sb => {
@@ -165,7 +168,7 @@ const arm = d => {
       return p;
     };
   } catch (e) {}
-  const er = e => { if (/secur|insecure|navigat|sandbox/i.test(String(e.message || e.reason || ''))) sig.err = Date.now(); };
+  const er = e => { if (/secur|navigat|sandbox/i.test(String(e.message || e.reason || ''))) sig.err = Date.now(); };
   w.addEventListener('error', er);
   w.addEventListener('unhandledrejection', er);
 };
@@ -232,9 +235,12 @@ const pre = (it, name) => async k => {
   const T0 = sp(it.title), W_ = k.W, bs = () => k.body_().map(k.real).filter(Boolean).join(' '), b0 = bs(), body0 = !k.comps().some(c => k.real(c));
   if (!ttl()) { K.why = '제목 칸 없음'; return false; }
   // v15 (주인 12/23 탭 없이 넣기가 진짜 아이패드에서 됨): 에디터 속 길(설정 kkumi_api)이 있으면 빈 글에 setDocumentTitle — 되면 제목 칸·본문 누름을 건너뜀 (안 되면 예전처럼 두 번 누름)
-  const A = k.API && body0 && !tt() && await k.API.t(it.title);
+  // v17 검수: 이어가기 길(새 iframe)은 글을 쓰는 창의 에디터만 (API.o — 누른 창의 옛 에디터를 잡지 않게) · 빈 글이 아니면(다시 누름) 에디터 길을 묻지 않고 까닭도 안 적음
+  if (k.API) k.API.o = !DIR;
+  const C = k.API && body0 && !tt(), A = C && await k.API.t(it.title);
   // v17 (12/25 주인 아이패드 v16 '① 제목 칸을 한 번 눌러 주세요' — 까닭이 안 남음): 에디터 속 길을 못 탔으면 까닭(kkumi_api.js f.y · NB = 빈 글이 아님)을 화면 한 줄·끝 요약·대시보드 메모에
-  if (k.API && !A) k.R.notes.push((AW = ' · 에디터 길 ' + (k.API.y() || 'NB')).slice(3));
+  if (C) AL.push(parseInt(name) + '편 ' + (A ? 'ok' : AW = k.API.y()));
+  if (AW) k.R.notes.push(EG.slice(3) + AW);
   // 다시 누름: 주인이 제목만 넣어 둔 빈 글이면 그대로 · v5: 본문에 제목만 든 화면(제목이 본문으로 감)도 같은 화면에서 이어 감
   if (!A && !(tt() === T0 && body0)) {
     if (tt() || !body0 && b0 !== sp(T0)) { K.why = '쓰던 글이 있어요 — 빈 글쓰기에서 눌러 주세요'; return false; }
@@ -243,7 +249,7 @@ const pre = (it, name) => async k => {
     for (let n = 0; n < 5; n++) {
       if (bs()) { say(name + '본문에 들어간 제목 줄을 지운 뒤(길게 눌러 선택 → 삭제) 제목 칸을 눌러 주세요 — 안 되면 이 창을 닫고 새로'); if (!await hand(-1, () => !bs())) { K.why = NOHAND; return false; } await S(800); }
       if (tt()) break;
-      say(name + (n ? '제목 칸(위 큰 글씨 칸)을 눌러 주세요' : '① 제목 칸을 한 번 눌러 주세요') + AW);
+      say(name + (n ? '제목 칸(위 큰 글씨 칸)을 눌러 주세요' : '① 제목 칸을 한 번 눌러 주세요') + (AW && EG + AW));
       const h = await hand(1, tt);
       if (!h) { K.why = NOHAND; return false; }
       if (h === 1) {
@@ -364,9 +370,10 @@ const again = async (it, R) => {
 // 마지막 발행 단추 (발행 설정창 안 — 창을 여는 위쪽 '발행' 단추가 아님)
 const fin = () => K.any(["button[data-testid='seOnePublishBtn']", "button[class*='confirm_btn']"]) || K.any(['button'], e => !/publish_btn/.test(e.className) && !!e.closest("[class*='layer']") && /^(예약\s*)?발행$/.test(sp(e.innerText)));
 // ── 글 하나 → {r: ok|unsure|wall|fail|login|dir, n: 한마디, u: 글 번호}
-const one = async (it, at) => {
+const one = async (it, at, lz) => {
   const name = at + ' 「' + it.title + '」 ';
   sig = {};
+  AW = '';
   K = null;
   let E = DIR ? ed(root()) : null;
   if (!DIR) {
@@ -399,7 +406,11 @@ const one = async (it, at) => {
       else if (!held) { const h = await ask({a: 'done', b: BLOG, id: it.id, r: 'hold'}); if (!h || !h.ok) return {r: 'fail', n: (h && h.text) || '대시보드에 못 닿음 (발행 전)'}; held = 1; }
       const b = fin();
       if (!P.length) if (!b) P = ['마지막 발행 단추 없음'];
-      else { say(name + (it.at ? '예약 ' + (R.at || '') : '지금') + ' 발행 — 확인하는 중'); t0 = Date.now(); K.press(b); }
+      else {
+        // v17 검수 (주인 12/25 — 마지막 글이 발행되면 네이버가 글 화면으로 옮겨 끝 요약을 못 봄): 마지막 글은 발행을 누르기 전에 요약 줄(이 글까지 센 것)을 먼저 보이고 2초 기다림 (다시 점검 뒤 또 누르면 한 줄 더) (올린 글은 할 일 탭에도 남음)
+        if (lz) { line(sum(at + ' 끝 — 할 일 탭에 남아요', 1)); await S(2e3); }
+        say(name + (it.at ? '예약 ' + (R.at || '') : '지금') + ' 발행 — 확인하는 중'); t0 = Date.now(); K.press(b);
+      }
     }
     if (P.length) {
       t0 = 0;
@@ -427,13 +438,15 @@ const one = async (it, at) => {
 // ── 차례로
 const MARK = {skip: '보류', ok: '✓ 올렸어요', unsure: '? 확인 못 함', wall: '네이버 안내로 멈춤', fail: '못 넣음'};
 let end = '', okn = 0, chkn = 0, last = null;
+// x = 1: 마지막 글 발행 전에 미리 보이는 요약 (이 글까지 올리고 체크한 것으로 셈 — 발행 뒤 화면이 옮겨지면 이 줄이 마지막으로 보인 것)
+const sum = (e, x) => (e ? e + ' · ' : '끝났어요 · ') + '올린 글 ' + (okn + x) + ' · 할 일 체크 ' + (chkn + x) + (last && last.text ? ' · ' + last.text : '') + (tn ? ' · 제목 가운데 안 됨 ' + tn + '편 — 알려 주세요' : '') + (AL.some(x => !/ok$/.test(x)) ? EG + AL : '') + ' · v' + V;
 for (;;) {
   const q = await ask({a: 'next', b: BLOG});
   if (!q) { end = DOWN; break; }
   if (!q.ok || !q.next) { end = q.text || DOWN; break; }
   PL = q.plan || '';
   for (let s = q.wait; s > 0; s--) { say('다음 글 ' + q.n + '/' + q.m + ' — ' + s + '초 쉬어요'); await S(1000); }
-  const it = q.next, res = await one(it, q.n + '/' + q.m);
+  const it = q.next, res = await one(it, q.n + '/' + q.m, q.n === q.m);
   if (res.r === 'dir') {
     try { W.localStorage.setItem('apbd', '1'); } catch (e) {}
     say('스스로 이어가기가 안 돼요 — 화면을 다시 열게요. 열리면 책갈피를 한 번 더');
@@ -466,5 +479,5 @@ for (;;) {
 }
 if (fr && end.indexOf('멈췄어요') < 0) fr.remove();
 PL = '';
-say((end ? end + ' · ' : '끝났어요 · ') + '올린 글 ' + okn + ' · 할 일 체크 ' + chkn + (last && last.text ? ' · ' + last.text : '') + (tn ? ' · 제목 가운데 안 됨 ' + tn + '편 — 알려 주세요' : '') + AW + ' · v' + V);
+say(sum(end, 0));
 }

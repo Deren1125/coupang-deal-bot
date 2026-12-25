@@ -51,7 +51,8 @@ def test_one_missing_photo_of_ten_publishes_and_says_so_in_the_summary() -> None
     got = _run([_post(10)], miss=["_3_abcdef03"])
     assert [d["r"] for d in got["done"]] == ["hold", "ok"], got["done"]
     assert got["done"][-1]["n"] == "사진 1장 빠짐" and len(got["pub"]) == 1
-    assert got["lines"][0].startswith("✓ 올렸어요") and "사진 1장 빠짐" in got["lines"][0], got["lines"]
+    # v17 검수: 마지막 글은 발행 전에 요약 줄이 먼저 (lines[0] '1/1 끝 — …') → ✓ 줄은 맨 끝
+    assert got["lines"][0].startswith("1/1 끝 — ") and got["lines"][-1].startswith("✓ 올렸어요") and "사진 1장 빠짐" in got["lines"][-1], got["lines"]
 
 
 @needs_node
@@ -83,7 +84,7 @@ def test_one_tag_the_editor_refuses_publishes_and_names_it() -> None:
     got = _run([_post(0, ("아일릿", "키링", "거부태그"))], mods=(REJECT,))
     assert [d["r"] for d in got["done"]] == ["hold", "ok"], got["done"]
     assert got["done"][-1]["n"] == "태그 2/3 빠짐 거부태그" and got["pub"][0]["tags"].split() == ["#아일릿", "#키링"]
-    assert "태그 2/3 빠짐 거부태그" in got["lines"][0]
+    assert "태그 2/3 빠짐 거부태그" in got["lines"][-1]
 
 
 @needs_node
