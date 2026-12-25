@@ -36,6 +36,8 @@ kv: "autopub:day:<날 KST>" = {tried: {줄 id: r}, stops: {줄 id: 수}, last: {
     "autopub:plan" = {블로그: {slots: {줄 id: 시각}, used: [발행을 눌러 본 글의 시각]}} ·
     "autopub:cool" = {블로그: {until, at, why}} (쉬는 것 — until 을 남김 · CLAUDE.md '딜봇이 스스로 쉬기 시작하면').
 today() = 할 일 탭 블로그 카드의 진행 한 줄 (routine.view 의 autopub) · 연결 탭 설치 칸의 한 줄.
+v18 (12/26 — 주인 아이패드 v17 이 '에디터 길 IM:INSERT_IMAGES,INSERT_IMAGE_FILES,INSERT_IMAGE_URLS'): 진짜 에디터의 사진 명령 표에 INSERT_IMAGES_TYPE 이 없음 → 제목·글은 표와 상관없이 에디터 길 ·
+사진은 장마다 INSERT_IMAGE_FILES → INSERT_IMAGES → (안 들어가면 그 사진만) 파일 붙여넣기 — 탄 길은 메모 '에디터 길 IMAGE_FILES·IMAGES·PASTE' (kkumi_api.js f.i). 주소 줄이기 _squeeze ('()=>' → '_=>' · 3000 → 3e3 · 선택자 따옴표).
 v17 (12/25 — 주인 아이패드 v16 이 '① 제목 칸을 한 번 눌러 주세요'): 에디터 객체를 쓸 때마다 찾고 8초까지 기다림 · 책갈피를 누른 창의 SE·SE 자신도 봄 · 화면 제목은 제목 글 줄만 견줌 ·
 에디터 속 길을 못 탔으면 까닭 '에디터 길 ○○'(kkumi_api.js 머리말 — SE·FN:…·IM:…·TT·BD·X:…·SC:…·NB)을 ① 안내 줄 끝·끝 요약·대시보드 메모(done n)에 남김.
 v16 (주인 12/24 '전부 자동'): 에디터 속 길(kkumi_api.js — 제목·글·인용구·선·사진을 에디터 명령으로 · 누름 없음)이 기본 켜짐 (kkumi.api_on) · 책갈피 한도 50.5KB 안으로:
@@ -224,7 +226,38 @@ def _plain(api: bool = False) -> str:
     shell = seoi.pack(kkumi.minify(_shell(), let=True))  # v8: 'const' → 'let' (꾸미기 책갈피와 같게 · 한 번 도는 함수라 뜻이 같음 — 제목 가운데 멈춤을 넣을 자리 ~600자)
     if shell.count(SLOT) != 1:
         raise ValueError("autopub.js 에 꾸미기 자리가 없음")
-    return HEAD + _repack(_join(shell.replace(SLOT, _zcore(kkumi.minify(_core(api), let=True))))) + TAIL
+    return _squeeze(HEAD + _repack(_join(shell.replace(SLOT, _zcore(kkumi.minify(_core(api), let=True))))) + TAIL)
+
+
+_SEL_OK = re.compile(r"""\"[\w\s.#*^$~|=\[\]'+>,:()-]*\[[\w-]+[*^$~|]?='[\w\s.#*^$~|=\[\]'+>,:()-]*\"""")  # 선택자 글자만 + [속성='…'] 이 하나는 있음
+_SEL_ATTR = re.compile(r"\[([\w-]+[*^$~|]?=)'([A-Za-z_][\w-]*)'\]")
+
+
+def _squeeze(code: str) -> str:
+    """v18 (12/26 — 사진 넣기 길을 넓힌 만큼 주소를 줄임 · 뜻은 그대로): 인자 없는 화살표 '()=>' → '_=>' (코드에 '_' 라는 이름이 없을 때만 · jsmangle 은 '_' 를 안 바꾸고 새 이름으로도 안 씀 —
+    'async()=>' 와 이름·수 바로 뒤는 빈칸이 들어 이득이 없어 그대로) · 천 단위 수 3000 → 3e3 (같은 값) ·
+    큰따옴표로 쓴 CSS 선택자 글의 [속성='이름'] → [속성=이름] + 작은따옴표 글로 (값이 CSS 이름 꼴이면 따옴표 없이도 같은 선택자 — 주소에서 큰따옴표 3자·작은따옴표 1자 ·
+    선택자 글자만으로 된 글일 때만 · 이미 kkumi.js 가 [class*=rep-image] 처럼 씀)."""
+    try:
+        toks, at = jsmangle._scan(code)
+    except ValueError:
+        return code
+    lone = ("id", "_") not in toks
+    out, pos = [], 0
+    for i, (k, v) in enumerate(toks):
+        new, end = "", at[i] + len(v)
+        if k == "str" and v[0] == '"' and _SEL_OK.fullmatch(v) and "'" not in (w := _SEL_ATTR.sub(r"[\1\2]", v[1:-1])):
+            new = f"'{w}'"
+        elif k == "num" and re.fullmatch(r"[1-9]\d*000+", v):
+            new = f"{v.rstrip('0')}e{len(v) - len(v.rstrip('0'))}"
+        elif lone and (k, v) == ("p", "(") and toks[i + 1:i + 3] == [("p", ")"), ("p", "=>")] and at[i + 1] == at[i] + 1 \
+                and not (i and toks[i - 1][0] in ("id", "num") and at[i - 1] + len(toks[i - 1][1]) == at[i]):
+            new, end = "_", at[i] + 2
+        if new and len(new) < end - at[i]:
+            out.append(code[pos:at[i]] + new)
+            pos = end
+    out.append(code[pos:])
+    return "".join(out)
 
 
 @lru_cache(maxsize=2)

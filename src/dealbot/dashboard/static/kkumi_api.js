@@ -5,18 +5,20 @@
      글 조각 → text (문단마다 paragraph · 글자 꾸밈 → nodeStyle bold·italic·underline·strikethrough·fontSizeCode(fsNN)·fontFamily·fontColor·backgroundColor · 가운데 → align)
      인용구 → quotation (첫 줄 앞 \u2061 = 큰 따옴표 소제목 'default' · 아니면 포스트잇 'quotation_postit')
      구분선 → horizontalLine (표시 줄 \u2063\u2061 = 긴 선 'line1' · 아니면 짧은 선 'default')
-   사진 (v21) → 받은 사진 파일을 에디터 사진 넣기 명령(insertImagesCommand · type file)에 넘김 — 에디터 자기 업로더로 네이버 사진 서버에 올라감 (주소로 넣는 사진 부품은 쓰지 않음).
+   사진 (v21 · 하루치 v18) → 받은 사진 파일을 에디터 사진 넣기 명령(INSERT_IMAGE_FILES = insertImagesByFileCommand {data: [{file}]} · 없으면 INSERT_IMAGES = insertImagesCommand {type: 'file', …})에 넘김 —
+     에디터 자기 업로더로 네이버 사진 서버에 올라감 (주소로 넣는 사진 명령 INSERT_IMAGE_URLS 는 쓰지 않음).
    링크 카드·태그는 꾸미기 원래 길 그대로 (툴바·발행창).
    부품 JSON 꼴은 공개 SE ONE 2.21.0 묶음을 우리 모의 화면에 띄워 확인 (12/23 — 툴바로 만든 부품의 getDocumentData 와 같은 꼴).
    돌려주는 값: 이 식 = 함수 f(조각) (v17 부터 늘 함수 — 전에는 에디터 객체가 없으면 null) → 넣었으면 true (꾸미기는 다음 조각으로) · 아니면 false (꾸미기 원래 붙여넣기 길).
    f.t(제목) → 빈 글에서 setDocumentTitle 로 제목을 넣고 모형·화면 모두 그 제목이면 true (하루치 한 번에가 제목 칸·본문 누름을 건너뜀).
-   f.i(사진 파일) → 커서를 본문 맨 끝에 두고 에디터 사진 넣기 명령에 넘겼으면 1 (v21 · 0·2 는 아래) · f.f() → 에디터 커서를 제목 칸으로 (v21 — 제목 가운데용 · 됐으면 1 · 아니면 undefined).
+   await f.i(사진 파일) → 커서를 본문 맨 끝에 두고 에디터 사진 넣기 명령에 넘겼으면 1 (v21 · 하루치 v18 부터 Promise · 0·2 는 아래) · f.f() → 에디터 커서를 제목 칸으로 (v21 — 제목 가운데용 · 됐으면 1 · 아니면 undefined).
+   하루치 v18 (12/26 — 주인 아이패드 v17 이 '① 제목 칸을 한 번 눌러 주세요 · 에디터 길 IM:INSERT_IMAGES,INSERT_IMAGE_FILES,INSERT_IMAGE_URLS'): 진짜 에디터의 IMAGE 표에 INSERT_IMAGES_TYPE 이 없음 → 아래 f.i 위 풀이.
    하루치 v17 (12/25 — 주인 아이패드 v16 이 '① 제목 칸을 한 번 눌러 주세요': 에디터 속 길을 안 탔는데 까닭이 어디에도 안 남음):
      ① 에디터 객체를 처음 한 번만 보던 것 → 쓸 때마다 찾음 (seek) · f.t 는 8초까지 기다림 (하루치는 글마다 글쓰기 화면을 새로 열어 .se-content 가 보이자마자 돎 — 에디터 등록이 늦으면 못 찾던 것)
      ② 찾는 곳을 탭 없이 넣기 v3 (진짜 아이패드에서 됨)와 같게: 에디터 창의 SE · 책갈피를 누른 창의 SE × launcher · 자기 (전에는 에디터 창의 SE.launcher 만)
      ③ 넣은 뒤 화면 제목은 제목 글 줄만 (안내 글 빼고 — 전에는 제목 칸 통째라 칸 안 단추 글자가 있으면 달랐음) · 모형 제목은 빈칸 빼고 견줌
      ④ 이 식은 늘 함수 (에디터가 없으면 f(조각)=false · f.t=false · f.i=0 · f.f=0 — 예전 길 그대로) · f.y() = 에디터 속 길을 못 탄 까닭 (하루치가 화면 한 줄·요약·대시보드 메모에 적음):
-        SE 에디터 전역 없음 · FN:ED<n> _editors 는 있는데 blogpc001 도 하나뿐인 에디터도 아님(n개) · FN:<없는 메서드>1 · IM:<IMAGE 표 열쇠> 사진 넣기 명령 없음 · TT 모형 제목이 이미 있음 · BD 모형 본문이 안 빔 ·
+        SE 에디터 전역 없음 · FN:ED<n> _editors 는 있는데 blogpc001 도 하나뿐인 에디터도 아님(n개) · FN:<없는 메서드>1 · (IM:<IMAGE 표 열쇠> 는 v17 까지 — v18 부터 사진 명령이 없어도 제목·글은 에디터 길) · TT 모형 제목이 이미 있음 · BD 모형 본문이 안 빔 ·
         X:<오류> · SC:<모형 제목이 맞나><화면 제목이 맞나> 넣었는데 다름 (SC:truefalse = 모형은 맞고 화면이 다름) · '' 됨
    v17 검수 고침 (12/25):
      ① 하루치 이어가기 길(글쓰기를 새 iframe 으로 엶)은 f.o = 1 → 글을 쓰는 창(W)의 SE 만 봄. 책갈피를 누른 창이 글쓰기 화면이면 그 창의 SE 는 이미 비운 옛 화면의 에디터 —
@@ -94,8 +96,6 @@ const end = () => {
   } catch (e) {}
   return false;
 };
-// 사진: 에디터의 사진 넣기 명령(SE.COMMAND.IMAGE.INSERT_IMAGES · type file)에 파일을 넘김 — 툴바 사진 단추와 같은 길이라 네이버 사진 서버로 올라감 (누름·붙여넣기 없음).
-// 돌려주는 값: 1 넘김 · 0 못 넘김 → 꾸미기 원래 길(파일 붙여넣기 — 주인이 본문을 누른 뒤라 자리가 맞음) · 2 못 넘겼고 누름 없는 길(f.t 로 제목을 넣은 글)이라 붙여넣지도 않음 ('사진 안 들어감')
 const kids = h => [...new DOMParser().parseFromString(h, 'text/html').body.children];
 // 화면 글 세기 (빈칸·안 보이는 글자 모두 빼고 — SE ONE 은 글자 조각마다 \ufeff 를 붙임)
 const cnt = s => tz(content().textContent).split(tz(s)).length - 1;
@@ -125,13 +125,12 @@ const g = async p => {
 // 못 넣은 큰 따옴표 소제목은 꾸미기 원래 길(포스트잇)로 가므로 원래 차례(R.want)도 포스트잇으로
 const f = async p => { const ok = await g(p); if (!ok && p.h) p.h = 0, R.want = want(ps); return ok; };
 // 제목: 빈 글(모형 제목·본문 모두 빈)에서만 · 넣은 뒤 모형·화면 모두 그 제목일 때만 true
-// v21: 사진 넣기 명령이 없는 에디터면 false — 누름 없는 길에서는 사진을 넣을 길이 없으므로 처음부터 예전 두 번 누름으로 (누름 없이 붙여넣는 사진은 자리를 믿을 수 없음)
+// (v21~v17 은 사진 넣기 명령·INSERT_IMAGES_TYPE 이 없는 에디터면 false 였음 — v18 부터 안 봄: 사진은 f.i 가 장마다 길을 고름)
 // v17: 에디터가 늦게 생기면 8초까지 기다림 · 못 탄 까닭은 Y (f.y) · 빈 글이 아니면 바로 false · 화면에 안 보이면 그 에디터를 버림 (E = null · X)
 f.t = async t => {
   const z = tz(t), m = () => tz(E.getDocumentTitle()), d = () => tz(qa(D, '.se-text-paragraph').filter(inTitle).map(real).join(''));
   try {
     if (!await wait(seek, 8e3) || (Y = m() ? 'TT' : E.isEmptyDocumentContent() ? '' : 'BD')) return false;
-    if (!IM.INSERT_IMAGES || !IM.INSERT_IMAGES_TYPE) return Y = 'IM:' + Object.keys(IM), false;
     E.setDocumentTitle(t);
     T = await wait(() => m() === z && d() === z, 4e3);
     if (!T) Y = 'SC:' + (m() === z) + (d() === z), E = null, X = 1;
@@ -141,10 +140,27 @@ f.t = async t => {
 f.y = () => Y.slice(0, 60);
 // v21: 에디터 커서를 제목 칸으로 (focusTitle — 누름 없이) → 꾸미기 titleMid 의 도구줄 '가운데'가 제목에 먹음 (진짜 SE ONE 2.21.0 모의 화면: 제목 부품 align center)
 f.f = () => { try { return E.focusTitle(), 1; } catch (e) {} };
-f.i = file => {
-// (INSERT_IMAGES_TYPE 이 없으면 아래 .FILE 에서 오류 → catch — 못 넘김)
-  if (seek() && IM.INSERT_IMAGES && end()) try { return E.execCommand(IM.INSERT_IMAGES, {type: IM.INSERT_IMAGES_TYPE.FILE, data: [{file}]}), 1; } catch (e) {}
-  return T ? 2 : 0;
+// v18 (주인 12/26 03:04 진짜 아이패드 v17 — '① 제목 칸을 한 번 눌러 주세요 · 에디터 길 IM:INSERT_IMAGES,INSERT_IMAGE_FILES,(주소로 넣는 명령)' — 머리말):
+//   진짜 에디터의 IMAGE 표에는 INSERT_IMAGES_TYPE 이 없음 — v17 f.t 가 그 열쇠가 없다고 글 전체를 예전 두 번 누름으로 돌렸음. v18: 사진 명령 표가 어떻든 제목·글은 에디터 길 (f.t 는 표를 안 봄).
+//   사진 한 장: ① INSERT_IMAGE_FILES 에 {data: [{file}]} — 공개 2.21.0 묶음에서 insertImagesCommand 가 type file 일 때 {data} 만 그대로 넘기는 바로 그 명령 (insertImagesByFileCommand · 옛·새 표 모두에 있음)
+//     ② (그 열쇠가 없거나 안 들어갔으면) INSERT_IMAGES 에 {type: 'file', data: [{file}]} — v21 꼴 ('file' 은 INSERT_IMAGES_TYPE.FILE 의 값).
+//   그 글에서 처음 쓰는 명령은 사진 칸(.se-component.se-image — 에디터가 모형의 사진 부품을 그린 것)이 늘었는지 10초까지 보고, 늘었으면 그 명령을 기억(P) → 다음 사진은 넘기고 바로 1 (올라가기는 꾸미기 pic 이 기다림).
+//     명령이 오류(던짐·거절)면 바로 다음 것 · 10초 뒤에도 사진 칸이 그대로일 때만 다음 것 (다음 것으로 가기 전에 한 번 더 셈 — 늦게 들어온 사진 위에 또 넣지 않게).
+//   둘 다 안 되면 그 사진만 꾸미기 원래 파일 붙여넣기 (0 — 커서는 end() 로 본문 맨 끝 · P = 'INSERT_PASTE' 라 그 글의 다음 사진은 명령을 다시 부르지 않고 바로 붙여넣기) — 글 전체를 두 번 누름으로 돌리지 않음.
+//     누름 없는 길(f.t 로 제목을 넣은 글)이면 붙여넣기 전에 하루치가 본문을 한 번만 눌러 달라고 함 (f.h = 하루치의 '② 본문을 한 번 눌러 주세요' — 누른 적 없는 화면의 붙여넣기는 에디터가 버림 · 그 글에서 한 번).
+//   탄 길은 메모에 (R.notes '에디터 길 IMAGE_FILES' · 'IMAGES' · 'PASTE' → 하루치 done 메모 · 할 일 탭 '하루치 끝 (에디터 길 …)') — 다음 진짜 기기 시험에서 어느 길이었는지 보이게.
+// 돌려주는 값: 1 넘김 · 0 못 넘김 → 꾸미기 원래 길(파일 붙여넣기) · 2 커서를 본문 끝에 못 뒀고 누름 없는 길(f.t 로 제목을 넣은 글)이라 붙여넣지도 않음 ('사진 안 들어감')
+let P = 0;
+f.i = async file => {
+  if (seek() ? !end() : 1) return T ? 2 : 0;
+  const data = [{file}], n = nImg(), nt = k => (R.notes.push('에디터 길 ' + k.slice(7)), P = k);
+  for (const k of ['INSERT_IMAGE_FILES', 'INSERT_IMAGES']) if (P ? P === k : IM[k]) {
+    let b;
+    try { Promise.resolve(E.execCommand(IM[k], k[13] ? {data} : {type: 'file', data})).catch(() => b = 1); } catch (e) { b = 1; }
+    if (P ? !b : (await wait(() => b ? 1 : nImg() > n, 1e4), nImg() > n && nt(k))) return 1;
+  }
+  if (!P) nt('INSERT_PASTE'), f.h && await f.h();
+  return 0;
 };
 return f;
 })()

@@ -103,8 +103,8 @@ const pic = async u => {
     if (!PIC.test(u)) throw 0;
     const b = await (await fetch(u, {credentials: 'omit'})).blob(), dt = new W.DataTransfer(), me = u.split('/')[2], f = new W.File([b], 'p.jpg', {type: 'image/jpeg'});
 // v21 (주인 12/24): 에디터 속 길이 있으면 사진 파일을 에디터 사진 넣기 명령으로 (누름·붙여넣기 없이 · 같은 네이버 업로더) — 없거나 안 되면 예전 파일 붙여넣기 (r 0) ·
-// 누름 없이 넣는 글에서 명령이 안 되면 붙여넣지 않음 (r 2 — 자리를 믿을 수 없음 → '사진 안 들어감')
-    r = API ? API.i(f) : 0;
+// 누름 없이 넣는 글에서 커서를 본문 끝에 못 두면 붙여넣지 않음 (r 2 — 자리를 믿을 수 없음 → '사진 안 들어감') · 하루치 v18: API.i 는 Promise (명령이 안 들어가면 그 사진만 붙여넣기 r 0)
+    r = API ? await API.i(f) : 0;
     if (r > 1) throw 0;
     if (!r) {
       dt.items.add(f);

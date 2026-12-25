@@ -66,7 +66,7 @@ s.onload = async () => {
   document.querySelectorAll('.se-modal button[class*="close"], .se-popup-close-button').forEach(b => b.click());
   const ed = window.SE.launcher._editors.blogpc001;
   for (const k of ['setDocument', 'setDocumentData', 'destroy', 'validate', 'validateAsync']) { const o = ed[k]; ed[k] = function () { window.__bad.push(k); return o.apply(this, arguments); }; }
-  window.__calls = []; const ex = ed.execCommand; ed.execCommand = function (n, pl) { window.__calls.push(n === 'appendComponentsCommand' ? 'ap:' + pl.data.components.map(c => c['@ctype'] + (c.value && !c.value.some(p => p.nodes.some(x => x.value)) ? '(빈)' : '')).join(',') : n === 'insertImagesCommand' ? 'img:' + pl.type : n); return ex.apply(this, arguments); };
+  window.__calls = []; const ex = ed.execCommand; ed.execCommand = function (n, pl) { window.__calls.push(n === 'appendComponentsCommand' ? 'ap:' + pl.data.components.map(c => c['@ctype'] + (c.value && !c.value.some(p => p.nodes.some(x => x.value)) ? '(빈)' : '')).join(',') : n === 'insertImagesCommand' ? 'img:' + pl.type : n === 'insertImagesByFileCommand' ? 'img:byfile' + ('type' in pl ? '+type' : '') : n); return ex.apply(this, arguments); };
   document.addEventListener('paste', e => { window.__calls.push('paste' + (e.clipboardData && e.clipboardData.files.length ? ':file' : '')); }, true);
   window.__seReady = 1;
 };
@@ -156,8 +156,9 @@ def check(got: dict[str, Any], when: datetime) -> None:
     for x in (a, b, c):
         assert x["bad"] == [] and x["first"] == "documentTitle" and x["trusted"] is False and x["title"] == x["domTitle"] and x["tags"].split() == ["#아일릿", "#키링"] and x["cat"] == "셀럽 소식", x
         assert all(i.startswith("https://blogfiles.pstatic.net/mock/up") for i in x["domImgs"]) and len(x["domImgs"]) == x["imgs"], x["domImgs"]  # 사진은 모두 업로더 주소
-        # 사진은 에디터 사진 넣기 명령(type file)으로만 · 붙여넣기 신호 0 (누름·포커스에 기대지 않음)
-        assert x["calls"].count("img:file") == x["imgs"] and not any(k.startswith("paste") for k in x["calls"]), x["calls"]
+        # 사진은 에디터 사진 넣기 명령으로만 · 붙여넣기 신호 0 (누름·포커스에 기대지 않음) ·
+        # v18 (주인 12/26 — 진짜 아이패드 표에 INSERT_IMAGES_TYPE 없음): INSERT_IMAGE_FILES = insertImagesByFileCommand {data: [{file}]} 로 장마다 한 번 (insertImagesCommand 는 안 부름 · 두 번 넣지 않음)
+        assert x["calls"].count("img:byfile") == x["imgs"] and not any(k.startswith(("paste", "img:")) and k != "img:byfile" for k in x["calls"]), x["calls"]
         kinds = [k[0] for k in x["comps"] if k != "T:"]
         assert [{"text": "T", "image": "I", "quotation": "Q", "horizontalLine": "L"}[d] for d, k in zip(x["dom"], x["comps"], strict=True) if k != "T:"] == kinds, (x["dom"], x["comps"])
     # ① 왼쪽 글 · 사진 3장이 원고 자리 그대로

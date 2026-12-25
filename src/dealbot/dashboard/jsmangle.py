@@ -30,7 +30,8 @@ SKIP = frozenset(
     "Object Function Array Number String Boolean Symbol BigInt Math Date RegExp Error TypeError RangeError JSON Promise Proxy Reflect Map Set WeakMap WeakSet "
     "Intl URL URLSearchParams Blob File FileReader FormData Image Audio Option Node Element Event Range Selection DOMParser XMLHttpRequest DataTransfer "
     "ClipboardEvent MouseEvent PointerEvent KeyboardEvent InputEvent TouchEvent Touch CustomEvent MutationObserver NodeFilter Text Document HTMLElement "
-    "parseInt parseFloat isNaN isFinite encodeURI decodeURI encodeURIComponent decodeURIComponent escape unescape eval globalThis".split())
+    "parseInt parseFloat isNaN isFinite encodeURI decodeURI encodeURIComponent decodeURIComponent escape unescape eval globalThis "
+    "_".split())  # '_' = 하루치가 인자 없는 화살표에 쓰는 버리는 인자 (autopub._squeeze — 바꾸지도 새 이름으로 쓰지도 않음)
 _TOK = re.compile(
     r"(?P<ws>[ \t\r]+)|(?P<nl>\n)|(?P<com>//[^\n]*|/\*.*?\*/)|(?P<str>'(?:\\.|[^'\\\n])*'|\"(?:\\.|[^\"\\\n])*\")|(?P<tpl>`(?:\\.|[^`\\])*`)"
     r"|(?P<num>(?:0[xX][0-9a-fA-F]+|\d+\.?\d*(?:[eE][+-]?\d+)?|\.\d+)n?)|(?P<id>[A-Za-z_$][A-Za-z0-9_$]*)"

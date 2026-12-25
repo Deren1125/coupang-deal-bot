@@ -49,7 +49,7 @@ def test_on_by_default_since_1224_and_off_switch_keeps_the_old_bookmarklet(monke
     assert not kkumi.api_on(None) and not kkumi.api_on(KV({"kkumi_api": "1"}))
     monkeypatch.setenv("KKUMI_API", "1")
     assert kkumi.api_on(KV({"kkumi_api": "0"}))
-    assert kkumi.version() == 21 and autopub.version() == 17
+    assert kkumi.version() == 21 and autopub.version() == 18
 
 
 def test_view_and_ack_follow_the_flag(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -68,9 +68,10 @@ def test_editor_path_never_calls_save_publish_or_set_document() -> None:
     assert not re.search(r"\b(eval|Function)\s*\(|import\(|fetch\(|XMLHttpRequest|\.src\s*=", body)
     calls = set(re.findall(r"\bE\.(\w+)\(", body))
     assert calls == {"execCommand", "focusComponentById", "focusTitle", "getDocumentData", "getDocumentTitle", "getSelection", "isEmptyDocumentContent", "setDocumentTitle"}, calls
-    # 부르는 명령은 둘뿐: 맨 끝에 붙이기(appendComponentsCommand) · 사진 넣기(에디터 명령 표의 IMAGE.INSERT_IMAGES — 2.21.0 은 'insertImagesCommand' · 파일로만)
-    assert re.findall(r"execCommand\(([\w.]+)", body) == ["AP", "AP", "IM.INSERT_IMAGES"] and "const AP = 'appendComponentsCommand';" in body
-    assert "{type: IM.INSERT_IMAGES_TYPE.FILE, data: [{file}]}" in body and "INSERT_IMAGE_URLS" not in body and ".URL" not in body  # 주소로 넣는 사진 길은 안 씀
+    # 부르는 명령은 맨 끝에 붙이기(appendComponentsCommand) · 사진 넣기(에디터 명령 표 IMAGE 의 INSERT_IMAGE_FILES → INSERT_IMAGES — 파일로만 · 하루치 v18: INSERT_IMAGES_TYPE 은 안 봄)
+    assert re.findall(r"execCommand\(([\w.\[\]]+)", body) == ["AP", "AP", "IM[k]"] and "const AP = 'appendComponentsCommand';" in body
+    assert "for (const k of ['INSERT_IMAGE_FILES', 'INSERT_IMAGES']) if (P ? P === k : IM[k]) {" in body and "k[13] ? {data} : {type: 'file', data}" in body and "const data = [{file}]" in body
+    assert "INSERT_IMAGES_TYPE" not in re.sub(r"//[^\n]*", "", body) and "INSERT_IMAGE_URLS" not in body and ".URL" not in body and "'url'" not in body  # 주소로 넣는 사진 길은 안 씀
     assert "'@ctype': 'image'" not in body and '"image"' not in body  # 사진 부품 JSON 을 직접 만들지 않음 (네이버 업로더를 거치지 않은 사진 금지)
     assert not re.search(r"setDocument(Data)?\(|save|publish|submit|delete|remove", body.replace("setDocumentTitle", "")), "금지 이름"
     assert kkumi.source().count(kkumi.API_SLOT) == 1
@@ -108,7 +109,7 @@ def test_autopub_with_the_editor_path_fits_the_bookmark_limit(monkeypatch: pytes
     b0 = shortcut.build_shortcut_script("https://x.example", autopub_key="a", seoi_key="b", stat_key="c", post_audit_key="d")
     assert "appendComponentsCommand" not in json.dumps(b0, ensure_ascii=False)
     js = autopub.runner(True)
-    assert "const C = k.API && body0 && !tt(), A = C && await k.API.t(it.title);" in js and "if (k.API) k.API.o = !DIR;" in js and "if (!A) await settle(name, 1);" in js
+    assert "const C = k.API && body0 && !tt(), A = C && await k.API.t(it.title);" in js and "if (k.API) k.API.o = !DIR;" in js and "return A ? (k.API.h = tap, A) : tap();" in js
     # 한도를 넘는 판이 다시 생기면: 연결 탭은 예전 길 판 + 안내 (안전망 그대로)
     monkeypatch.setattr(autopub, "LEN_MAX", len(v0["code"]) + 10)
     db.v["kkumi_api"] = "1"
@@ -131,7 +132,14 @@ const dropTail = () => { const l = __model[__model.length - 1]; if (l && emptyT(
 const first = () => { const f = C.querySelector('.se-component.se-text'); if (f && C.children.length === 1 && f.querySelector('.se-placeholder')) f.remove(); };
 const ed = {
   execCommand(n, pl) { __calls.push(n); if (window.__broken) throw new Error('x');
-    if (n === 'insertImagesCommand') { if (pl.type !== 'file' || !(pl.data[0].file instanceof File)) throw new Error('bad payload');
+    // 사진 명령 (window.__im — 하루치 v18): '' 옛 표 (INSERT_IMAGES + INSERT_IMAGES_TYPE · insertImagesCommand {type:'file'} 만 앎) ·
+    //   'real' 12/26 진짜 아이패드 표 (INSERT_IMAGES · INSERT_IMAGE_FILES · INSERT_IMAGE_URLS — INSERT_IMAGES_TYPE 없음): insertImagesByFileCommand {data:[{file}]} 가 됨 ·
+    //   'images' 같은 표인데 ByFile 은 거절(Promise reject) · insertImagesCommand {type:'file'} 만 됨 · 'none' ByFile 은 조용히 아무 일 없음 · insertImagesCommand 는 던짐 (→ 그 사진만 붙여넣기)
+    const im = window.__im || '', by = n === 'insertImagesByFileCommand';
+    if (by && (!im || im === 'none')) return;
+    if (by && im === 'images') return Promise.reject(new Error('no'));
+    if (n === 'insertImagesCommand' && im === 'none') throw new Error('Please, Input data type');
+    if (by || n === 'insertImagesCommand') { if ((by ? 'type' in pl : pl.type !== 'file') || !(pl.data[0].file instanceof File)) throw new Error('bad payload');
       dropTail(); first(); const c = {'@ctype': 'image', id: 'SE-n' + ++nid}, el = add(comp('se-image', '<img src="data:image/svg+xml;base64,PHN2">'));
       setTimeout(() => { el.querySelector('img').src = 'https://blogfiles.pstatic.net/up.jpg'; }, 300); __model.push(c); sel = {compId: c.id, nodeId: null, offset: 1}; return; }
     if (n !== 'appendComponentsCommand') return;
@@ -151,7 +159,9 @@ const ed = {
   focusComponentById(i) { __calls.push('focus'); sel = {compId: i, nodeId: null, offset: 0}; if (typeof wbFocus !== 'undefined') wbFocus = 'body'; },
   focusTitle() { __calls.push('focusTitle'); sel = {compId: 'SE-t', nodeId: null, offset: 0}; if (typeof wbFocus !== 'undefined') wbFocus = 'title'; },
   setDocumentData() { __calls.push('setDocumentData'); }, };
-window.SE = {launcher: {_editors: {blogpc001: ed}, COMMAND: window.__noimg ? undefined : {IMAGE: {INSERT_IMAGES: 'insertImagesCommand', INSERT_IMAGES_TYPE: {FILE: 'file', URL: 'url'}}}}};
+window.SE = {launcher: {_editors: {blogpc001: ed}, COMMAND: window.__noimg ? undefined : {IMAGE: window.__im
+  ? {INSERT_IMAGES: 'insertImagesCommand', INSERT_IMAGE_FILES: 'insertImagesByFileCommand', INSERT_IMAGE_URLS: 'insertImagesByUrlCommand'}
+  : {INSERT_IMAGES: 'insertImagesCommand', INSERT_IMAGES_TYPE: {FILE: 'file', URL: 'url'}}}}};
 })();
 </script></body></html>"""
 INNER_API = INNER.replace("</script></body></html>", "</script>" + FAKE_SE.replace("</body></html>", "") + "</body></html>")
@@ -288,10 +298,8 @@ def test_autopub_with_the_editor_path_needs_no_title_or_body_tap_and_keeps_every
     # v21: 사진은 에디터 사진 넣기 명령으로 (붙여넣기 없이) — 제목 뒤 커서를 본문 맨 끝으로 옮긴 뒤
 
 
-@needs_node
-def test_photo_goes_through_the_editor_image_command_and_without_it_the_run_goes_back_to_the_two_taps() -> None:
-    """v21 (주인 12/24): 사진 = 에디터 사진 넣기 명령(type file · 누름 없음). 명령 표가 없는 에디터(__noimg)면 누름 없는 길을 아예 타지 않고 예전처럼
-    ① 제목 칸 ② 본문 두 번 누름 — 사진은 주인이 누른 본문에 파일 붙여넣기 (누름 없이 붙여넣는 사진은 자리를 믿을 수 없어 하지 않음). 둘 다 발행까지."""
+def _photo_run(setup: str, photos: int = 1) -> dict:
+    """글 한 편(사진 photos 장)을 에디터 속 길 판 하루치로 — 가짜 에디터의 사진 명령 표·동작은 setup (window.__im · __noimg). calls = 발행 때까지 에디터가 받은 부름."""
     from tests import test_dash_autopub as ta
     env = _playwright_env()
     if env is None:
@@ -300,23 +308,53 @@ def test_photo_goes_through_the_editor_image_command_and_without_it_the_run_goes
     assert flow.count("window.__calls") == 1
     loader = unquote(autopub.bookmarklet("https://dash.test/dashboard/api/autopub_act", "KEY", True)[len("javascript:"):])
     posts = ta._posts(ta._tomorrow())[:1]
-    for noimg in (False, True):
-        editor = ta._editor().replace("</body></html>", FAKE_SE.replace("window.__model = [];", "window.__model = []; window.__noimg = " + ("1" if noimg else "0") + ";"))
-        out = subprocess.run([NODE, "-e", flow, editor, loader, json.dumps(posts, ensure_ascii=False), json.dumps({"mode": "xhr"})],
-                             capture_output=True, text=True, timeout=300, env=env)
-        assert out.returncode == 0, out.stderr
-        got = json.loads(out.stdout)
-        assert [(d["id"], d["r"]) for d in got["done"]] == [("pub:issue:11", "hold"), ("pub:issue:11", "ok")], (noimg, got["done"], got["bars"][-4:])
-        a = got["pub"][0]
-        assert a["title"] == "첫 글 제목이에요" and a["imgs"] == 1 and "첫 글 첫 문단." in a["text"] and "첫 글 끝 문단." in a["text"] and "첫 글 제목" not in a["text"], a
-        calls = got["calls"][0]
-        assert ("insertImagesCommand" in calls) is (not noimg) and "setDocumentData" not in calls, calls
-        asked = [x for x in got["bars"] if "눌러 주세요" in x]
-        assert (got.get("hands", 0), bool(asked)) == ((2, True) if noimg else (0, False)), (noimg, got.get("hands"), asked)
-        # v17: 못 탄 까닭이 ① 안내 줄·끝 요약·메모에 (IM: = 사진 넣기 명령 표 없음) · 탄 판에는 아무것도 안 붙음
-        why = "에디터 길 IM:"
-        assert any("① 제목 칸을 한 번 눌러 주세요 · " + why in x for x in asked) is noimg and ("에디터 길 1편 IM:" in got["bars"][-1]) is noimg and got["bars"][-1].endswith(" · v17"), (noimg, asked, got["bars"][-1])
-        assert (why in (got["done"][-1]["n"] or "")) is noimg and ("에디터 길" in " ".join(got["bars"])) is noimg, got["done"]
+    if photos == 2:
+        posts[0]["photos"] = 2
+        posts[0]["html"] = posts[0]["html"].replace("<p>첫 글 끝 문단.</p>", '<p>가운데 문단.</p><p><img src="https://dash.test/media/blog_issue_11_2_abcdef34.jpg"></p><p>첫 글 끝 문단.</p>')
+        assert posts[0]["html"].count("<img") == 2
+    editor = ta._editor().replace("</body></html>", FAKE_SE.replace("window.__model = [];", "window.__model = []; " + setup))
+    out = subprocess.run([NODE, "-e", flow, editor, loader, json.dumps(posts, ensure_ascii=False), json.dumps({"mode": "xhr"})],
+                         capture_output=True, text=True, timeout=300, env=env)
+    assert out.returncode == 0, out.stderr
+    got = json.loads(out.stdout)
+    got["calls"] = got["calls"][0] if got.get("calls") else []
+    return got
+
+
+# (가짜 에디터 설정, 사진 장수, ByFile 부른 횟수, insertImagesCommand 부른 횟수, 메모의 사진 길, 본문 누름 부탁 횟수)
+PHOTO_PATHS = [
+    ("", 1, 0, 1, "IMAGES", 0),                          # 옛 표 (INSERT_IMAGES + INSERT_IMAGES_TYPE · INSERT_IMAGE_FILES 열쇠 없음) — v21 그대로 insertImagesCommand type file
+    ("window.__im = 'real';", 2, 2, 0, "IMAGE_FILES", 0),   # 12/26 진짜 아이패드 표 (INSERT_IMAGES_TYPE 없음) — 두 장 모두 insertImagesByFileCommand {data:[{file}]}
+    ("window.__im = 'images';", 2, 1, 2, "IMAGES", 0),      # ByFile 이 거절 → 바로 insertImagesCommand {type:'file'} (둘째 장은 ByFile 을 다시 안 부름)
+    ("window.__im = 'none';", 2, 1, 1, "PASTE", 1),      # ByFile 은 조용히 아무 일 없음(10초 봄) · insertImagesCommand 는 던짐 → 본문 한 번 누름 부탁 뒤 그 사진만 파일 붙여넣기 · 둘째 장은 명령도 누름 부탁도 없이 붙여넣기
+    ("window.__noimg = 1;", 1, 0, 0, "PASTE", 1),        # 사진 명령 표가 아예 없음 — 그래도 제목·글은 에디터 길 · 사진만 (본문 한 번 누른 뒤) 붙여넣기
+]
+
+
+@needs_node
+@pytest.mark.parametrize(("setup", "photos", "by_file", "by_cmd", "path", "taps"), PHOTO_PATHS)
+def test_v18_title_and_body_take_the_editor_path_whatever_the_image_command_table_is(setup: str, photos: int, by_file: int, by_cmd: int, path: str, taps: int) -> None:
+    """v18 (주인 12/26 03:04 진짜 아이패드 v17 — '① 제목 칸을 한 번 눌러 주세요 · 에디터 길 IM:INSERT_IMAGES,INSERT_IMAGE_FILES,INSERT_IMAGE_URLS'):
+    진짜 에디터의 COMMAND.IMAGE 에는 INSERT_IMAGES_TYPE 이 없음 — v17 은 그 열쇠가 없다고 글 전체를 예전 두 번 누름으로 돌렸음.
+    이제 사진 명령 표가 어떻든 제목·글은 에디터 길 (① 제목 칸 누름 부탁 없음) · 사진은 장마다 INSERT_IMAGE_FILES → INSERT_IMAGES → (안 들어가면 그 사진만) 파일 붙여넣기 —
+    붙여넣기로 갈 때만 그 글에서 한 번 '② 본문을 한 번 눌러 주세요' (누른 적 없는 화면의 붙여넣기는 에디터가 버림 — 모의 화면 SE1R · 11월 진짜 기기).
+    같은 사진이 두 번 들어가지 않고(사진 수 = 글의 사진 수), 탄 길이 메모(done n '에디터 길 …')에 남음. 발행까지."""
+    got = _photo_run(setup, photos)
+    assert got["dialogs"] == [], got["dialogs"]
+    assert [(d["id"], d["r"]) for d in got["done"]] == [("pub:issue:11", "hold"), ("pub:issue:11", "ok")], (setup, got["done"], got["bars"][-4:])
+    a = got["pub"][0]
+    assert a["title"] == "첫 글 제목이에요" and "첫 글 첫 문단." in a["text"] and "첫 글 끝 문단." in a["text"] and "첫 글 제목" not in a["text"], a
+    assert a["imgs"] == photos, (setup, a["imgs"])  # 빠지지도 겹치지도 않음
+    calls = got["calls"]
+    assert "appendComponentsCommand" in calls and "setDocumentData" not in calls, calls  # 글은 에디터 명령으로
+    assert (calls.count("insertImagesByFileCommand"), calls.count("insertImagesCommand")) == (by_file, by_cmd), (setup, calls)
+    assert "insertImagesByUrlCommand" not in calls
+    asked = [x for x in got["bars"] if "눌러 주세요" in x]
+    assert got.get("hands", 0) == taps and len(asked) == taps and not any("제목 칸" in x for x in asked), (setup, got.get("hands"), asked)  # ① 제목 칸 누름은 없음
+    assert all("② 본문을 한 번 눌러 주세요" in x for x in asked), asked
+    note = got["done"][-1]["n"] or ""
+    assert autopub.EG_RE.findall(note) == [path], (setup, note)  # 사진 길은 글마다 한 번 · '에디터 길 IM:' (v17 까닭) 은 이제 안 나옴
+    assert got["bars"][-1].endswith(" · v18") and "에디터 길" not in got["bars"][-1], got["bars"][-1]  # 제목·글은 탔으므로 끝 요약에는 안 붙음
 
 
 @needs_node
@@ -337,7 +375,7 @@ def test_editor_path_build_still_asks_for_the_two_taps_when_the_page_has_no_edit
     assert a["title"] == "첫 글 제목이에요" and a["imgs"] == 1 and a["text"].lstrip().startswith("첫 글 첫 문단.") and b["title"] == "둘째 글 제목" and b["book"] is True
     assert got["hands"] == 4 and any("① 제목 칸을 한 번 눌러 주세요" in x for x in got["bars"]) and any("② 본문을 한 번 눌러 주세요" in x for x in got["bars"])
     # v17: 까닭 SE (에디터 전역이 어느 창에도 없음) — ① 안내 줄 · 끝 요약 · 대시보드 메모
-    assert any("① 제목 칸을 한 번 눌러 주세요 · 에디터 길 SE" in x for x in got["bars"]) and "에디터 길 1편 SE,2편 SE · v17" in got["bars"][-1], got["bars"][-3:]
+    assert any("① 제목 칸을 한 번 눌러 주세요 · 에디터 길 SE" in x for x in got["bars"]) and "에디터 길 1편 SE,2편 SE · v18" in got["bars"][-1], got["bars"][-3:]
     assert all("에디터 길 SE" in d["n"] for d in got["done"] if d["r"] == "ok"), got["done"]
 
 
@@ -366,7 +404,7 @@ def test_v17_editor_that_registers_late_is_still_found_and_needs_no_tap() -> Non
     got = _flow_fake(late, 2)
     assert got["dialogs"] == [] and [d["r"] for d in got["done"]] == ["hold", "ok", "hold", "ok"], (got["done"], got["bars"][-6:])
     assert got.get("hands", 0) == 0 and not any("눌러 주세요" in x or "에디터 길" in x for x in got["bars"]), [x for x in got["bars"] if "눌러" in x or "에디터 길" in x]
-    assert [a["title"] for a in got["pub"]] == ["첫 글 제목이에요", "둘째 글 제목"] and got["pub"][0]["imgs"] == 1 and got["bars"][-1].endswith(" · v17")
+    assert [a["title"] for a in got["pub"]] == ["첫 글 제목이에요", "둘째 글 제목"] and got["pub"][0]["imgs"] == 1 and got["bars"][-1].endswith(" · v18")
 
 
 @needs_node
@@ -390,7 +428,7 @@ def test_v17_records_why_the_editor_path_was_skipped() -> None:
         assert fake != FAKE_SE
         got = _flow_fake(fake)
         assert [d["r"] for d in got["done"]] == ["hold", "ok"] and got["hands"] == 2, (why, got["done"], got["bars"][-4:])
-        assert any("① 제목 칸을 한 번 눌러 주세요 · 에디터 길 " + why in x for x in got["bars"]) and ("에디터 길 1편 " + why + " · v17") in got["bars"][-1], (why, got["bars"][-3:])
+        assert any("① 제목 칸을 한 번 눌러 주세요 · 에디터 길 " + why in x for x in got["bars"]) and ("에디터 길 1편 " + why + " · v18") in got["bars"][-1], (why, got["bars"][-3:])
         assert ("에디터 길 " + why) in got["done"][-1]["n"], (why, got["done"])
 
 
@@ -444,7 +482,7 @@ def test_v17_editor_whose_title_never_shows_on_this_screen_is_dropped_for_the_wh
     assert flow.count("window.__calls") == 1
     got = _flow_x(fake, flow)
     assert [d["r"] for d in got["done"]] == ["hold", "ok"] and got["hands"] == 2, (got["done"], got["bars"][-4:])
-    assert any("① 제목 칸을 한 번 눌러 주세요 · 에디터 길 SC:truefalse" in x for x in got["bars"]) and "에디터 길 1편 SC:truefalse · v17" in got["bars"][-1], got["bars"][-3:]
+    assert any("① 제목 칸을 한 번 눌러 주세요 · 에디터 길 SC:truefalse" in x for x in got["bars"]) and "에디터 길 1편 SC:truefalse · v18" in got["bars"][-1], got["bars"][-3:]
     assert got["calls"] == [[]] and got["pub"][0]["title"] == "첫 글 제목이에요" and got["pub"][0]["text"].lstrip("\ufeff").startswith("첫 글 첫 문단."), (got["calls"], got["pub"])
 
 
@@ -463,7 +501,7 @@ def test_v17_reason_is_per_post_and_the_last_post_shows_the_summary_before_publi
     first = [x for x in got["bars"] if "1/2 「" in x]
     assert any(x.endswith("① 제목 칸을 한 번 눌러 주세요 · 에디터 길 BD") for x in first) and not any("에디터 길" in x for x in got["bars"] if "2/2 「" in x), got["bars"]
     assert "에디터 길 BD" in got["done"][1]["n"] and "에디터 길" not in (got["done"][3]["n"] or ""), got["done"]
-    assert got["bars"][-1].endswith(" · 올린 글 2 · 할 일 체크 2 · 에디터 길 1편 BD,2편 ok · v17"), got["bars"][-1]
+    assert got["bars"][-1].endswith(" · 올린 글 2 · 할 일 체크 2 · 에디터 길 1편 BD,2편 ok · v18"), got["bars"][-1]
     last = [x for x in got["lines"] if x.startswith("2/2 끝 — 할 일 탭에 남아요 · 올린 글 2 · 할 일 체크 2")]
-    assert len(last) == 1 and last[0].endswith(" · 에디터 길 1편 BD,2편 ok · v17") and got["lines"].index(last[0]) == 1, got["lines"]
+    assert len(last) == 1 and last[0].endswith(" · 에디터 길 1편 BD,2편 ok · v18") and got["lines"].index(last[0]) == 1, got["lines"]
 
