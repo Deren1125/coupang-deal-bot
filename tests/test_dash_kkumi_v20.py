@@ -71,6 +71,7 @@ def test_editor_path_never_calls_save_publish_or_set_document() -> None:
     # 부르는 명령은 맨 끝에 붙이기(appendComponentsCommand) · 사진 넣기(에디터 명령 표 IMAGE 의 INSERT_IMAGE_FILES → INSERT_IMAGES — 파일로만 · 하루치 v18: INSERT_IMAGES_TYPE 은 안 봄)
     assert re.findall(r"execCommand\(([\w.\[\]]+)", body) == ["AP", "AP", "IM[k]"] and "const AP = 'appendComponentsCommand';" in body
     assert "for (const k of ['INSERT_IMAGE_FILES', 'INSERT_IMAGES']) if (P ? P === k : IM[k]) {" in body and "k[13] ? {data} : {type: 'file', data}" in body and "const data = [{file}]" in body
+    assert ".catch(e => b = e); } catch (e) { b = e; }" in body and "if (P < 2 && f.h) P = await f.h() ? 2 : 3;" in body and "return P > 2 ? 2 : (end(), nImg() > n);" in body  # v18 검수: 오류 글을 남김 · 안 누르면 안 붙임 · 누른 뒤 커서를 다시 끝으로
     assert "INSERT_IMAGES_TYPE" not in re.sub(r"//[^\n]*", "", body) and "INSERT_IMAGE_URLS" not in body and ".URL" not in body and "'url'" not in body  # 주소로 넣는 사진 길은 안 씀
     assert "'@ctype': 'image'" not in body and '"image"' not in body  # 사진 부품 JSON 을 직접 만들지 않음 (네이버 업로더를 거치지 않은 사진 금지)
     assert not re.search(r"setDocument(Data)?\(|save|publish|submit|delete|remove", body.replace("setDocumentTitle", "")), "금지 이름"
@@ -135,7 +136,9 @@ const ed = {
     // 사진 명령 (window.__im — 하루치 v18): '' 옛 표 (INSERT_IMAGES + INSERT_IMAGES_TYPE · insertImagesCommand {type:'file'} 만 앎) ·
     //   'real' 12/26 진짜 아이패드 표 (INSERT_IMAGES · INSERT_IMAGE_FILES · INSERT_IMAGE_URLS — INSERT_IMAGES_TYPE 없음): insertImagesByFileCommand {data:[{file}]} 가 됨 ·
     //   'images' 같은 표인데 ByFile 은 거절(Promise reject) · insertImagesCommand {type:'file'} 만 됨 · 'none' ByFile 은 조용히 아무 일 없음 · insertImagesCommand 는 던짐 (→ 그 사진만 붙여넣기)
+    //   'late' (v18 검수): ByFile 이 첫 장은 되고 둘째 장부터 던짐 (기억한 명령이 나중에 안 됨 → 그때 본문 한 번 누름 부탁 뒤 붙여넣기)
     const im = window.__im || '', by = n === 'insertImagesByFileCommand';
+    if (by && im === 'late' && (window.__nby = (window.__nby || 0) + 1) > 1) throw new Error('late fail');
     if (by && (!im || im === 'none')) return;
     if (by && im === 'images') return Promise.reject(new Error('no'));
     if (n === 'insertImagesCommand' && im === 'none') throw new Error('Please, Input data type');
@@ -326,8 +329,8 @@ PHOTO_PATHS = [
     ("", 1, 0, 1, "IMAGES", 0),                          # 옛 표 (INSERT_IMAGES + INSERT_IMAGES_TYPE · INSERT_IMAGE_FILES 열쇠 없음) — v21 그대로 insertImagesCommand type file
     ("window.__im = 'real';", 2, 2, 0, "IMAGE_FILES", 0),   # 12/26 진짜 아이패드 표 (INSERT_IMAGES_TYPE 없음) — 두 장 모두 insertImagesByFileCommand {data:[{file}]}
     ("window.__im = 'images';", 2, 1, 2, "IMAGES", 0),      # ByFile 이 거절 → 바로 insertImagesCommand {type:'file'} (둘째 장은 ByFile 을 다시 안 부름)
-    ("window.__im = 'none';", 2, 1, 1, "PASTE", 1),      # ByFile 은 조용히 아무 일 없음(10초 봄) · insertImagesCommand 는 던짐 → 본문 한 번 누름 부탁 뒤 그 사진만 파일 붙여넣기 · 둘째 장은 명령도 누름 부탁도 없이 붙여넣기
-    ("window.__noimg = 1;", 1, 0, 0, "PASTE", 1),        # 사진 명령 표가 아예 없음 — 그래도 제목·글은 에디터 길 · 사진만 (본문 한 번 누른 뒤) 붙여넣기
+    ("window.__im = 'none';", 2, 1, 1, "IMP F:0 I:Please, Input data type", 1),      # ByFile 은 조용히 아무 일 없음(10초 봄) · insertImagesCommand 는 던짐 → 본문 한 번 누름 부탁 뒤 그 사진만 파일 붙여넣기 · 둘째 장은 명령도 누름 부탁도 없이 붙여넣기
+    ("window.__noimg = 1;", 1, 0, 0, "IMP", 1),        # 사진 명령 표가 아예 없음 — 그래도 제목·글은 에디터 길 · 사진만 (본문 한 번 누른 뒤) 붙여넣기
 ]
 
 
@@ -337,7 +340,7 @@ def test_v18_title_and_body_take_the_editor_path_whatever_the_image_command_tabl
     """v18 (주인 12/26 03:04 진짜 아이패드 v17 — '① 제목 칸을 한 번 눌러 주세요 · 에디터 길 IM:INSERT_IMAGES,INSERT_IMAGE_FILES,INSERT_IMAGE_URLS'):
     진짜 에디터의 COMMAND.IMAGE 에는 INSERT_IMAGES_TYPE 이 없음 — v17 은 그 열쇠가 없다고 글 전체를 예전 두 번 누름으로 돌렸음.
     이제 사진 명령 표가 어떻든 제목·글은 에디터 길 (① 제목 칸 누름 부탁 없음) · 사진은 장마다 INSERT_IMAGE_FILES → INSERT_IMAGES → (안 들어가면 그 사진만) 파일 붙여넣기 —
-    붙여넣기로 갈 때만 그 글에서 한 번 '② 본문을 한 번 눌러 주세요' (누른 적 없는 화면의 붙여넣기는 에디터가 버림 — 모의 화면 SE1R · 11월 진짜 기기).
+    붙여넣기로 갈 때만 그 글에서 한 번 '② 본문 맨 아래 빈 곳을 한 번 눌러 주세요 · 에디터 길 IMP …' (v18 검수 — 까닭도 그 줄에) (누른 적 없는 화면의 붙여넣기는 에디터가 버림 — 모의 화면 SE1R · 11월 진짜 기기).
     같은 사진이 두 번 들어가지 않고(사진 수 = 글의 사진 수), 탄 길이 메모(done n '에디터 길 …')에 남음. 발행까지."""
     got = _photo_run(setup, photos)
     assert got["dialogs"] == [], got["dialogs"]
@@ -351,10 +354,42 @@ def test_v18_title_and_body_take_the_editor_path_whatever_the_image_command_tabl
     assert "insertImagesByUrlCommand" not in calls
     asked = [x for x in got["bars"] if "눌러 주세요" in x]
     assert got.get("hands", 0) == taps and len(asked) == taps and not any("제목 칸" in x for x in asked), (setup, got.get("hands"), asked)  # ① 제목 칸 누름은 없음
-    assert all("② 본문을 한 번 눌러 주세요" in x for x in asked), asked
+    # v18 검수: 붙여넣기 누름 안내는 '본문 맨 아래 빈 곳' + 명령이 왜 안 됐는지 (글이 이미 들어 있는 화면 — 누른 자리에 사진이 붙음)
+    assert all("② 본문 맨 아래 빈 곳을 한 번 눌러 주세요" in x and x.endswith(" · 에디터 길 " + path) for x in asked), asked
     note = got["done"][-1]["n"] or ""
     assert autopub.EG_RE.findall(note) == [path], (setup, note)  # 사진 길은 글마다 한 번 · '에디터 길 IM:' (v17 까닭) 은 이제 안 나옴
-    assert got["bars"][-1].endswith(" · v18") and "에디터 길" not in got["bars"][-1], got["bars"][-1]  # 제목·글은 탔으므로 끝 요약에는 안 붙음
+    # 끝 요약: 명령으로 넣었으면 안 붙음 · 붙여넣기로 갔으면 까닭이 붙음 ('에디터 길 1편 ok,IMP …')
+    assert got["bars"][-1].endswith(" · v18") and ("에디터 길 1편 ok," + path in got["bars"][-1] if taps else "에디터 길" not in got["bars"][-1]), got["bars"][-1]
+
+
+@needs_node
+def test_v18_remembered_image_command_that_fails_later_asks_for_one_body_tap_then_pastes_that_photo_only() -> None:
+    """v18 검수: 첫 장을 넣은 명령(기억한 것)이 둘째 장에서 던지면 — 누른 적 없는 화면에 그냥 붙여넣지 않고(에디터가 버림 → 사진 빠짐), 그때 본문을 한 번 눌러 달라고 한 뒤 그 사진만 붙여넣기.
+    다른 명령을 다시 불러 보지 않음 (겹침 막기) · 메모에는 두 길 모두 · 사진은 두 장 그대로 · 발행까지."""
+    got = _photo_run("window.__im = 'late';", 2)
+    assert got["dialogs"] == [] and [d["r"] for d in got["done"]] == ["hold", "ok"], (got["done"], got["bars"][-4:])
+    assert got["pub"][0]["imgs"] == 2, got["pub"][0]
+    calls = got["calls"]
+    assert (calls.count("insertImagesByFileCommand"), calls.count("insertImagesCommand")) == (2, 0), calls
+    asked = [x for x in got["bars"] if "눌러 주세요" in x]
+    assert got.get("hands", 0) == 1 and len(asked) == 1 and asked[0].endswith("② 본문 맨 아래 빈 곳을 한 번 눌러 주세요 — 그 뒤 손대지 마세요 · 에디터 길 IMP F:late fail"), asked
+    assert autopub.EG_RE.findall(got["done"][-1]["n"] or "") == ["IMAGE_FILES", "IMP F:late fail"], got["done"][-1]
+
+
+def test_v18_squeeze_rewrites_only_known_selector_strings_and_unused_catch_names() -> None:
+    """v18 검수: 주소 줄이기(_squeeze)가 글 내용을 바꾸는 곳은 CSS 선택자 글의 [속성='이름']·[속성="이름"] 뿐 — 바뀌는 글을 여기 고정 (선택자가 아닌 글이 같은 꼴로 걸리면 이 시험이 알려 줌).
+    catch(e){…} 의 e 는 안 쓸 때만 뺌 (쓰는 catch 는 그대로) · '_' 라는 이름이 코드에 있으면 '()=>' 를 안 바꿈."""
+    sq = autopub._squeeze
+    assert sq("""a=q("[role='dialog'] b");try{x()}catch(e){}try{y()}catch(e){z(e)}try{y()}catch(e){w=1}""") == """a=q('[role=dialog] b');try{x()}catch{}try{y()}catch(e){z(e)}try{y()}catch{w=1}"""
+    assert sq("""a='[class*="close"],img[src*="captcha" i]';b='<img src="x">';c="it's [a='b'] 글";d='[a="1x"]'""") == """a='[class*=close],img[src*=captcha i]';b='<img src="x">';c="it's [a='b'] 글";d='[a="1x"]'"""
+    assert sq("a=()=>1;b=3000;c=1500") == "a=_=>1;b=3e3;c=1500" and sq("_=1;a=()=>1") == "_=1;a=()=>1"
+    assert sq("try{x()}catch(e){y=`${e}`}") == "try{x()}catch(e){y=`${e}`}"
+    from dealbot.dashboard import jsmangle
+    before = autopub.HEAD + autopub._repack(autopub._join(autopub.seoi.pack(kkumi.minify(autopub._shell(), let=True)).replace(autopub.SLOT, autopub._zcore(kkumi.minify(autopub._core(True), let=True))))) + autopub.TAIL
+    a, b = jsmangle._scan(before)[0], jsmangle._scan(sq(before))[0]
+    changed = sorted({(x[1], y[1]) for x, y in zip([t for t in a if t[0] == "str"], [t for t in b if t[0] == "str"], strict=True) if x != y})
+    assert all(re.fullmatch(r"""["'][\w\s.#*^$~|=\[\]"'+>,:()-]+["']""", x) and "[" in x and re.sub(r"""["']""", "", x) == re.sub(r"""["']""", "", y) for x, y in changed), changed
+    assert 30 <= len(changed) <= 50, changed  # 지금 40개 — 크게 늘면 새 글이 걸린 것
 
 
 @needs_node

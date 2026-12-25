@@ -146,21 +146,29 @@ f.f = () => { try { return E.focusTitle(), 1; } catch (e) {} };
 //     ② (그 열쇠가 없거나 안 들어갔으면) INSERT_IMAGES 에 {type: 'file', data: [{file}]} — v21 꼴 ('file' 은 INSERT_IMAGES_TYPE.FILE 의 값).
 //   그 글에서 처음 쓰는 명령은 사진 칸(.se-component.se-image — 에디터가 모형의 사진 부품을 그린 것)이 늘었는지 10초까지 보고, 늘었으면 그 명령을 기억(P) → 다음 사진은 넘기고 바로 1 (올라가기는 꾸미기 pic 이 기다림).
 //     명령이 오류(던짐·거절)면 바로 다음 것 · 10초 뒤에도 사진 칸이 그대로일 때만 다음 것 (다음 것으로 가기 전에 한 번 더 셈 — 늦게 들어온 사진 위에 또 넣지 않게).
-//   둘 다 안 되면 그 사진만 꾸미기 원래 파일 붙여넣기 (0 — 커서는 end() 로 본문 맨 끝 · P = 'INSERT_PASTE' 라 그 글의 다음 사진은 명령을 다시 부르지 않고 바로 붙여넣기) — 글 전체를 두 번 누름으로 돌리지 않음.
+//   둘 다 안 되면 그 사진만 꾸미기 원래 파일 붙여넣기 (0 — 커서는 end() 로 본문 맨 끝 · P = 1 이라 그 글의 다음 사진은 명령을 다시 부르지 않고 바로 붙여넣기) — 글 전체를 두 번 누름으로 돌리지 않음.
 //     누름 없는 길(f.t 로 제목을 넣은 글)이면 붙여넣기 전에 하루치가 본문을 한 번만 눌러 달라고 함 (f.h = 하루치의 '② 본문을 한 번 눌러 주세요' — 누른 적 없는 화면의 붙여넣기는 에디터가 버림 · 그 글에서 한 번).
-//   탄 길은 메모에 (R.notes '에디터 길 IMAGE_FILES' · 'IMAGES' · 'PASTE' → 하루치 done 메모 · 할 일 탭 '하루치 끝 (에디터 길 …)') — 다음 진짜 기기 시험에서 어느 길이었는지 보이게.
-// 돌려주는 값: 1 넘김 · 0 못 넘김 → 꾸미기 원래 길(파일 붙여넣기) · 2 커서를 본문 끝에 못 뒀고 누름 없는 길(f.t 로 제목을 넣은 글)이라 붙여넣지도 않음 ('사진 안 들어감')
-let P = 0;
+//   탄 길은 메모에 (R.notes '에디터 길 IMAGE_FILES' · 'IMAGES' · 'IMP …' → 하루치 done 메모 · 할 일 탭 '하루치 끝 (에디터 길 …)') — 다음 진짜 기기 시험에서 어느 길이었는지 보이게.
+// v18 검수 (12/26): 붙여넣기로 간 까닭도 남김 — 'IMP F:<INSERT_IMAGE_FILES 오류 글 24자 · 0 = 오류 없이 10초 동안 사진 칸이 안 생김> I:<INSERT_IMAGES 같은 꼴>' (표에 없는 명령은 안 적음 · 표가 아예 없으면 'IMP').
+//   이 글은 f.y 로도 읽힘 (하루치가 ② 본문 누름 안내 줄·멈춤 줄·못 넣음 메모·끝 요약에 붙임 — 붙여넣기도 안 됐거나 글이 보류돼도 까닭이 화면에 남게).
+//   본문 누름을 10분 동안 안 했으면(f.h 가 false) 그 사진과 그 글의 다음 사진은 붙여넣지 않음 (2 — 누른 적 없는 화면에 붙여넣지 않음) ·
+//   누른 뒤에는 커서를 다시 본문 맨 끝으로 (end — 주인이 누른 자리가 글 가운데일 수 있음) · 누르는 사이 늦게 들어온 사진이 있으면 붙여넣지 않음 (1) ·
+//   기억한 명령이 나중에 던지면 그때 (아직 안 눌렀으면) 본문 누름을 부탁하고 붙여넣기.
+// 돌려주는 값: 1 (true) 넘김 · 0 못 넘김 → 꾸미기 원래 길(파일 붙여넣기) · 2 붙여넣지도 않음 ('사진 안 들어감' — 커서를 본문 끝에 못 뒀고 누름 없는 길 · 본문 누름을 안 함)
+let P;
 f.i = async file => {
   if (seek() ? !end() : 1) return T ? 2 : 0;
-  const data = [{file}], n = nImg(), nt = k => (R.notes.push('에디터 길 ' + k.slice(7)), P = k);
+  const data = [{file}], n = nImg();
+  Y = 'IMP';
   for (const k of ['INSERT_IMAGE_FILES', 'INSERT_IMAGES']) if (P ? P === k : IM[k]) {
-    let b;
-    try { Promise.resolve(E.execCommand(IM[k], k[13] ? {data} : {type: 'file', data})).catch(() => b = 1); } catch (e) { b = 1; }
-    if (P ? !b : (await wait(() => b ? 1 : nImg() > n, 1e4), nImg() > n && nt(k))) return 1;
+    let b = 0;
+    try { Promise.resolve(E.execCommand(IM[k], k[13] ? {data} : {type: 'file', data})).catch(e => b = e); } catch (e) { b = e; }
+    if (P ? !b : (await wait(() => b || nImg() > n, 1e4), nImg() > n && R.notes.push('에디터 길 ' + (P = k).slice(7)))) return 1;
+    Y += ' ' + (k[13] || 'I') + ':' + ('' + (b && b.message || b)).slice(0, 24);
   }
-  if (!P) nt('INSERT_PASTE'), f.h && await f.h();
-  return 0;
+  if (!(P > 0)) R.notes.push('에디터 길 ' + Y), P = 1;
+  if (P < 2 && f.h) P = await f.h() ? 2 : 3;
+  return P > 2 ? 2 : (end(), nImg() > n);
 };
 return f;
 })()

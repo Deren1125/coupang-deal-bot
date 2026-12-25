@@ -195,7 +195,7 @@ def test_korean_text_table_unpacks_to_the_same_text_in_the_browser_code() -> Non
     assert len(packed) > 150 and not re.search("[가-힣]", plain[len(autopub.HEAD):-len(autopub.TAIL)])  # 한글은 모두 표로 (맨 끝 오류 줄만 그대로)
     texts = [autopub.unz(p, table) for p in packed]
     assert all(autopub.zpack(t, table) == p for t, p in zip(texts, packed, strict=True))
-    for want in ("① 제목 칸을 한 번 눌러 주세요", "② 본문을 한 번 눌러 주세요 — 그 뒤 손대지 마세요", "사진 안 들어감", "발행|확인|등록", "하위\\s*카테고리"):
+    for want in ("① 제목 칸을 한 번 눌러 주세요", "② 본문", " 맨 아래 빈 곳", "을 한 번 눌러 주세요 — 그 뒤 손대지 마세요", "사진 안 들어감", "발행|확인|등록", "하위\\s*카테고리"):
         assert want in texts, want
     # 책갈피 안의 풀기 코드(ZT·Z)가 같은 글을 냄
     zt = re.search(r"ZT=('[0-9a-z]+'\.match\(/\.\.\./g\)\.map\(x=>String\.fromCharCode\(44032\+parseInt\(x,36\)\)\))", plain)

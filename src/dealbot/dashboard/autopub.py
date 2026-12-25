@@ -37,7 +37,8 @@ kv: "autopub:day:<날 KST>" = {tried: {줄 id: r}, stops: {줄 id: 수}, last: {
     "autopub:cool" = {블로그: {until, at, why}} (쉬는 것 — until 을 남김 · CLAUDE.md '딜봇이 스스로 쉬기 시작하면').
 today() = 할 일 탭 블로그 카드의 진행 한 줄 (routine.view 의 autopub) · 연결 탭 설치 칸의 한 줄.
 v18 (12/26 — 주인 아이패드 v17 이 '에디터 길 IM:INSERT_IMAGES,INSERT_IMAGE_FILES,INSERT_IMAGE_URLS'): 진짜 에디터의 사진 명령 표에 INSERT_IMAGES_TYPE 이 없음 → 제목·글은 표와 상관없이 에디터 길 ·
-사진은 장마다 INSERT_IMAGE_FILES → INSERT_IMAGES → (안 들어가면 그 사진만) 파일 붙여넣기 — 탄 길은 메모 '에디터 길 IMAGE_FILES·IMAGES·PASTE' (kkumi_api.js f.i). 주소 줄이기 _squeeze ('()=>' → '_=>' · 3000 → 3e3 · 선택자 따옴표).
+사진은 장마다 INSERT_IMAGE_FILES → INSERT_IMAGES → (안 들어가면 그 사진만) 파일 붙여넣기 — 탄 길은 메모 '에디터 길 IMAGE_FILES·IMAGES·IMP F:… I:…' (kkumi_api.js f.i). 주소 줄이기 _squeeze ('()=>' → '_=>' · 3000 → 3e3 · 선택자 따옴표).
+v18 검수 (12/26): 붙여넣기로 간 까닭 'IMP F:… I:…' 을 ② 안내 줄('본문 맨 아래 빈 곳')·멈춤 줄·stop·fail 메모·끝 요약에도 · 안 누르면 안 붙임 · _squeeze 에 [속성="이름"] 따옴표·안 쓰는 catch 이름 빼기.
 v17 (12/25 — 주인 아이패드 v16 이 '① 제목 칸을 한 번 눌러 주세요'): 에디터 객체를 쓸 때마다 찾고 8초까지 기다림 · 책갈피를 누른 창의 SE·SE 자신도 봄 · 화면 제목은 제목 글 줄만 견줌 ·
 에디터 속 길을 못 탔으면 까닭 '에디터 길 ○○'(kkumi_api.js 머리말 — SE·FN:…·IM:…·TT·BD·X:…·SC:…·NB)을 ① 안내 줄 끝·끝 요약·대시보드 메모(done n)에 남김.
 v16 (주인 12/24 '전부 자동'): 에디터 속 길(kkumi_api.js — 제목·글·인용구·선·사진을 에디터 명령으로 · 누름 없음)이 기본 켜짐 (kkumi.api_on) · 책갈피 한도 50.5KB 안으로:
@@ -99,7 +100,7 @@ DISC_RE = re.compile(r"수수료를\s*(받|제공|지급)")  # static/autopub.js
 AFF_HOSTS = ("link.coupang.com", "coupa.ng", "s.zigzag.kr", "a-bly.com", "ably.link", "naver.me")  # 주소만 봐도 제휴 링크 (Blog-Auto issue_similar.AFF_HOSTS + 쇼핑커넥트 짧은 주소)
 _TAG = re.compile(r"<[^>]+>")
 U_RE = re.compile(r"\d{6,20}")
-EG_RE = re.compile(r"에디터 길 (\S+)")  # 책갈피가 메모(done n)에 적는 '에디터 길 <까닭>' (static/autopub.js EG · kkumi_api.js f.y)
+EG_RE = re.compile(r"에디터 길 (.+?)(?= · | / |$)")  # 책갈피가 메모(done n)에 적는 '에디터 길 <까닭>' (static/autopub.js EG · kkumi_api.js f.y)
 # kkumi.js 의 옛 줄 → 진행기 안에서만 바뀌는 줄 (딱 한 번씩 나와야 함)
 # v10: 껍데기가 쓰지 않는 도구(S·tap·tagIn·pubBtn)는 넘기지 않음 — 주소를 짧게 (BOTTOM·setSel 은 옛 껍데기 시험 tests/fixtures/autopub_v3.js 가 씀)
 TOOLS = "API, D, W, R, vis, press, wait, real, comps, body_, host, setSel, count, BOTTOM, any, nImg, quotes, cards, shape, centered, titleMid, MAIN_CENTER, tagsIn, catIn, bookIn"
@@ -231,13 +232,32 @@ def _plain(api: bool = False) -> str:
 
 _SEL_OK = re.compile(r"""\"[\w\s.#*^$~|=\[\]'+>,:()-]*\[[\w-]+[*^$~|]?='[\w\s.#*^$~|=\[\]'+>,:()-]*\"""")  # 선택자 글자만 + [속성='…'] 이 하나는 있음
 _SEL_ATTR = re.compile(r"\[([\w-]+[*^$~|]?=)'([A-Za-z_][\w-]*)'\]")
+# v18 검수: 작은따옴표로 쓴 선택자 글의 [속성="이름"] · [속성="이름" i] 도 따옴표 없이 (큰따옴표 하나가 주소에서 3자 — 붙여넣기 까닭 글을 넣을 자리)
+_SEL_OK2 = re.compile(r"""'[\w\s.#*^$~|=\[\]"+>,:()-]*\[[\w-]+[*^$~|]?="[\w\s.#*^$~|=\[\]"+>,:()-]*'""")
+_SEL_ATTR2 = re.compile(r"""\[([\w-]+[*^$~|]?=)"([A-Za-z_][\w-]*)"( i)?\]""")
+
+
+def _unused(toks: list[tuple[str, str]], i: int, name: str) -> bool:
+    """toks[i] 의 '{' 부터 짝 '}' 까지 name 이라는 이름이 한 번도 안 나오면 True (글·정규식 안은 이름이 아님 · 틀 글(`…${}`)이 있으면 안에 이름이 숨을 수 있어 False)."""
+    depth = 0
+    for k, v in toks[i:]:
+        if (k, v) == ("p", "{"):
+            depth += 1
+        elif (k, v) == ("p", "}"):
+            depth -= 1
+            if not depth:
+                return True
+        elif v == name or v[:1] == "`":
+            return False
+    return False
 
 
 def _squeeze(code: str) -> str:
     """v18 (12/26 — 사진 넣기 길을 넓힌 만큼 주소를 줄임 · 뜻은 그대로): 인자 없는 화살표 '()=>' → '_=>' (코드에 '_' 라는 이름이 없을 때만 · jsmangle 은 '_' 를 안 바꾸고 새 이름으로도 안 씀 —
     'async()=>' 와 이름·수 바로 뒤는 빈칸이 들어 이득이 없어 그대로) · 천 단위 수 3000 → 3e3 (같은 값) ·
     큰따옴표로 쓴 CSS 선택자 글의 [속성='이름'] → [속성=이름] + 작은따옴표 글로 (값이 CSS 이름 꼴이면 따옴표 없이도 같은 선택자 — 주소에서 큰따옴표 3자·작은따옴표 1자 ·
-    선택자 글자만으로 된 글일 때만 · 이미 kkumi.js 가 [class*=rep-image] 처럼 씀)."""
+    선택자 글자만으로 된 글일 때만 · 이미 kkumi.js 가 [class*=rep-image] 처럼 씀) · 작은따옴표 선택자 글의 [속성=\"이름\"] 도 같게 (v18 검수).
+    바뀌는 글 목록은 시험이 고정 (tests/test_dash_kkumi_v20.py — 선택자가 아닌 글이 걸리면 거기서 보임)."""
     try:
         toks, at = jsmangle._scan(code)
     except ValueError:
@@ -245,15 +265,20 @@ def _squeeze(code: str) -> str:
     lone = ("id", "_") not in toks
     out, pos = [], 0
     for i, (k, v) in enumerate(toks):
-        new, end = "", at[i] + len(v)
+        new, end = None, at[i] + len(v)
         if k == "str" and v[0] == '"' and _SEL_OK.fullmatch(v) and "'" not in (w := _SEL_ATTR.sub(r"[\1\2]", v[1:-1])):
             new = f"'{w}'"
+        elif k == "str" and _SEL_OK2.fullmatch(v):
+            new = _SEL_ATTR2.sub(r"[\1\2\3]", v)
         elif k == "num" and re.fullmatch(r"[1-9]\d*000+", v):
             new = f"{v.rstrip('0')}e{len(v) - len(v.rstrip('0'))}"
         elif lone and (k, v) == ("p", "(") and toks[i + 1:i + 3] == [("p", ")"), ("p", "=>")] and at[i + 1] == at[i] + 1 \
                 and not (i and toks[i - 1][0] in ("id", "num") and at[i - 1] + len(toks[i - 1][1]) == at[i]):
             new, end = "_", at[i] + 2
-        if new and len(new) < end - at[i]:
+        elif (k, v) == ("p", "(") and i and toks[i - 1][1] == "catch" and toks[i + 1][0] == "id" and [t[1] for t in toks[i + 2:i + 4]] == [")", "{"] \
+                and _unused(toks, i + 3, toks[i + 1][1]):
+            new, end = "", at[i + 2] + 1  # 오류 값을 안 쓰는 catch 는 이름 없이: catch(e){…} → catch{…} (ES2019 · 사파리 11.1부터 — v18 검수)
+        if new is not None and len(new) < end - at[i]:
             out.append(code[pos:at[i]] + new)
             pos = end
     out.append(code[pos:])
@@ -1144,7 +1169,7 @@ def today(db: Any, now: float, tz: ZoneInfo, rv: Any = None) -> dict[str, Any]:
             bits.append(f"올린 글 {ok}")
         if ok and c["end"].get(b):  # 판이 끝남 (마지막 ok 뒤 남은 글 0 — act done) · 에디터 길을 못 탄 글이 있었으면 그 까닭도 (책갈피 끝 요약과 같은 것)
             why = sorted({w for r in mine if r.get("r") == "ok" for w in EG_RE.findall(str(r.get("n") or ""))})
-            bits.append(f"✓ 오늘 하루치 끝 {datetime.fromtimestamp(c['end'][b], tz):%H:%M} — {name} {ok}편 올림" + (f" (에디터 길 {'·'.join(why)[:40]})" if why else ""))
+            bits.append(f"✓ 오늘 하루치 끝 {datetime.fromtimestamp(c['end'][b], tz):%H:%M} — {name} {ok}편 올림" + (f" (에디터 길 {'·'.join(why)[:120]})" if why else ""))
         if ahead:
             bits.append(f"내일 예약 {len(ahead)}편 넣음")
         if unsure:
