@@ -226,8 +226,8 @@ const CT = {'.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '
 DEFAULT_SHA = "61cc9adc8dcbe5318f3d7a80b9b5fa0e41450f02fe7e6709f3650931cce56de7"  # origin/main 155cecb 의 기본(두 번 누름) 판 진행기 _code(False)
 
 
-def test_default_two_tap_build_is_byte_identical_to_the_155cecb_build(monkeypatch: pytest.MonkeyPatch) -> None:
-    """주인 12/26 밤: 오늘 밤 v20 시험은 에디터 길 판에서만 (kkumi_api 켜기 — kkumi.switch_page) · 기본 판은 155cecb 의 v19 책갈피와 글자 하나 다르지 않게.
+def test_off_switch_two_tap_build_is_byte_identical_to_the_155cecb_build_and_default_is_v20(monkeypatch: pytest.MonkeyPatch) -> None:
+    """주인 12/27 01:3x "클릭 안하고 한번에 버튼 되게": 기본 = 에디터 길 판(v20 — 누르지 않는 길) · 끈 판(kv kkumi_api="0") = 155cecb 의 v19 두 번 누름 책갈피와 글자 하나 다르지 않게.
     MID 넓힘·꾸미기 셈 빼기·kkumi_api.js 고침은 에디터 길 판에만 (OFF_SHELL · API_PATCHES)."""
     import hashlib
 
@@ -237,3 +237,12 @@ def test_default_two_tap_build_is_byte_identical_to_the_155cecb_build(monkeypatc
     off, on = autopub.runner(False), autopub.runner(True)
     assert "const V = 20;" in on and "const V = 19;" in off
     assert '/<p style="text-align:center">(?!<img)/g' in off and '/<p style="text-align:center">(?!<img)/g' not in on and "/center/.test(x)" in on
+    url = "https://dash-abcdefghij.example-domain.co.kr"
+    db = k20.KV({autopub.KV_SECRET: "ab" * 32, "kkumi_api": "0"})
+    v0 = autopub.view(db, url)
+    assert v0["version"] == 19 and v0["code"] == autopub.bookmarklet(url + autopub.PATH, autopub.key(db))
+    assert "appendComponentsCommand" not in unquote(v0["code"])
+    del db.v["kkumi_api"]
+    v = autopub.view(db, url)
+    assert v["version"] == 20 and v["code"] == autopub.bookmarklet(url + autopub.PATH, autopub.key(db), True)
+    assert "appendComponentsCommand" in unquote(v["code"]) and v["len"] <= autopub.LEN_MAX - 150, v["len"]

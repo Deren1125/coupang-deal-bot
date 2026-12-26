@@ -176,27 +176,27 @@ def encode_short(code: str) -> str:
 
 API_SRC = Path(__file__).resolve().parent / "static" / "kkumi_api.js"
 API_SLOT = "const API = null;\n"  # kkumi.js 의 자리 (딱 한 번)
-KV_API = "kkumi_api"  # 에디터 속 길(appendComponents·사진 넣기 명령) — 주인 12/23 팬 블로그 꾸밈 · 12/24 기본 켜짐 → 12/26 실기기 TX:W 로 다시 기본 꺼짐 (켜기: kv "1" 또는 환경 변수 KKUMI_API=1)
+KV_API = "kkumi_api"  # 에디터 속 길(appendComponents·사진 넣기 명령) — 주인 12/23 팬 블로그 꾸밈 · 12/24 기본 켜짐 → 12/26 실기기 TX:W 로 꺼짐 → 12/27 01:3x 다시 기본 켜짐 (끄기: kv "0" 또는 환경 변수 KKUMI_API=0)
 
 
 def api_on(db: Any = None) -> bool:
-    """에디터 속 길(static/kkumi_api.js)을 책갈피에 넣나 — 기본 꺼짐 (주인 12/26 18:0x: 진짜 아이패드에서 에디터 길이 몇몇 글의 글 조각을
-    말없이 안 받음(까닭 TX:W) · v19 누른 뒤 붙여넣기도 실패 → 사진·링크만 남은 본문, 한 편은 발행 전에 멈춤. 고칠 때까지 끔 —
-    하루치는 v16 전에 되던 예전 길(① 제목 누름 · ② 본문 누름 · 붙여넣기). 서버 kv 쓰기가 막혀서 코드로 끔).
-    켜기: 환경 변수 KKUMI_API=1 또는 봇 DB kv kkumi_api="1" (환경 변수가 먼저 · "0" 이면 끔). 그 밖(값 없음·DB 못 읽음)은 꺼짐."""
+    """에디터 속 길(static/kkumi_api.js — 하루치 v20, 누르지 않는 길)을 책갈피에 넣나 — 기본 켜짐
+    (주인 12/27 01:3x "그냥 확실하게 최대한 되게 만들어서, 클릭 안하고 한번에 버튼 되게 만들어주라" · 12/26 18:0x~12/27 은 기본 꺼짐이었음).
+    끄기(예전 ① 제목 누름 · ② 본문 누름 · 붙여넣기 길 = 155cecb 판): 환경 변수 KKUMI_API=0 또는 (환경 변수가 없으면) 봇 DB kv kkumi_api="0".
+    환경 변수가 먼저 · "1" 이면 켬. 그 밖(값 없음·다른 값·db 없음·DB 못 읽음)은 켜짐."""
     import os
 
     env = os.environ.get("KKUMI_API")
     if env in ("0", "1"):
         return env == "1"
     try:
-        return db is not None and str(db.kv_get(KV_API) or "") == "1"
-    except Exception:  # noqa: BLE001 — DB 를 못 읽으면 기본(꺼짐)
-        return False
+        return db is None or str(db.kv_get(KV_API) or "") != "0"
+    except Exception:  # noqa: BLE001 — DB 를 못 읽으면 기본(켜짐 — 주인 12/27)
+        return True
 
 
 
-# 주인 12/26 밤 '오늘 밤 아이패드로 v20 시험' — 에디터 길(하루치 v20)을 대시보드 로그인만으로 켜고 끄는 화면 (app.js 를 고치지 않고 · 봇 DB kv 만).
+# 주인 12/26 밤 '오늘 밤 아이패드로 v20 시험' — 에디터 길(하루치 v20)을 대시보드 로그인만으로 켜고 끄는 화면 (app.js 를 고치지 않고 · 봇 DB kv 만). 12/27 01:3x 부터 기본 켜짐 — 끄기 = 예전 두 번 누름 길.
 # GET /dashboard/api/kkumi_api = 지금 상태 + 켜기·끄기 단추 · POST 같은 주소 {on: "1"|"0"} = kv kkumi_api 를 적고 결과 화면 (로그인 아래 · 다른 사이트 폼은 web 이 막음).
 # 켜거나 끄면 책갈피 코드(지문 ver)가 바뀌어 연결 탭·할 일 탭에 '꾸미기 새 판 — 다시 깔아 주세요' 줄이 뜸 (is_new) → 하루치 한 번에 책갈피를 다시 설치.
 SWITCH_PATH = "/dashboard/api/kkumi_api"
@@ -217,7 +217,7 @@ def switch_page(db: Any, done: str | None = None) -> str:
 
     on = api_on(db)
     env = os.environ.get("KKUMI_API") in ("0", "1")
-    now = "켜짐 — 하루치 v20 에디터 길 (시험)" if on else "꺼짐 — 예전 두 번 누름 길 (기본 · 하루치 v19)"
+    now = "켜짐 — 누르지 않는 길 (기본 · 하루치 v20 에디터 길)" if on else "꺼짐 — 예전 두 번 누름 길 (하루치 v19)"
     head = ""
     if done is not None:
         head = ("<p><b>적었어요.</b> 연결 탭에서 '하루치 한 번에' 책갈피를 <b>다시 설치</b>해 주세요 (코드 복사 → 책갈피 주소 칸에 붙여넣기). "
@@ -229,7 +229,7 @@ def switch_page(db: Any, done: str | None = None) -> str:
     return ("<!doctype html><html lang='ko'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
             "<title>하루치 에디터 길</title><style>body{font-family:-apple-system,system-ui,sans-serif;margin:2rem;line-height:1.6;max-width:36rem}</style></head><body>"
             f"<h1 style='font-size:1.25rem'>하루치 한 번에 — 에디터 길</h1>{head}<p>지금: <b>{now}</b></p>"
-            + (btn("0", "끄기 (예전 두 번 누름 길로)") if on else btn("1", "켜기 (오늘 밤 v20 시험)"))
+            + (btn("0", "끄기 (예전 두 번 누름 길로)") if on else btn("1", "켜기 (누르지 않는 길 · 기본)"))
             + "<p><a href='/dashboard/#/connect'>연결 탭으로</a></p></body></html>")
 
 def source(api: bool = False) -> str:

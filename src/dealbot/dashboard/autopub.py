@@ -49,6 +49,8 @@ v18 검수 (12/26): 붙여넣기로 간 까닭 'IMP F:… I:…' 을 ② 안내 
 v17 (12/25 — 주인 아이패드 v16 이 '① 제목 칸을 한 번 눌러 주세요'): 에디터 객체를 쓸 때마다 찾고 8초까지 기다림 · 책갈피를 누른 창의 SE·SE 자신도 봄 · 화면 제목은 제목 글 줄만 견줌 ·
 에디터 속 길을 못 탔으면 까닭 '에디터 길 ○○'(kkumi_api.js 머리말 — SE·FN:…·IM:…·TT·BD·X:…·SC:…·NB)을 ① 안내 줄 끝·끝 요약·대시보드 메모(done n)에 남김.
 주인 12/26 18:0x: 진짜 아이패드에서 에디터 길이 글 조각을 말없이 안 받음(TX:W)·v19 붙여넣기도 실패 → 에디터 길 기본 꺼짐 (kkumi.api_on · 켜기 kv kkumi_api="1"·KKUMI_API=1) — 하루치는 예전 두 번 누름 길.
+주인 12/27 01:3x "그냥 확실하게 최대한 되게 만들어서, 클릭 안하고 한번에 버튼 되게 만들어주라": 에디터 길(v20 — 누르지 않는 길)을 다시 기본 켜짐
+(kkumi.api_on · 끄기 kv kkumi_api="0"·KKUMI_API=0 = 155cecb 의 v19 두 번 누름 판 글자 그대로).
 v16 (주인 12/24 '전부 자동'): 에디터 속 길(kkumi_api.js — 제목·글·인용구·선·사진을 에디터 명령으로 · 누름 없음)이 기본 켜짐 (kkumi.api_on — 12/26 에 다시 꺼짐) · 책갈피 한도 50.5KB 안으로:
   _plain() = 줄인 진행기 (한글 글은 글자 표 Z — _repack) → _code() = 이름 줄이기(jsmangle.mangle) 한 것. 한도를 넘으면 view() 가 예전 길 판 + 안내 (안전망).
 """
@@ -1253,7 +1255,7 @@ def view(db: Any, public_url: str, *, now: float | None = None, tz: ZoneInfo | N
         code = bookmarklet(public_url.rstrip("/") + PATH, key(db))
     if len(code) > LEN_MAX:
         raise ValueError("bookmarklet too long")
-    n = version() if api and not long_api else OFF_V  # 12/26 밤: 기본(두 번 누름) 판은 v19 그대로 · v20 은 에디터 속 길 판
+    n = version() if api and not long_api else OFF_V  # 끈(두 번 누름) 판은 v19 그대로 · v20 은 에디터 속 길 판 (12/27 부터 기본)
     out: dict[str, Any] = {"code": code, "len": len(code), "steps": list(STEPS), "version": n,
                            "note": f"지금 판 v{n} — 끝 요약 맨 끝이 v{n} 이면 새 판이에요"
                            + (" · 에디터 속 길(탭 없이)은 책갈피에 다 안 들어가 단축어 판에만 있어요" if long_api else "")}
