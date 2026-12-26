@@ -99,7 +99,7 @@ def test_bookmarklet_carries_the_whole_runner_and_fetches_no_code() -> None:
     v = autopub.view(db, "https://dash.example")
     js = unquote(v["code"][len("javascript:"):])
     assert v["code"].startswith("javascript:") and v["len"] == len(v["code"]) <= autopub.LEN_MAX == 50500 and v["steps"] == list(autopub.STEPS)
-    assert v["version"] == autopub.version() == 18 and "지금 판 v18" in v["note"]
+    assert v["version"] == autopub.version() == 19 and "지금 판 v19" in v["note"]
     assert "#" not in v["code"] and v["code"] == "javascript:" + kkumi.encode_short(js)
     assert "u:'https://dash.example/dashboard/api/autopub_act'" in js and f"k:'{autopub.key(db)}'" in js and "@@" not in js
     # v16: 책갈피 = 이름 줄이기(jsmangle) 한 것 — 줄이기 전 코드(_plain)에 꾸미기 코드가 통째로 (한글 글만 글자 표로 다시 쌈 · test_dash_jsmangle 이 줄인 것과 같은 코드임을 봄)
@@ -363,7 +363,7 @@ async def test_api_code_needs_login_and_act_takes_key_only(bot: DealBot, tmp_pat
     assert (await bot.web.dispatch("GET", "/dashboard/api/autopub", anon))[0] == 401
     status, v, hd = await get_json(bot, "/dashboard/api/autopub", session_headers(bot))
     k = autopub.key(bot.db)
-    assert status == 200 and k in unquote(v["code"]) and hd["Cache-Control"] == "no-store" and v["version"] == 18
+    assert status == 200 and k in unquote(v["code"]) and hd["Cache-Control"] == "no-store" and v["version"] == 19
     res = await _post(bot, {"k": k, "a": "code", "b": "issue"}, origin="https://blog.naver.com")
     assert res[0] == 400 and json.loads(res[1])["code"] == "bad" and res[3]["Access-Control-Allow-Origin"] == "https://blog.naver.com"
     res = await _post(bot, {"k": k, "a": "next", "b": "issue"}, origin="https://blog.naver.com")
@@ -1131,7 +1131,7 @@ def test_kkumi_core_korean_literals_are_packed_and_unpack_to_the_same_code() -> 
 
     raw = kkumi.minify(autopub._core())
     z = autopub._zcore(raw)
-    assert len(kkumi.encode_short(z)) < len(kkumi.encode_short(raw)) - 800 and z.count("Z('") > 40
+    assert len(kkumi.encode_short(z)) < len(kkumi.encode_short(raw)) - 700 and z.count("Z('") > 40  # v19: 꾸미기 혼자일 때만 쓰는 한글 알림 넷을 PATCHES 로 뺌 (줄인 몫 800 → 740 남짓)
     assert "returnZ(" not in z and "return Z('" in z and not _re.search(r"[\w$]Z\('", z)  # 이름에 붙지 않음
     back = _re.sub(r"(return )?Z\('([^']*)'\)", lambda m: ("return" if m.group(1) else "") + "'" + _unz(m.group(2)) + "'", z)
     assert back == raw

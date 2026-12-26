@@ -36,6 +36,9 @@ kv: "autopub:day:<날 KST>" = {tried: {줄 id: r}, stops: {줄 id: 수}, last: {
     "autopub:plan" = {블로그: {slots: {줄 id: 시각}, used: [발행을 눌러 본 글의 시각]}} ·
     "autopub:cool" = {블로그: {until, at, why}} (쉬는 것 — until 을 남김 · CLAUDE.md '딜봇이 스스로 쉬기 시작하면').
 today() = 할 일 탭 블로그 카드의 진행 한 줄 (routine.view 의 autopub) · 연결 탭 설치 칸의 한 줄.
+v19 (12/26 13:10 — 주인 아이패드 v18 이 「김우빈 기프트…」 '멈췄어요 …: 제목 칸에 들어감 · …' — 제목 칸에 본문 첫 문단): f.t 로 제목을 넣은 글에서 글 조각을 에디터 길이 안 받으면
+꾸미기 붙여넣기가 커서가 남은 제목 칸으로 갔음 → 붙여넣기 전에 ② 본문 한 번 누름(kkumi_api.js bd) · 안 받은 까닭 '에디터 길 TX:…' (TX:<칸 이름> · TX:<오류> · TX:W 모형에 안 생김) ·
+주소 줄이기: 꾸미기 책갈피 혼자일 때만 쓰는 알림 글 넷 · <style> 가운데 class 읽기를 PATCHES 로 뺌.
 v18 (12/26 — 주인 아이패드 v17 이 '에디터 길 IM:INSERT_IMAGES,INSERT_IMAGE_FILES,INSERT_IMAGE_URLS'): 진짜 에디터의 사진 명령 표에 INSERT_IMAGES_TYPE 이 없음 → 제목·글은 표와 상관없이 에디터 길 ·
 사진은 장마다 INSERT_IMAGE_FILES → INSERT_IMAGES → (안 들어가면 그 사진만) 파일 붙여넣기 — 탄 길은 메모 '에디터 길 IMAGE_FILES·IMAGES·IMP F:… I:…' (kkumi_api.js f.i). 주소 줄이기 _squeeze ('()=>' → '_=>' · 3000 → 3e3 · 선택자 따옴표).
 v18 검수 (12/26): 붙여넣기로 간 까닭 'IMP F:… I:…' 을 ② 안내 줄('본문 맨 아래 빈 곳')·멈춤 줄·stop·fail 메모·끝 요약에도 · 안 누르면 안 붙임 · _squeeze 에 [속성="이름"] 따옴표·안 쓰는 catch 이름 빼기.
@@ -134,6 +137,17 @@ PATCHES: tuple[tuple[str, str], ...] = (
     ("  R.q.push('글 ' + (inside ? '안' : '밖'));\n", ""),
     ("  R.q.push(out ? '나옴' : '못 나옴' + (bt ? '' : ' (본문 추가 칸 없음)'));\n", ""),
     ("  const inside = P && await wait(has, 1500);\n", "  const inside = P && await wait(() => has() || tz((quotes().pop() || q).textContent).includes(P), 4000);\n"),
+    # v19 (12/26): 꾸미기 책갈피 혼자일 때만 뜻이 있는 알림 글 넷은 뺌 — 진행기는 늘 글쓰기 문서를 넘기고 · 한 번에 하나만 돌고 · confirm 은 늘 거짓(빈 글이 아니면 그대로 끝)
+    #   · 빈 조각은 위 점검이 잡음 (주소를 짧게 — 붙여넣기 전 본문 누름·에디터 길 까닭 TX 를 넣을 자리)
+    ("if (!D) { alert('꾸미기: 글쓰기 화면이 아니에요'); return; }\n", "if (!D) return;\n"),
+    ("if (W.__kkumi) { alert('꾸미기: 도는 중'); return; }\n", "if (W.__kkumi) return;\n"),
+    ("if (!empty() && !confirm('꾸미기: 아래에 이을까요?')) return;\n", "if (!empty()) return;\n"),
+    ("if (!ps.length) { alert('꾸미기: 빈 글'); return; }\n", "if (!ps.length) return;\n"),
+    # v19: 붙여 넣은 HTML 의 <style> 칸(가운데 class) 읽기도 뺌 — 진행기가 받는 글은 딜봇이 다시 쓴 HTML 이라 <style> 이 없음 (blogauto._PasteHTML 이 통째로 뺌)
+    ("  const mid_ = x => /text-align:\\s*center/i.test(x.html.slice(0, 200)) || (!!x.el && ((G(x.el, 'align') || '').toLowerCase() === 'center' || [...x.el.classList].some(c => midCls.has(c))));\n",
+     "  const mid_ = x => /text-align:\\s*center/i.test(x.html.slice(0, 200)) || !!x.el && (G(x.el, 'align') || '').toLowerCase() === 'center';\n"),
+    ("  const midCls = new Set();\n", ""),
+    ("    for (const st of qa(doc, 'style')) for (const m of (st.textContent || '').matchAll(/\\.([\\w-]+)[^{]*\\{[^}]*text-align:\\s*center/g)) midCls.add(m[1]);\n", ""),
 )
 CUT = ("const ask = () => new Promise(res => {\n", "  setTimeout(() => box.focus(), 50);\n});\n")  # ⑤ 붙여넣기 칸 — 처음 줄부터 끝 줄까지 뺌
 # v5: 꾸미기 끝 알림 글(진행기는 그 알림을 쓰지 않음 — 점검은 R 과 화면에서) 도 뺌 · 주소를 짧게 (49.5KB → 포스트잇 점검을 넣을 자리)

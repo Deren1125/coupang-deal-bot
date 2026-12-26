@@ -12,6 +12,8 @@
    돌려주는 값: 이 식 = 함수 f(조각) (v17 부터 늘 함수 — 전에는 에디터 객체가 없으면 null) → 넣었으면 true (꾸미기는 다음 조각으로) · 아니면 false (꾸미기 원래 붙여넣기 길).
    f.t(제목) → 빈 글에서 setDocumentTitle 로 제목을 넣고 모형·화면 모두 그 제목이면 true (하루치 한 번에가 제목 칸·본문 누름을 건너뜀).
    await f.i(사진 파일) → 커서를 본문 맨 끝에 두고 에디터 사진 넣기 명령에 넘겼으면 1 (v21 · 하루치 v18 부터 Promise · 0·2 는 아래) · f.f() → 에디터 커서를 제목 칸으로 (v21 — 제목 가운데용 · 됐으면 1 · 아니면 undefined).
+   하루치 v19 (12/26 13:10 — 주인 아이패드 v18 이 제목 칸에 본문 첫 문단 · 본문 빈 칸 · '제목 칸에 들어감'): 글 조각을 안 받은 까닭을 Y 에 — TX:<맨 위 칸 이름(P·H·DIV 밖) 또는 사진·표가 든 칸> ·
+     TX:<appendComponents 오류> · TX:W (3초 안에 모형에 새 부품이 안 생김) · (에디터를 못 찾으면 seek 의 SE·FN:…) · 누름 없는 길(T)이면 붙여넣기 전에 본문 한 번 누름 (아래 f 위 풀이).
    하루치 v18 (12/26 — 주인 아이패드 v17 이 '① 제목 칸을 한 번 눌러 주세요 · 에디터 길 IM:INSERT_IMAGES,INSERT_IMAGE_FILES,INSERT_IMAGE_URLS'): 진짜 에디터의 IMAGE 표에 INSERT_IMAGES_TYPE 이 없음 → 아래 f.i 위 풀이.
    하루치 v17 (12/25 — 주인 아이패드 v16 이 '① 제목 칸을 한 번 눌러 주세요': 에디터 속 길을 안 탔는데 까닭이 어디에도 안 남음):
      ① 에디터 객체를 처음 한 번만 보던 것 → 쓸 때마다 찾음 (seek) · f.t 는 8초까지 기다림 (하루치는 글마다 글쓰기 화면을 새로 열어 .se-content 가 보이자마자 돎 — 에디터 등록이 늦으면 못 찾던 것)
@@ -104,16 +106,17 @@ const g = async p => {
   if (!seek()) return false;
   if (p.k === 'text') {
     const ch = kids(p.html);
-    if (!ch.length || ch.some(e => !/^(P|H[1-6]|DIV)$/.test(e.tagName) || e.querySelector('img,table,iframe,video'))) return false;
+    const b = ch.find(e => !/^(P|H[1-6]|DIV)$/.test(e.tagName) || e.querySelector('img,table,iframe,video'));
+    if (!ch.length || b) return Y = 'TX:' + (b && b.tagName), false;
     c = {id: id(), layout: 'default', value: ch.map(e => par(e, p.align === 'center')), '@ctype': 'text'};
   } else if (p.k === 'quote') c = {id: id(), layout: p.h ? 'default' : 'quotation_postit', value: kids(p.html).map(e => par(e)), '@ctype': 'quotation'};
   else if (p.k === 'rule') c = {id: id(), layout: p.L ? 'line1' : 'default', '@ctype': 'horizontalLine'};
 // 링크 카드는 꾸미기 원래 길(툴바) — 그 전에 에디터 커서를 맨 끝으로 (v21 · 사진은 꾸미기 pic 이 f.i 로)
   else return p.k === 'card' && end(), false;
   const q0 = quotes(), l0 = lines(), pr = p.k === 'text' ? (p.lines[p.lines.length - 1] || '').slice(0, 20) : '', n0 = pr && cnt(pr), i0 = new Set(cs().map(x => x.id));
-  try { E.execCommand(AP, {data: {components: [c]}}); } catch (e) { return false; }
+  try { E.execCommand(AP, {data: {components: [c]}}); } catch (e) { return Y = 'TX:' + e, false; }
 // 모형에 들어갔는지 — 에디터는 부품 id 를 새로 매기므로 '전에 없던 id + 같은 종류' 부품이 생겼는지 (안 생겼으면 꾸미기 원래 길로)
-  if (!await wait(() => cs().some(x => !i0.has(x.id) && x['@ctype'] === c['@ctype']), 3000)) return false;
+  if (!await wait(() => cs().some(x => !i0.has(x.id) && x['@ctype'] === c['@ctype']), 3000)) return Y = 'TX:W', false;
   const ok = await wait(() => p.k === 'quote' ? newOf(quotes, q0) : p.k === 'rule' ? newOf(lines, l0) : !pr || cnt(pr) > n0, 4000);
   if (p.k === 'quote') R.quotes[1]++, ok && R.quotes[0]++;
   if (p.k === 'rule') R.lines[1]++, ok && R.lines[0]++;
@@ -123,7 +126,11 @@ const g = async p => {
   return true;
 };
 // 못 넣은 큰 따옴표 소제목은 꾸미기 원래 길(포스트잇)로 가므로 원래 차례(R.want)도 포스트잇으로
-const f = async p => { const ok = await g(p); if (!ok && p.h) p.h = 0, R.want = want(ps); return ok; };
+// 하루치 v19 (주인 12/26 13:10 진짜 아이패드 v18 — 제목 칸에 본문 첫 문단 · 본문 빈 칸 · '제목 칸에 들어감'): f.t 로 제목을 넣은 글(T)에서 글 조각을 에디터 길이 안 받으면
+//   꾸미기 원래 붙여넣기로 가는데, 그때 에디터 커서는 아직 제목 칸(setDocumentTitle 뒤) · 누른 적 없는 화면이라 붙여넣기는 제목으로 가거나 버려짐.
+//   → (글·포스트잇 조각) 붙여넣기 전에 사진과 같은 ② 본문 한 번 누름(bd — 그 글에서 한 번 · 누른 뒤 커서를 본문 끝으로 end) · 까닭은 메모 '에디터 길 TX:…' (안 누르면 붙이지 않고 '글 안 들어감: TX:…' — 그 글은 멈춤)
+//   (두 번 누름 길·꾸미기 책갈피는 T 가 없어 그대로)
+const f = async p => { const ok = await g(p); if (!ok && p.h) p.h = 0, R.want = want(ps); return ok || /xt|qu/.test(p.k) && T && (H || R.notes.push('에디터 길 ' + Y), !await bd()) && R.bad.push('글 안 들어감: ' + Y); };
 // 제목: 빈 글(모형 제목·본문 모두 빈)에서만 · 넣은 뒤 모형·화면 모두 그 제목일 때만 true
 // (v21~v17 은 사진 넣기 명령·INSERT_IMAGES_TYPE 이 없는 에디터면 false 였음 — v18 부터 안 봄: 사진은 f.i 가 장마다 길을 고름)
 // v17: 에디터가 늦게 생기면 8초까지 기다림 · 못 탄 까닭은 Y (f.y) · 빈 글이 아니면 바로 false · 화면에 안 보이면 그 에디터를 버림 (E = null · X)
@@ -156,7 +163,9 @@ f.f = () => { try { return E.focusTitle(), 1; } catch (e) {} };
 //   기억한 명령이 나중에 던지면 그때 (아직 안 눌렀으면) 본문 누름을 부탁하고 붙여넣기.
 // v18 검수 2: 커서를 본문 끝에 못 두면(end — getSelection·focusComponentById 가 진짜 기기에서 안 돌 수 있음) 명령은 건너뛰고 까닭 'IMP E' → 같은 ② 본문 누름 → 붙여넣기 (누름 없는 길만 · 누른 길은 0)
 // 돌려주는 값: 1 (true) 넘김 · 0 못 넘김 → 꾸미기 원래 길(파일 붙여넣기) · 2 붙여넣지도 않음 ('사진 안 들어감' — 커서를 본문 끝에 못 뒀고 누름 없는 길 · 본문 누름을 안 함)
-let P;
+let P, H;
+// 붙여넣기 전 본문 누름 (누름 없는 길만 · 그 글에서 한 번 — H 1 누름 · 2 안 누름) → 붙여도 되면 1 (커서를 본문 끝으로)
+const bd = async () => (H = H || (!f.h || await f.h() ? 1 : 2)) < 2 && (end(), 1);
 f.i = async file => {
   const e = seek() && end(), data = [{file}], n = nImg();
   if (!e && !T) return !1;
@@ -168,8 +177,7 @@ f.i = async file => {
     Y += ' ' + (k[13] || 'I') + ':' + (b && b.message || '' + b).slice(0, 24);
   }
   if (!+P) R.notes.push('에디터 길 ' + Y), P = 1;
-  if (P == 1 && f.h) P = await f.h() ? 2 : 3;
-  return P == 3 ? 2 : (end(), nImg() > n);
+  return await bd() ? nImg() > n : 2;
 };
 return f;
 })()
