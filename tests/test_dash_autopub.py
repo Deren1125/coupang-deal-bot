@@ -99,7 +99,7 @@ def test_bookmarklet_carries_the_whole_runner_and_fetches_no_code() -> None:
     v = autopub.view(db, "https://dash.example")
     js = unquote(v["code"][len("javascript:"):])
     assert v["code"].startswith("javascript:") and v["len"] == len(v["code"]) <= autopub.LEN_MAX == 50500 and v["steps"] == list(autopub.STEPS)
-    assert v["version"] == autopub.version() == 20 and "지금 판 v20" in v["note"]
+    assert v["version"] == autopub.OFF_V == 19 and autopub.version() == 20 and "지금 판 v19" in v["note"]  # 12/26 밤: 기본 판은 v19 그대로
     assert "#" not in v["code"] and v["code"] == "javascript:" + kkumi.encode_short(js)
     assert "u:'https://dash.example/dashboard/api/autopub_act'" in js and f"k:'{autopub.key(db)}'" in js and "@@" not in js
     # v16: 책갈피 = 이름 줄이기(jsmangle) 한 것 — 줄이기 전 코드(_plain)에 꾸미기 코드가 통째로 (한글 글만 글자 표로 다시 쌈 · test_dash_jsmangle 이 줄인 것과 같은 코드임을 봄)
@@ -363,7 +363,7 @@ async def test_api_code_needs_login_and_act_takes_key_only(bot: DealBot, tmp_pat
     assert (await bot.web.dispatch("GET", "/dashboard/api/autopub", anon))[0] == 401
     status, v, hd = await get_json(bot, "/dashboard/api/autopub", session_headers(bot))
     k = autopub.key(bot.db)
-    assert status == 200 and k in unquote(v["code"]) and hd["Cache-Control"] == "no-store" and v["version"] == 20
+    assert status == 200 and k in unquote(v["code"]) and hd["Cache-Control"] == "no-store" and v["version"] == 19
     res = await _post(bot, {"k": k, "a": "code", "b": "issue"}, origin="https://blog.naver.com")
     assert res[0] == 400 and json.loads(res[1])["code"] == "bad" and res[3]["Access-Control-Allow-Origin"] == "https://blog.naver.com"
     res = await _post(bot, {"k": k, "a": "next", "b": "issue"}, origin="https://blog.naver.com")
@@ -719,10 +719,10 @@ def test_one_tap_fills_checks_and_publishes_two_posts() -> None:
     assert b["book"] is True and (b["h"], b["m"]) == ("19", "40") and b["date"] == f"{when.year}. {when.month:02d}. {when.day:02d}"
     assert any("1/2 「첫 글 제목이에요」 지금 발행 — 확인하는 중" in x for x in got["bars"]) and any("2/2 「둘째 글 제목」 예약 " in x and "19:40 발행 — 확인하는 중" in x for x in got["bars"])
     assert any("다음 글 2/2 — 1초 쉬어요" in x for x in got["bars"])
-    assert got["end"].startswith("하루치 한 번에 · 데런픽: 지금 올릴 준비된 글이 없어요 · 올린 글 2 · 할 일 체크 2") and got["end"].endswith(f" · v{autopub.version()}"), got["end"]
+    assert got["end"].startswith("하루치 한 번에 · 데런픽: 지금 올릴 준비된 글이 없어요 · 올린 글 2 · 할 일 체크 2") and got["end"].endswith(f" · v{autopub.OFF_V}"), got["end"]
     # v17 검수 (주인 12/25 '마지막 글 뒤 끝 요약이 안 보임'): 마지막 글은 발행 전에 요약 줄(이 글까지 센 것)을 먼저 (둘째 줄) — 그 뒤 발행 · ✓ 줄
     ok_lines = [got["lines"][0], got["lines"][2]]
-    assert len(got["lines"]) == 3 and got["lines"][1] == f"2/2 끝 — 할 일 탭에 남아요 · 올린 글 2 · 할 일 체크 2 · v{autopub.version()}", got["lines"]
+    assert len(got["lines"]) == 3 and got["lines"][1] == f"2/2 끝 — 할 일 탭에 남아요 · 올린 글 2 · 할 일 체크 2 · v{autopub.OFF_V}", got["lines"]
     assert all(x.startswith("✓ 올렸어요") and "할 일 줄 체크 ✓" in x for x in ok_lines) and "글 번호 223000000001" in got["lines"][0]
     # 네이버 화면이 맨 위 창을 글 주소로 옮기려 했지만 진행기는 누른 화면에 그대로 (sandbox) · 끝나면 글쓰기 창을 치움
     assert got["url"] == "https://blog.naver.com/derenpick/postwrite" and got["frames"] == 0 and got["next"] == ["", "", ""] and got["taps"] == 1
@@ -933,7 +933,7 @@ def test_v4_on_the_real_model_two_owner_taps_per_post_then_publishes_by_itself()
     assert b["title"] == "둘째 글 제목" and "둘째 글 제목" not in b["text"] and b["book"] is True and (b["h"], b["m"]) == ("19", "40")
     assert got["hands"] == 4 and not got.get("broken") and "cp" not in got  # 글마다 제목 칸 한 번 + 본문 한 번 · 에디터 글을 스크립트로 고친 적 없음
     assert any("1/2 「첫 글 제목이에요」 ① 제목 칸을 한 번 눌러 주세요" == x[len("하루치 한 번에 · "):] for x in got["bars"])
-    assert any("② 본문을 한 번 눌러 주세요" in x for x in got["bars"]) and got["end"].endswith(f" · v{autopub.version()}") and "올린 글 2" in got["end"]
+    assert any("② 본문을 한 번 눌러 주세요" in x for x in got["bars"]) and got["end"].endswith(f" · v{autopub.OFF_V}") and "올린 글 2" in got["end"]
 
 
 @needs_node
@@ -1033,7 +1033,7 @@ def test_v5_on_the_real_postit_model_puts_both_postits_inside_and_publishes() ->
     assert a["title"] == "굿파트너2 2회 이야기" and a["tags"].split() == ["#굿파트너2"] and a["cat"] == "셀럽 소식"
     assert len(a["postits"]) == 2 and PIT_A in a["postits"][0] and "1회 · 4.0%" in a["postits"][1].replace("\xa0", " ") and "2회 · 5.1%" in a["postits"][1]
     assert "1회" not in a["outside"] and PIT_A not in a["outside"] and "표 앞 문단이에요." in a["outside"]  # 포스트잇 밖(본문)에는 없음
-    assert got["end"].endswith(f" · v{autopub.version()}") and "올린 글 1" in got["end"]
+    assert got["end"].endswith(f" · v{autopub.OFF_V}") and "올린 글 1" in got["end"]
 
 
 @needs_node

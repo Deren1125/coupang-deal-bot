@@ -406,7 +406,7 @@ def test_v18_squeeze_rewrites_only_known_selector_strings_and_unused_catch_names
     assert sq("a=()=>1;b=3000;c=1500") == "a=_=>1;b=3e3;c=1500" and sq("_=1;a=()=>1") == "_=1;a=()=>1"
     assert sq("try{x()}catch(e){y=`${e}`}") == "try{x()}catch(e){y=`${e}`}"
     from dealbot.dashboard import jsmangle
-    before = autopub.HEAD + autopub._repack(autopub._join(autopub.seoi.pack(kkumi.minify(autopub._shell(), let=True)).replace(autopub.SLOT, autopub._zcore(kkumi.minify(autopub._core(True), let=True))))) + autopub.TAIL
+    before = autopub.HEAD + autopub._repack(autopub._join(autopub.seoi.pack(kkumi.minify(autopub._shell(True), let=True)).replace(autopub.SLOT, autopub._zcore(kkumi.minify(autopub._core(True), let=True))))) + autopub.TAIL
     a, b = jsmangle._scan(before)[0], jsmangle._scan(sq(before))[0]
     changed = sorted({(x[1], y[1]) for x, y in zip([t for t in a if t[0] == "str"], [t for t in b if t[0] == "str"], strict=True) if x != y})
     assert all(re.fullmatch(r"""["'][\w\s.#*^$~|=\[\]"'+>,:()-]+["']""", x) and "[" in x and re.sub(r"""["']""", "", x) == re.sub(r"""["']""", "", y) for x, y in changed), changed

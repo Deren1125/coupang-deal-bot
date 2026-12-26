@@ -153,6 +153,11 @@ PATCHES: tuple[tuple[str, str], ...] = (
      "  const mid_ = x => /text-align:\\s*center/i.test(x.html.slice(0, 200)) || !!x.el && (G(x.el, 'align') || '').toLowerCase() === 'center';\n"),
     ("  const midCls = new Set();\n", ""),
     ("    for (const st of qa(doc, 'style')) for (const m of (st.textContent || '').matchAll(/\\.([\\w-]+)[^{]*\\{[^}]*text-align:\\s*center/g)) midCls.add(m[1]);\n", ""),
+)
+# 에디터 속 길 판(v20)에만: 12/26 밤 — 기본(두 번 누름) 판은 origin/main 155cecb 의 v19 책갈피와 글자 하나 다르지 않게 (tests/test_dash_autopub_v20.py 가 지문 고정) ·
+# 진행기가 읽지 않는 꾸미기 셈 빼기도 에디터 속 길 판에만 (기본 판은 한도에 여유가 많음)
+API_PATCHES: tuple[tuple[str, str], ...] = (
+    ("  if (p.k == 'rule') R.lines[1]++, ok && R.lines[0]++;\n", ""), ("  R.api = (R.api || 0) + 1;\n", ""),
     # v20 (12/26): 진행기가 읽지 않는 꾸미기 셈(선 개수·에디터 길 개수·카테고리 됨 표시 — 꾸미기 끝 알림에만 쓰던 것)을 뺌 — 에디터 길 글 조각 확인(TX:W)을 넓힐 자리
     ("const R = {pieces: 0, done: 0, pics: [0, 0], cards: [0, 0], lines: [0, 0], quotes: [0, 0], tags: [0, 0], q: [], bad: [], notes: [], tagMiss: []};\n",
      "const R = {done: 0, pics: [0, 0], cards: [0, 0], quotes: [0, 0], tags: [0, 0], bad: [], notes: [], tagMiss: []};\n"),
@@ -161,8 +166,11 @@ PATCHES: tuple[tuple[str, str], ...] = (
     # v20 검수 (12/26): 끝 알림 글 모음(위 CUTS 로 뺀 alert 의 out)도 뺌 — 에디터 길 두 벌 점검 자리
     ("const out = [];\nconst nm = (a, label) =>", "const nm = (a, label) =>"),
 )
-# 에디터 속 길(kkumi_api.js)이 든 판에만 있는 줄 (v20)
-API_PATCHES = (("  if (p.k === 'rule') R.lines[1]++, ok && R.lines[0]++;\n", ""), ("  R.api = (R.api || 0) + 1;\n", ""))
+# 기본 판(에디터 속 길 꺼짐)의 진행기 껍데기는 v19 그대로: 판 번호 19 · 가운데 글 알아보기(MID)는 옛 식 (v20 MID 넓힘은 에디터 속 길 판에만 — 12/26 밤)
+OFF_V = 19
+OFF_SHELL = (("const V = 20;\n", f"const V = {OFF_V};\n"),  # 진행기 판(V)이 바뀌면 여기 20 도 (기본 판을 새로 낼 때는 OFF_V 도)
+             ("const MID = it => { const a = it.html.match(/<p[^>]*>(?!<img|<br>|<\\/)/g) || []; return a.filter(x => /center/.test(x)).length * 2 > a.length; };\n",
+              "const MID = it => (it.html.match(/<p style=\"text-align:center\">(?!<img)/g) || []).length * 2 > (it.html.match(/<p[ >]/g) || []).length;\n"))
 CUT = ("const ask = () => new Promise(res => {\n", "  setTimeout(() => box.focus(), 50);\n});\n")  # ⑤ 붙여넣기 칸 — 처음 줄부터 끝 줄까지 뺌
 # v5: 꾸미기 끝 알림 글(진행기는 그 알림을 쓰지 않음 — 점검은 R 과 화면에서) 도 뺌 · 주소를 짧게 (49.5KB → 포스트잇 점검을 넣을 자리)
 CUTS = (CUT, ("const nm = (a, label) =>", "else R.notes.push('꾸밈 없음');\n"), ("alert((R.ok ? '모두 됐어요'", "'\\nv' + V);\n"))
@@ -236,8 +244,12 @@ def _core(api: bool = False) -> str:
     return src.rstrip().rstrip(";")
 
 
-def _shell() -> str:
+def _shell(api: bool = False) -> str:
     shell = re.sub(r"\A\s*/\*.*?\*/\s*", "", SRC.read_text(encoding="utf-8"), count=1, flags=re.S)
+    for old, new in () if api else OFF_SHELL:  # 옛 진행기(시험 fixtures 의 v3·v4)에는 없는 줄 — 그때는 그대로 (지금 파일은 기본 판 지문 시험이 봄)
+        if shell.count(old) > 1:
+            raise ValueError(f"autopub.js 에 두 번 있는 줄: {old.strip()[:40]}")
+        shell = shell.replace(old, new)
     if shell.count(SLOT) != 1:
         raise ValueError("autopub.js 에 꾸미기 자리가 없음")
     return shell.rstrip().rstrip(";")
@@ -246,13 +258,13 @@ def _shell() -> str:
 @lru_cache(maxsize=2)
 def runner(api: bool = False) -> str:
     """진행기 코드 (함수 식 하나 — 'async CFG => {…}' · 줄이기 전 · 시험·읽기용)."""
-    return _shell().replace(SLOT, _core(api))
+    return _shell(api).replace(SLOT, _core(api))
 
 
 def _plain(api: bool = False) -> str:
     """줄인 진행기 (이름 줄이기 전 — 시험·읽기용): 껍데기는 한글 글을 Z('…') 로 (seoi.pack — 주소에서 한글 한 자가 9자 → 3자) · 꾸미기 코드는 줄이기만 (정규식 안에 따옴표가 있어 pack 하지 않음) ·
     v16: 한글 글을 글자 표로 다시 싸기(_repack)."""
-    shell = seoi.pack(kkumi.minify(_shell(), let=True))  # v8: 'const' → 'let' (꾸미기 책갈피와 같게 · 한 번 도는 함수라 뜻이 같음 — 제목 가운데 멈춤을 넣을 자리 ~600자)
+    shell = seoi.pack(kkumi.minify(_shell(api), let=True))  # v8: 'const' → 'let' (꾸미기 책갈피와 같게 · 한 번 도는 함수라 뜻이 같음 — 제목 가운데 멈춤을 넣을 자리 ~600자)
     if shell.count(SLOT) != 1:
         raise ValueError("autopub.js 에 꾸미기 자리가 없음")
     return _squeeze(HEAD + _repack(_join(shell.replace(SLOT, _zcore(kkumi.minify(_core(api), let=True))))) + TAIL)
@@ -1241,8 +1253,9 @@ def view(db: Any, public_url: str, *, now: float | None = None, tz: ZoneInfo | N
         code = bookmarklet(public_url.rstrip("/") + PATH, key(db))
     if len(code) > LEN_MAX:
         raise ValueError("bookmarklet too long")
-    out: dict[str, Any] = {"code": code, "len": len(code), "steps": list(STEPS), "version": version(),
-                           "note": f"지금 판 v{version()} — 끝 요약 맨 끝이 v{version()} 이면 새 판이에요"
+    n = version() if api and not long_api else OFF_V  # 12/26 밤: 기본(두 번 누름) 판은 v19 그대로 · v20 은 에디터 속 길 판
+    out: dict[str, Any] = {"code": code, "len": len(code), "steps": list(STEPS), "version": n,
+                           "note": f"지금 판 v{n} — 끝 요약 맨 끝이 v{n} 이면 새 판이에요"
                            + (" · 에디터 속 길(탭 없이)은 책갈피에 다 안 들어가 단축어 판에만 있어요" if long_api else "")}
     if tz is not None:
         t = today(db, now or time.time(), tz)

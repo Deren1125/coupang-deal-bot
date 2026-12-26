@@ -195,6 +195,43 @@ def api_on(db: Any = None) -> bool:
         return False
 
 
+
+# 주인 12/26 밤 '오늘 밤 아이패드로 v20 시험' — 에디터 길(하루치 v20)을 대시보드 로그인만으로 켜고 끄는 화면 (app.js 를 고치지 않고 · 봇 DB kv 만).
+# GET /dashboard/api/kkumi_api = 지금 상태 + 켜기·끄기 단추 · POST 같은 주소 {on: "1"|"0"} = kv kkumi_api 를 적고 결과 화면 (로그인 아래 · 다른 사이트 폼은 web 이 막음).
+# 켜거나 끄면 책갈피 코드(지문 ver)가 바뀌어 연결 탭·할 일 탭에 '꾸미기 새 판 — 다시 깔아 주세요' 줄이 뜸 (is_new) → 하루치 한 번에 책갈피를 다시 설치.
+SWITCH_PATH = "/dashboard/api/kkumi_api"
+
+
+def switch(db: Any, on: str) -> bool:
+    """kv kkumi_api 를 "1"(켬)·"0"(끔)으로 — 그 밖의 값은 받지 않음 (False). 환경 변수 KKUMI_API 가 있으면 그쪽이 이김 (api_on)."""
+    if on not in ("0", "1") or db is None:
+        return False
+    db.kv_set(KV_API, on)
+    return True
+
+
+def switch_page(db: Any, done: str | None = None) -> str:
+    """켜기·끄기 화면 (짧은 한국어 · 사파리에서 주소로 엶). done = 방금 적은 값 ("1"·"0") 이면 결과 줄 먼저."""
+    import html
+    import os
+
+    on = api_on(db)
+    env = os.environ.get("KKUMI_API") in ("0", "1")
+    now = "켜짐 — 하루치 v20 에디터 길 (시험)" if on else "꺼짐 — 예전 두 번 누름 길 (기본 · 하루치 v19)"
+    head = ""
+    if done is not None:
+        head = ("<p><b>적었어요.</b> 연결 탭에서 '하루치 한 번에' 책갈피를 <b>다시 설치</b>해 주세요 (코드 복사 → 책갈피 주소 칸에 붙여넣기). "
+                "끝 요약 맨 끝이 " + ("v20" if on else "v19") + " 이면 바뀐 판이에요.</p>")
+    if env:
+        head += "<p>서버 환경 변수 KKUMI_API 가 정해져 있어 여기서 바꿔도 그 값이 먼저예요.</p>"
+    btn = lambda v, label: (f"<form method='post' action='{SWITCH_PATH}' style='margin:.6rem 0'><input type='hidden' name='on' value='{v}'>"
+                            f"<button style='font-size:1.05rem;padding:.8rem 1.4rem;border-radius:12px;border:0;background:#111827;color:#fff'>{html.escape(label)}</button></form>")
+    return ("<!doctype html><html lang='ko'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+            "<title>하루치 에디터 길</title><style>body{font-family:-apple-system,system-ui,sans-serif;margin:2rem;line-height:1.6;max-width:36rem}</style></head><body>"
+            f"<h1 style='font-size:1.25rem'>하루치 한 번에 — 에디터 길</h1>{head}<p>지금: <b>{now}</b></p>"
+            + (btn("0", "끄기 (예전 두 번 누름 길로)") if on else btn("1", "켜기 (오늘 밤 v20 시험)"))
+            + "<p><a href='/dashboard/#/connect'>연결 탭으로</a></p></body></html>")
+
 def source(api: bool = False) -> str:
     """kkumi.js 원본 (api=True 면 'const API = null;' 자리에 kkumi_api.js 식 — 머리 주석 뺌). autopub·writebm 도 이것을 읽는다."""
     src = SRC.read_text(encoding="utf-8")

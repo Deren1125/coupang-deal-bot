@@ -60,11 +60,11 @@ const hex = c => { const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)(,\s*0(\.0*)?\))?/.e
 // 글자 하나의 꾸밈: 그 글자에서 문단(p)까지 감싼 칸을 거슬러 올라가며 가장 안쪽 값 (굵게·기울임·밑줄·취소선은 어느 칸이든 켜져 있으면)
 const st = (n, p) => {
   const o = {'@ctype': 'nodeStyle'};
-  for (let e = n.parentElement; e; e = e === p ? null : e.parentElement) {
+  for (let e = n.parentElement; e; e = e == p ? null : e.parentElement) {
     const s = e.style || {}, t = e.tagName;
     if (/^(B|STRONG)$/.test(t) || /bold|[6-9]00/.test(s.fontWeight)) o.bold = true;
     if (/^(I|EM)$/.test(t)) o.italic = true;
-    if (t === 'U') o.underline = true;
+    if (t == 'U') o.underline = true;
     if (/^(S|DEL|STRIKE)$/.test(t)) o.strikethrough = true;
     const px = parseFloat(s.fontSize);
     if (!o.fontSizeCode && px) o.fontSizeCode = 'fs' + FS.reduce((a, b) => Math.abs(b - px) < Math.abs(a - px) ? b : a);
@@ -81,18 +81,19 @@ const par = (p, mid) => {
   while (w.nextNode()) {
     const v = w.currentNode.data.replace(/[\u2061-\u2064\u200b\ufeff]/g, '').replace(/\u00a0/g, ' '), s = st(w.currentNode, p), l = ns[ns.length - 1];
     if (!v) continue;
-    if (l && JSON.stringify(l.style) === JSON.stringify(s)) l.value += v;
+    if (l && JSON.stringify(l.style) == JSON.stringify(s)) l.value += v;
     else ns.push({id: id(), value: v, style: s, '@ctype': 'textNode'});
   }
   if (!ns.length) ns.push({id: id(), value: '', style: {'@ctype': 'nodeStyle'}, '@ctype': 'textNode'});
   const a = (p.style && p.style.textAlign || G(p, 'align') || '').toLowerCase();
-  if (a === 'center' || !a && mid) ps.align = 'center';
+  if (a == 'center' || !a && mid) ps.align = 'center';
   return {id: id(), nodes: ns, style: ps, '@ctype': 'paragraph'};
 };
 const cs = () => E.getDocumentData().document.components;
 // 하루치 v20: 모형에서 s 세기 (빈칸 빼고 · 모형 JSON 글 — 글자 꾸밈이 바뀌는 자리를 걸친 s 는 못 셈: 그때는 화면 세기 cnt 가 봄) ·
 //   글자 꾸밈을 뺀 같은 부품 pl (글자 조각의 꾸밈만 빈 것으로 · 문단 정렬은 그대로 — 가운데 글이 가운데 점검에 걸리지 않게 · id 는 에디터가 새로 매김)
-const mc = s => tz(JSON.stringify(cs())).split(tz(s)).length - 1;
+// 글 t 안에 s 가 몇 번 (빈칸 빼고 — 모형 세기 mc · 화면 세기 cnt · 한 벌 줄 수 k 가 같이 씀)
+const cn = (t, s) => tz(t).split(tz(s)).length - 1, mc = s => cn(JSON.stringify(cs()), s);
 // (JSON 으로: 글자 조각 꾸밈은 늘 '@ctype' 이 첫 열쇠 — st · 글 속 따옴표는 \" 라 안 걸림)
 const pl = c => JSON.parse(JSON.stringify(c).replace(/"nodeStyle"[^}]*/g, '"nodeStyle"'));
 // v21 (주인 12/24 '전부 자동'): 에디터 커서를 본문 맨 끝으로 (사진·링크 카드는 커서 자리에 들어감) — 진짜 SE ONE 2.21.0 모의 화면에서 확인한 것만:
@@ -103,9 +104,9 @@ const pl = c => JSON.parse(JSON.stringify(c).replace(/"nodeStyle"[^}]*/g, '"node
 const end = () => {
   try {
     for (let n = 0; n < 2; n++) {
-      const a = cs(), l = a[a.length - 1], s = E.getSelection().focus, v = l['@ctype'] === 'text' && l.value, p = v && v[v.length - 1], x = p && p.nodes[p.nodes.length - 1];
-      if (v && v.every(q => q.nodes.every(y => !y.value))) { E.focusComponentById(l.id); return a.length > 1 && E.getSelection().focus.compId === l.id; }
-      if (x && s.nodeId === x.id && s.offset === x.value.length) return true;
+      const a = cs(), l = a[a.length - 1], s = E.getSelection().focus, v = l['@ctype'] == 'text' && l.value, p = v && v[v.length - 1], x = p && p.nodes[p.nodes.length - 1];
+      if (v && v.every(q => q.nodes.every(y => !y.value))) { E.focusComponentById(l.id); return a.length > 1 && E.getSelection().focus.compId == l.id; }
+      if (x && s.nodeId == x.id && s.offset == x.value.length) return true;
       if (!n) E.execCommand(AP, {data: {components: [{id: id(), layout: 'default', value: [par(kids('<p></p>')[0])], '@ctype': 'text'}]}});
     }
   } catch (e) {}
@@ -113,39 +114,40 @@ const end = () => {
 };
 const kids = h => [...new DOMParser().parseFromString(h, 'text/html').body.children];
 // 화면 글 세기 (빈칸·안 보이는 글자 모두 빼고 — SE ONE 은 글자 조각마다 \ufeff 를 붙임)
-const cnt = s => tz(content().textContent).split(tz(s)).length - 1;
+const cnt = s => cn(content().textContent, s);
 // 하루치 v20 검수: 못 넣은 조각의 '들어왔나' (g 가 남김 — f 가 ② 본문 누름 뒤 붙여넣기 전에 다시 봄 · 늦게 들어왔으면 붙이지 않음 · 두 벌이면 멈춤)
-let L;
+// 12/26 밤 검수: Q = 이 글에서 글 조각 하나가 에디터 길로 끝내 안 들어감(② 본문 누름으로 감) → 남은 글 조각은 10초씩 기다리지 않고 바로 누른 뒤 붙여넣기 길
+let L, Q;
 const g = async p => {
   let c;
   L = 0;
-  if (!seek()) return false;
-  if (p.k === 'text') {
+  if (!seek() || Q && p.k == 'text') return false;
+  if (p.k == 'text') {
     const ch = kids(p.html);
     const b = ch.find(e => !/^(P|H[1-6]|DIV)$/.test(e.tagName) || e.querySelector('img,table,iframe,video'));
     if (!ch.length || b) return Y = 'TX:' + (b && b.tagName), false;
-    c = {id: id(), layout: 'default', value: ch.map(e => par(e, p.align === 'center')), '@ctype': 'text'};
-  } else if (p.k === 'quote') c = {id: id(), layout: p.h ? 'default' : 'quotation_postit', value: kids(p.html).map(e => par(e)), '@ctype': 'quotation'};
-  else if (p.k === 'rule') c = {id: id(), layout: p.L ? 'line1' : 'default', '@ctype': 'horizontalLine'};
+    c = {id: id(), layout: 'default', value: ch.map(e => par(e, p.align == 'center')), '@ctype': 'text'};
+  } else if (p.k == 'quote') c = {id: id(), layout: p.h ? 'default' : 'quotation_postit', value: kids(p.html).map(e => par(e)), '@ctype': 'quotation'};
+  else if (p.k == 'rule') c = {id: id(), layout: p.L ? 'line1' : 'default', '@ctype': 'horizontalLine'};
 // 링크 카드는 꾸미기 원래 길(툴바) — 그 전에 에디터 커서를 맨 끝으로 (v21 · 사진은 꾸미기 pic 이 f.i 로)
-  else return p.k === 'card' && end(), false;
-  const q0 = quotes(), l0 = lines(), pr = p.k === 'text' ? p.lines.filter(tz).pop()?.slice(0, 20) : '', n0 = pr && cnt(pr), m0 = pr && mc(pr), i0 = new Set(cs().map(x => x.id));
+  else return p.k == 'card' && end(), false;
+  const q0 = quotes(), l0 = lines(), pr = p.k == 'text' ? p.lines.filter(tz).pop()?.slice(0, 20) : '', n0 = pr && cnt(pr), m0 = pr && mc(pr), i0 = new Set(cs().map(x => x.id));
 // 들어간 벌 수 d — 글 조각은 조각 끝 줄이 모형(mc)·화면(cnt)에 는 수 (하루치 v20: 앞 글 부품·빈 첫 칸에 합쳐져 새 id 가 없어도 · v20 검수: 새 id 만으로는 안 셈 —
 //   에디터가 스스로 붙이는 부품(사진 뒤 빈 글 등)을 글이 들어간 것으로 보지 않게) · 인용구·선은 전에 없던 id 의 같은 종류 부품 수
-  const d = () => pr ? Math.max(mc(pr) - m0, cnt(pr) - n0) : cs().filter(x => !i0.has(x.id) && x['@ctype'] == c['@ctype']).length, has = () => d() > 0,
+  const d = o => pr ? Math.max(o ? 0 : mc(pr) - m0, cnt(pr) - n0) : cs().filter(x => !i0.has(x.id) && x['@ctype'] == c['@ctype']).length, has = () => d() > 0,
 // 한 벌에 든 그 줄 수 (조각 안에 같은 끝 줄이 또 있으면 한 벌로도 2번 늚 — 두 벌로 잘못 보지 않게)
-    k = pr ? tz(p.lines + '').split(tz(pr)).length - 1 : 1;
+    k = pr ? cn(p.lines + '', pr) : 1;
   let y;
   const ap = async x => { let e = 'W'; try { E.execCommand(AP, {data: {components: [x]}}); } catch (r) { e = r; } return await wait(has, e == 'W' ? 1e4 : 9) || (y = y || 'TX:' + e, !1); };
-// 들어왔나 (두 벌이면 멈춤 — 늦게 들어온 첫 부품 + 꾸밈 뺀 부품 · 또는 + 붙여넣기 · 발행 안 함) — 꾸밈 뺀 다시 넣기 뒤 · f 의 ② 본문 누름 뒤 (L)
-  L = () => d() > k && R.bad.push('같은 글 두 번 들어감') || has();
+// 들어왔나 (두 벌 셈은 화면(cnt)만 — 12/26 밤 검수: 모형 JSON 셈은 꾸밈 자리에서 어긋날 수 있음 · 두 벌이면 멈춤 — 늦게 들어온 첫 부품 + 꾸밈 뺀 부품 · 또는 + 붙여넣기 · 발행 안 함) — 꾸밈 뺀 다시 넣기 뒤 · f 의 ② 본문 누름 뒤 (L)
+  L = () => d(1) > k && R.bad.push('같은 글 두 번 들어감') || has();
 // 10초 안에 안 들어갔으면 (v20 검수: 7 → 10초 — 늦은 것과 안 받은 것은 구별이 안 됨 · 늦은 첫 부품 위에 또 넣지 않게 · 던졌으면 한 번만 다시 봄)
 //   글자 꾸밈을 뺀 같은 글(문단 정렬만 남김 — pl)로 한 번 더 · 들어가면 메모 'TX:…>P' · 2초 뒤 두 벌인지 봄 (첫 부품이 그 사이 늦게 들어왔으면 멈춤)
-  if (!await ap(c) && (!c.value || !await ap(pl(c)))) return Y = y, false;
+  if (!await ap(c) && (!c.value || !await ap(pl(c)))) return Y = y, Q = pr, false;
   y && (await S(2e3), L(), R.notes.includes(y = '에디터 길 ' + y + '>P') || R.notes.push(y));
-  const ok = await wait(() => p.k === 'quote' ? newOf(quotes, q0) : p.k === 'rule' ? newOf(lines, l0) : !pr || cnt(pr) > n0, 4000);
-  if (p.k === 'quote') R.quotes[1]++, ok && R.quotes[0]++;
-  if (p.k === 'rule') R.lines[1]++, ok && R.lines[0]++;
+  const ok = await wait(() => p.k == 'quote' ? newOf(quotes, q0) : p.k == 'rule' ? newOf(lines, l0) : !pr || cnt(pr) > n0, 4000);
+  if (p.k == 'quote') R.quotes[1]++, ok && R.quotes[0]++;
+  if (p.k == 'rule') R.lines[1]++, ok && R.lines[0]++;
   if (!ok) R.bad.push('에디터 속 ' + p.k + ' 화면에 안 보임');
   R.api = (R.api || 0) + 1;
   await S(200);

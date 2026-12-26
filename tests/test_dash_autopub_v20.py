@@ -162,6 +162,8 @@ def test_v20_align_rejecting_editor_on_a_centred_post_still_falls_back_to_one_bo
     a, c, eg = _check(got, taps=1)
     assert "TX:W" in eg and not any(x.endswith(">P") for x in eg), eg
     assert any(x.endswith("② 본문 맨 아래 빈 곳을 한 번 눌러 주세요 — 그 뒤 손대지 마세요 · 에디터 길 TX:W") for x in got["bars"]), got["bars"][-4:]
+    # 12/26 밤 검수: 첫 글 조각이 끝내 안 들어가 누름으로 갔으면 남은 글 조각은 에디터 길로 다시 기다리지 않음 (글 조각마다 10초+10초 — 바로 붙여넣기)
+    assert c["rej"] == 2, c["rej"]
 
 
 @needs_node
@@ -219,3 +221,19 @@ const CT = {'.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '
     first, second = json.loads(out.stdout.strip().splitlines()[-1])
     assert first == {"n": 2, "fresh": 1, "inModel": True}, first  # 빈 첫 칸 자리 (2.21.0 은 새 id 로 바꿈)
     assert second == {"n": 2, "fresh": 0, "inModel": True}, second  # 합쳐짐 — 새 id 없음 · 글은 모형에 있음
+
+
+DEFAULT_SHA = "61cc9adc8dcbe5318f3d7a80b9b5fa0e41450f02fe7e6709f3650931cce56de7"  # origin/main 155cecb 의 기본(두 번 누름) 판 진행기 _code(False)
+
+
+def test_default_two_tap_build_is_byte_identical_to_the_155cecb_build(monkeypatch: pytest.MonkeyPatch) -> None:
+    """주인 12/26 밤: 오늘 밤 v20 시험은 에디터 길 판에서만 (kkumi_api 켜기 — kkumi.switch_page) · 기본 판은 155cecb 의 v19 책갈피와 글자 하나 다르지 않게.
+    MID 넓힘·꾸미기 셈 빼기·kkumi_api.js 고침은 에디터 길 판에만 (OFF_SHELL · API_PATCHES)."""
+    import hashlib
+
+    monkeypatch.delenv("KKUMI_API", raising=False)
+    assert all(autopub.SRC.read_text(encoding="utf-8").count(o) == 1 for o, _ in autopub.OFF_SHELL)
+    assert hashlib.sha256(autopub._code(False).encode()).hexdigest() == DEFAULT_SHA
+    off, on = autopub.runner(False), autopub.runner(True)
+    assert "const V = 20;" in on and "const V = 19;" in off
+    assert '/<p style="text-align:center">(?!<img)/g' in off and '/<p style="text-align:center">(?!<img)/g' not in on and "/center/.test(x)" in on

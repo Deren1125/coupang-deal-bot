@@ -138,7 +138,7 @@ def _ap(og: dict, **opt) -> dict:
 def test_v11_late_card_publishes_without_a_stop() -> None:
     got = _ap({"late": 10000})
     assert [d["r"] for d in got["done"]] == ["hold", "ok"] and not got["done"][-1]["n"], got["done"]
-    assert got["end"].endswith(f" · v{autopub.version()}") and "올린 글 1" in got["end"], got["end"]
+    assert got["end"].endswith(f" · v{autopub.OFF_V}") and "올린 글 1" in got["end"], got["end"]
 
 
 @needs_node

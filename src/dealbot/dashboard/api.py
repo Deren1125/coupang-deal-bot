@@ -26,6 +26,7 @@
   GET  /dashboard/api/uploads           올리기 할 일 칸 (uploadplan.view — SNS 탭 '올리기'를 열 때만 · no-store)
   GET  /dashboard/api/accounts          계정 정리 표 (accounts_map.view — 연결 탭 '계정 정리 (구글·인스타)'를 펼칠 때만 · 상수 · 쓰임만, 주소·비밀 없음)
   GET  /dashboard/api/dashacct          대시보드 로그인 칸 (dashacct.py — 아이디만 · no-store) · POST …/reveal (비밀번호 10초 보기, 1분 5번) · POST …/save (바꾸기)
+  GET  /dashboard/api/kkumi_api         에디터 길(하루치 v20) 켜기·끄기 화면 · POST 같은 주소 on=1|0 → kv kkumi_api (주인 12/26 밤 — 로그인 아래 · kkumi.switch_page)
   GET  /dashboard/api/kkumi             '꾸미기' 책갈피 {code: "javascript:…", len, steps, ver, version, ack} (kkumi.view — 연결 탭 '꾸미기 버튼 설치'를 펼칠 때만 ·
                                         ver = 코드 지문 · ack = 주인이 이 판을 '설치했어요' 했는지 — 대시보드 일 kkumi.installed {ver}, 주인 11/14)
   GET  /dashboard/api/statscap          '통계 보내기' 책갈피 {code, len, steps} (statscap.view — 열쇠가 든 코드 · 연결 탭 설치 칸을 펼칠 때만)
@@ -307,6 +308,8 @@ class DashApi:
         web.route(f"{API}/routine", self.routine)
         web.route(f"{API}/uploads", self.uploads_plan)
         web.route(f"{API}/kkumi", self.kkumi)
+        web.route(f"{API}/kkumi_api", self.kkumi_api)  # 에디터 길(하루치 v20) 켜기·끄기 화면 (주인 12/26 밤 — 사파리에서 주소로 · kkumi.switch_page)
+        web.route_post(f"{API}/kkumi_api", self.kkumi_api_set, max_body=200)
         web.route(f"{API}/statscap", self.statscap)
         web.route_post(f"{API}/stats_capture", self.stats_capture, max_body=STATSCAP_BODY_MAX, with_headers=True, cross_site=True)
         web.route_post(f"{API}/comments_capture", self.comments_capture, max_body=CMTCAP_BODY_MAX, with_headers=True, cross_site=True)
@@ -755,6 +758,21 @@ class DashApi:
         from dealbot.dashboard import kkumi
 
         return jresp(200, kkumi.view(self.bot.db), {"Cache-Control": "no-cache"})
+
+    async def kkumi_api(self, query: dict[str, str]) -> Any:
+        """에디터 길 켜기·끄기 화면 (주인 12/26 밤 — 로그인 아래 · 바꾸기는 같은 주소로 POST)."""
+        from dealbot.dashboard import kkumi
+
+        return 200, kkumi.switch_page(self.bot.db), "text/html; charset=utf-8", {"Cache-Control": "no-store"}
+
+    async def kkumi_api_set(self, form: dict[str, str]) -> Any:
+        """{on: "1"|"0"} → kv kkumi_api (그 밖의 값은 400)."""
+        from dealbot.dashboard import kkumi
+
+        on = str(form.get("on") or "")
+        if not kkumi.switch(self.bot.db, on):
+            return 400, webapp_page("잘못된 값", "켜기(1)·끄기(0)만 받아요.", back=kkumi.SWITCH_PATH), "text/html; charset=utf-8", {}
+        return 200, kkumi.switch_page(self.bot.db, on), "text/html; charset=utf-8", {"Cache-Control": "no-store"}
 
     async def statscap(self, query: dict[str, str]) -> Any:
         """'통계 보내기' 책갈피 코드 (주인 11/11 — 열쇠가 들어 있어 로그인 아래에서만 · 캐시 안 함)."""
