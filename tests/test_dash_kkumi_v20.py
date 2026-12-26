@@ -81,7 +81,7 @@ def test_editor_path_never_calls_save_publish_or_set_document() -> None:
     assert re.findall(r"execCommand\(([\w.\[\]]+)", body) == ["AP", "AP", "IM[k]"] and "const AP = 'appendComponentsCommand';" in body
     assert "for (const k of ['INSERT_IMAGE_FILES', 'INSERT_IMAGES']) if (e && (P ? P == k : IM[k])) {" in body and "k[13] ? {data} : {type: 'file', data}" in body and "data = [{file}]" in body
     assert ".catch(e => b = e); } catch (e) { b = e; }" in body and "const bd = async () => (H = H || (!f.h || await f.h() ? 1 : 2)) < 2 && (end(), 1);" in body and "return await bd() ? nImg() > n : 2;" in body  # v18 검수: 오류 글을 남김 · 안 누르면 안 붙임 · 누른 뒤 커서를 다시 끝으로 (v19: 그 누름 bd 는 글 조각 붙여넣기와 같이 씀)
-    assert "return ok || /xt|qu/.test(p.k) && T && (H || R.notes.push('에디터 길 ' + Y), !await bd()) && R.bad.push('글 안 들어감: ' + Y);" in body  # v19: 누름 없는 길에서 글 조각을 붙여넣기로 돌리기 전에 본문 한 번 누름 (안 누르면 안 붙임)
+    assert "return ok || /xt|qu/.test(p.k) && T && (H || R.notes.push('에디터 길 ' + Y), await bd() ? L && L() : R.bad.push('글 안 들어감: ' + Y));" in body  # v19: 누름 없는 길에서 글 조각을 붙여넣기로 돌리기 전에 본문 한 번 누름 (안 누르면 안 붙임) · v20 검수: 누른 뒤 늦게 들어왔으면(L) 안 붙임
     assert "const e = seek() && end()," in body and "if (!e && !T) return !1;" in body and "Y = e ? 'IMP' : 'IMP E';" in body  # v18 검수 2: 커서를 끝에 못 둬도 누름 없는 길은 까닭 'IMP E' → 본문 누름 → 붙여넣기
     assert "INSERT_IMAGES_TYPE" not in re.sub(r"//[^\n]*", "", body) and "INSERT_IMAGE_URLS" not in body and ".URL" not in body and "'url'" not in body  # 주소로 넣는 사진 길은 안 씀
     assert "'@ctype': 'image'" not in body and '"image"' not in body  # 사진 부품 JSON 을 직접 만들지 않음 (네이버 업로더를 거치지 않은 사진 금지)

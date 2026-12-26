@@ -177,8 +177,8 @@ const TTL = '.se-documentTitle,.se-section-documentTitle,.se-title-text';
 const TP = '.se-text-paragraph', ttl = () => { const d = K.D, t = d.querySelector(TTL.replace(/,/g, ' ' + TP + ',') + ' ' + TP + ',.se-title-text'), h = t || QA(d, '[class*=placeholder]').find(e => sp(e.textContent) === '제목'); return h && (t || h.closest('p') || h.parentElement); };
 // v3: 제목 칸의 글 = 제목 칸 안 글 줄을 모두 (SE ONE 은 넣은 글을 span 안에 나중에 다시 그림 — 늘 새로 찾아 읽음)
 const tt = () => { const t = ttl(), c = t && (t.closest(TTL) || t), q = c ? QA(c, TP) : []; return t ? sp((q.length ? q : [t]).map(K.real).join(' ')) : ''; };
-// 가운데 글인가 (사진 줄 빼고 가운데 글 줄이 반 넘게)
-const MID = it => (it.html.match(/<p[^>]+center[^>]*>(?!<img)/g) || []).length * 2 > (it.html.match(/<p[^>]*>(?!<img|<br>|<\/)/g) || []).length;
+// 가운데 글인가 (사진 줄·빈 줄 빼고 가운데 글 줄이 반 넘게 — v20 검수: 가운데 빈 줄·사진 줄은 위·아래 모두 안 셈)
+const MID = it => { const a = it.html.match(/<p[^>]*>(?!<img|<br>|<\/)/g) || []; return a.filter(x => /center/.test(x)).length * 2 > a.length; };
 const TCP = '제목 칸이 비었어요 — 「제목 복사」 → 제목 칸에 길게 눌러 붙여넣고 초록 단추';
 // v4 (주인 11/23 12시 아이패드 v3 — 제목·본문 둘 다 빈 칸): 진짜 기기에서 SE ONE 커서는 사람의 진짜 누름으로만 옮겨짐 (꾸미기 10/29 — 꾸미기는 주인이 본문을 누른 뒤 돎).
 // 새로 연 글쓰기 창에는 누른 적이 없어 스크립트 포커스는 본문으로 가고, v3 는 본문에 든 제목을 DOM 에서 직접 지워 에디터가 그 뒤 붙여넣기를 받지 않음.

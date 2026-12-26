@@ -8,6 +8,7 @@ v20: g 는 '새 id' 또는 조각 끝 줄이 모형·화면에 늘었으면 들�
 가짜 화면: test_dash_kkumi_v20 FAKE_SE + test_dash_autopub_v19 TITLE_CUR (제목을 넣은 뒤 커서는 제목 칸 · 진짜 누름 전 붙여넣기는 제목 칸으로 — 붙이면 바로 보임).
 에디터 모드 (window.__txm): merge 글 부품을 앞 글 부품·빈 첫 칸에 합침 (새 id 없음) · slow 글 부품이 5초 뒤에 들어감 · style 글자 크기·글꼴이 있는 글 부품은 조용히 안 받음 ·
 align 문단 정렬이 있는 글 부품은 조용히 안 받음.
+v20 검수 모드: slow + window.__slowms (9초) · late1 첫 글 부품만 11초 뒤 (꾸밈 뺀 다시 넣기는 바로 → 두 벌 → 멈춤) · lateonly 첫 글 부품 24초 뒤 · 그 다시 넣기는 안 받음 (② 본문 누름 사이에 들어옴).
 가운데 글 알아보기(MID — autopub.js): Blog-Auto 글은 <p style="text-align:center;font-size:16px"> · 빈 줄 <p><br></p>·사진 줄이 많음 (v19 까지 가운데로 못 셈).
 """
 from __future__ import annotations
@@ -32,7 +33,9 @@ STATIC = Path(autopub.__file__).parent / "static"
 
 AP = ("if (n !== 'appendComponentsCommand') return;",
       "if (n !== 'appendComponentsCommand') return; const m_ = window.__txm, cs_ = pl.data.components, tx = cs_.some(c => c['@ctype'] === 'text' && c.value.some(p => p.nodes.some(x => x.value)));"
-      " if (tx && m_ === 'slow' && !pl.late) { window.__slow = (window.__slow || 0) + 1; setTimeout(() => ed.execCommand(n, {...pl, late: 1}), 5000); return; }"
+      " if (tx && m_ === 'slow' && !pl.late) { window.__slow = (window.__slow || 0) + 1; setTimeout(() => ed.execCommand(n, {...pl, late: 1}), window.__slowms || 5000); return; }"
+      " if (tx && m_ === 'late1' && !pl.late && !window.__l1) { window.__l1 = window.__slow = 1; setTimeout(() => ed.execCommand(n, {...pl, late: 1}), 11000); return; }"
+      " if (tx && m_ === 'lateonly' && !pl.late && (window.__l1 || 0) < 2) { if (window.__l1) { window.__l1 = 2; window.__rej = 1; return; } window.__l1 = window.__slow = 1; setTimeout(() => ed.execCommand(n, {...pl, late: 1}), 24000); return; }"
       " if (tx && m_ === 'style' && cs_.some(c => c.value.some(p => p.nodes.some(x => x.style && (x.style.fontSizeCode || x.style.fontFamily))))) { window.__rej = (window.__rej || 0) + 1; return; }"
       " if (tx && m_ === 'align' && cs_.some(c => c.value.some(p => p.style && p.style.align))) { window.__rej = (window.__rej || 0) + 1; return; }")
 MERGE = ("dropTail(); first(); __model.push(c); sel = endOf(c);",
@@ -56,15 +59,18 @@ def _centred(posts: list[dict], px: int = 15) -> list[dict]:
     return posts
 
 
-def _run(mode: str, posts: list[dict], **opt) -> dict:
+def _run(mode: str, posts: list[dict], ms: int = 0, **opt) -> dict:
     env = _playwright_env()
     if env is None:
         pytest.skip("node playwright·크롬 없음")
     flow = ta.FLOW.replace("if (u.pathname === '/RabbitWrite.naver') {", "if (u.pathname === '/RabbitWrite.naver') { out.calls = (out.calls || []).concat([await q.frame().evaluate(() => "
                            "({calls: window.__calls, lost: window.__lost || 0, model: window.__model, slow: window.__slow || 0, rej: window.__rej || 0, merged: window.__merged || 0}))]);")
     assert flow.count("window.__calls") == 1
+    tap = "await ed().click('.se-content .se-text-paragraph'); continue; }"  # ② 본문 누름 — opt.tapwait 만큼 늦게 (주인이 늦게 누름)
+    flow = flow.replace("window.__se1b() : 0); " + tap, "window.__se1b() : 0); if (opt.tapwait) await p.waitForTimeout(opt.tapwait); " + tap)
+    assert "opt.tapwait" in flow
     loader = unquote(autopub.bookmarklet("https://dash.test/dashboard/api/autopub_act", "KEY", True)[len("javascript:"):])
-    editor = ta._editor().replace("</body></html>", FAKE.replace("window.__model = [];", f"window.__model = []; window.__txm = '{mode}';")).replace("</body></html>", TITLE_CUR)
+    editor = ta._editor().replace("</body></html>", FAKE.replace("window.__model = [];", f"window.__model = []; window.__txm = '{mode}'; window.__slowms = {ms};")).replace("</body></html>", TITLE_CUR)
     out = subprocess.run([NODE, "-e", flow, editor, loader, json.dumps(posts, ensure_ascii=False), json.dumps({"mode": "xhr", **opt})],
                          capture_output=True, text=True, timeout=400, env=env)
     assert out.returncode == 0, out.stderr
@@ -106,6 +112,32 @@ def test_v20_slow_model_five_seconds_is_waited_for_and_not_inserted_twice() -> N
     got = _run("slow", ta._posts(ta._tomorrow())[:1])
     a, c, eg = _check(got)
     assert c["slow"] == 2 and not any(x.startswith("TX") for x in eg), (c["slow"], eg)
+
+
+@needs_node
+def test_v20_slow_model_nine_seconds_is_still_waited_for_without_a_plain_retry() -> None:
+    """v20 검수: 글 부품이 9초 뒤에야 들어감 — 첫 부품은 10초까지 기다림 (7초에 꾸밈 뺀 같은 글을 또 보내면 늦게 온 첫 부품과 두 벌) · 다시 넣기·붙여넣기·누름 없음."""
+    got = _run("slow", ta._posts(ta._tomorrow())[:1], ms=9000)
+    a, c, eg = _check(got)
+    assert c["slow"] == 2 and not any(x.startswith("TX") for x in eg), (c["slow"], eg)
+
+
+@needs_node
+def test_v20_first_component_landing_after_the_plain_retry_stops_the_post_instead_of_publishing_twice() -> None:
+    """v20 검수: 첫 부품이 11초 뒤에 들어오고 (10초 기다림 뒤) 꾸밈 뺀 다시 넣기는 바로 들어감 → 두 벌 · 2초 뒤 점검이 '같은 글 두 번 들어감' 으로 멈춤 (발행 안 함 — 주인이 겹친 글을 지우고 다시 점검)."""
+    got = _run("late1", ta._posts(ta._tomorrow())[:1])
+    assert got["dialogs"] == [] and got["pub"] == [] and [(d["id"], d["r"], d["n"]) for d in got["done"]] == [("pub:issue:11", "stop", "같은 글 두 번 들어감")], got["done"]
+    assert got["bars"][-1].endswith("아래를 고친 뒤 단추를 눌러 주세요: 같은 글 두 번 들어감"), got["bars"][-2:]
+
+
+@needs_node
+def test_v20_component_landing_while_waiting_for_the_body_tap_is_not_pasted_again() -> None:
+    """v20 검수: 첫 부품이 24초 뒤에 들어옴 · 꾸밈 뺀 다시 넣기는 안 받음 → ② 본문 누름 부탁 → 주인이 늦게 누르는 사이(8초) 첫 부품이 들어옴 →
+    누른 뒤 들어왔는지 다시 보고 붙여넣지 않음 (글 한 번씩) · 발행."""
+    got = _run("lateonly", ta._posts(ta._tomorrow())[:1], tapwait=8000)
+    a, c, eg = _check(got, taps=1)
+    assert c["slow"] == 1 and c["rej"] == 1 and "TX:W" in eg, (c, eg)
+    assert _text_of(c["model"]).count("첫 글 첫 문단.") == 1, c["model"]  # 모형(에디터 길)에 한 번 · 붙여넣지 않음 (화면 한 번은 _check)
 
 
 @needs_node

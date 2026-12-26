@@ -39,6 +39,7 @@ today() = 할 일 탭 블로그 카드의 진행 한 줄 (routine.view 의 autop
 v20 (12/26 오후 — 주인 아이패드 v19 가 데런픽 글에서 '② 본문 … · 에디터 길 TX:W'): kkumi_api.js g 가 글 부품이 앞 부품에 합쳐져도(새 id 없음) 조각 끝 줄로 들어간 것을 알아봄 · 7초 ·
 안 되면 글자 꾸밈을 뺀 같은 글로 한 번 더 (메모 '에디터 길 TX:W>P') · 그다음에만 ② 본문 누름 · MID 가 'text-align:center;font-size:16px' 도 가운데로 ·
 주소 줄이기: 진행기가 안 읽는 꾸미기 셈(R.lines·R.api·R.catOk·R.pieces·R.q)을 PATCHES·API_PATCHES 로 뺌.
+v20 검수: 첫 부품 10초까지 · 꾸밈 뺀 다시 넣기·② 본문 누름 뒤에 두 벌이면 멈춤('같은 글 두 번 들어감') · 누름 사이 늦게 들어왔으면 붙여넣지 않음 · 끝 알림 out 도 뺌.
 v19 (12/26 13:10 — 주인 아이패드 v18 이 「김우빈 기프트…」 '멈췄어요 …: 제목 칸에 들어감 · …' — 제목 칸에 본문 첫 문단): f.t 로 제목을 넣은 글에서 글 조각을 에디터 길이 안 받으면
 꾸미기 붙여넣기가 커서가 남은 제목 칸으로 갔음 → 붙여넣기 전에 ② 본문 한 번 누름(kkumi_api.js bd) · 안 받은 까닭 '에디터 길 TX:…' (TX:<칸 이름> · TX:<오류> · TX:W 모형에 안 생김) ·
 주소 줄이기: 꾸미기 책갈피 혼자일 때만 쓰는 알림 글 넷 · <style> 가운데 class 읽기를 PATCHES 로 뺌.
@@ -157,6 +158,8 @@ PATCHES: tuple[tuple[str, str], ...] = (
      "const R = {done: 0, pics: [0, 0], cards: [0, 0], quotes: [0, 0], tags: [0, 0], bad: [], notes: [], tagMiss: []};\n"),
     ("      R.lines[1]++;\n", ""), ("      if (why) R.bad.push('선 ' + why); else R.lines[0]++;\n", "      if (why) R.bad.push('선 ' + why);\n"),
     ("if (w) R.bad.push('카테고리 ' + w); else R.catOk = 1; }\n", "if (w) R.bad.push('카테고리 ' + w); }\n"),
+    # v20 검수 (12/26): 끝 알림 글 모음(위 CUTS 로 뺀 alert 의 out)도 뺌 — 에디터 길 두 벌 점검 자리
+    ("const out = [];\nconst nm = (a, label) =>", "const nm = (a, label) =>"),
 )
 # 에디터 속 길(kkumi_api.js)이 든 판에만 있는 줄 (v20)
 API_PATCHES = (("  if (p.k === 'rule') R.lines[1]++, ok && R.lines[0]++;\n", ""), ("  R.api = (R.api || 0) + 1;\n", ""))
