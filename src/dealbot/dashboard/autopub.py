@@ -36,6 +36,9 @@ kv: "autopub:day:<날 KST>" = {tried: {줄 id: r}, stops: {줄 id: 수}, last: {
     "autopub:plan" = {블로그: {slots: {줄 id: 시각}, used: [발행을 눌러 본 글의 시각]}} ·
     "autopub:cool" = {블로그: {until, at, why}} (쉬는 것 — until 을 남김 · CLAUDE.md '딜봇이 스스로 쉬기 시작하면').
 today() = 할 일 탭 블로그 카드의 진행 한 줄 (routine.view 의 autopub) · 연결 탭 설치 칸의 한 줄.
+v20 (12/26 오후 — 주인 아이패드 v19 가 데런픽 글에서 '② 본문 … · 에디터 길 TX:W'): kkumi_api.js g 가 글 부품이 앞 부품에 합쳐져도(새 id 없음) 조각 끝 줄로 들어간 것을 알아봄 · 7초 ·
+안 되면 글자 꾸밈을 뺀 같은 글로 한 번 더 (메모 '에디터 길 TX:W>P') · 그다음에만 ② 본문 누름 · MID 가 'text-align:center;font-size:16px' 도 가운데로 ·
+주소 줄이기: 진행기가 안 읽는 꾸미기 셈(R.lines·R.api·R.catOk·R.pieces·R.q)을 PATCHES·API_PATCHES 로 뺌.
 v19 (12/26 13:10 — 주인 아이패드 v18 이 「김우빈 기프트…」 '멈췄어요 …: 제목 칸에 들어감 · …' — 제목 칸에 본문 첫 문단): f.t 로 제목을 넣은 글에서 글 조각을 에디터 길이 안 받으면
 꾸미기 붙여넣기가 커서가 남은 제목 칸으로 갔음 → 붙여넣기 전에 ② 본문 한 번 누름(kkumi_api.js bd) · 안 받은 까닭 '에디터 길 TX:…' (TX:<칸 이름> · TX:<오류> · TX:W 모형에 안 생김) ·
 주소 줄이기: 꾸미기 책갈피 혼자일 때만 쓰는 알림 글 넷 · <style> 가운데 class 읽기를 PATCHES 로 뺌.
@@ -149,7 +152,14 @@ PATCHES: tuple[tuple[str, str], ...] = (
      "  const mid_ = x => /text-align:\\s*center/i.test(x.html.slice(0, 200)) || !!x.el && (G(x.el, 'align') || '').toLowerCase() === 'center';\n"),
     ("  const midCls = new Set();\n", ""),
     ("    for (const st of qa(doc, 'style')) for (const m of (st.textContent || '').matchAll(/\\.([\\w-]+)[^{]*\\{[^}]*text-align:\\s*center/g)) midCls.add(m[1]);\n", ""),
+    # v20 (12/26): 진행기가 읽지 않는 꾸미기 셈(선 개수·에디터 길 개수·카테고리 됨 표시 — 꾸미기 끝 알림에만 쓰던 것)을 뺌 — 에디터 길 글 조각 확인(TX:W)을 넓힐 자리
+    ("const R = {pieces: 0, done: 0, pics: [0, 0], cards: [0, 0], lines: [0, 0], quotes: [0, 0], tags: [0, 0], q: [], bad: [], notes: [], tagMiss: []};\n",
+     "const R = {done: 0, pics: [0, 0], cards: [0, 0], quotes: [0, 0], tags: [0, 0], bad: [], notes: [], tagMiss: []};\n"),
+    ("      R.lines[1]++;\n", ""), ("      if (why) R.bad.push('선 ' + why); else R.lines[0]++;\n", "      if (why) R.bad.push('선 ' + why);\n"),
+    ("if (w) R.bad.push('카테고리 ' + w); else R.catOk = 1; }\n", "if (w) R.bad.push('카테고리 ' + w); }\n"),
 )
+# 에디터 속 길(kkumi_api.js)이 든 판에만 있는 줄 (v20)
+API_PATCHES = (("  if (p.k === 'rule') R.lines[1]++, ok && R.lines[0]++;\n", ""), ("  R.api = (R.api || 0) + 1;\n", ""))
 CUT = ("const ask = () => new Promise(res => {\n", "  setTimeout(() => box.focus(), 50);\n});\n")  # ⑤ 붙여넣기 칸 — 처음 줄부터 끝 줄까지 뺌
 # v5: 꾸미기 끝 알림 글(진행기는 그 알림을 쓰지 않음 — 점검은 R 과 화면에서) 도 뺌 · 주소를 짧게 (49.5KB → 포스트잇 점검을 넣을 자리)
 CUTS = (CUT, ("const nm = (a, label) =>", "else R.notes.push('꾸밈 없음');\n"), ("alert((R.ok ? '모두 됐어요'", "'\\nv' + V);\n"))
@@ -212,7 +222,7 @@ def version() -> int:
 def _core(api: bool = False) -> str:
     """꾸미기 책갈피 코드 → 진행기가 부르는 함수 (머리 주석 뺌 · PATCHES · 붙여넣기 칸 뺌). api: 에디터 속 길(kkumi_api.js — 주인 12/23, 설정 kkumi_api)."""
     src = re.sub(r"\A\s*/\*.*?\*/\s*", "", kkumi.source(api), count=1, flags=re.S)
-    for old, new in PATCHES:
+    for old, new in PATCHES + (API_PATCHES if api else ()):
         if src.count(old) != 1:
             raise ValueError(f"kkumi.js 에 없는 줄: {old.strip()[:40]}")
         src = src.replace(old, new)

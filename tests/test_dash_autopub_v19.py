@@ -55,7 +55,7 @@ def _run(bad: str, posts: list[dict]) -> dict:
 
 
 @needs_node
-@pytest.mark.parametrize(("bad", "why", "aps"), [("x", "TX:Error: tx", 0), ("w", "TX:W", 3)])
+@pytest.mark.parametrize(("bad", "why", "aps"), [("x", "TX:Error: tx", 0)])
 def test_v19_text_piece_refused_after_title_goes_to_the_body_after_one_body_tap(bad: str, why: str, aps: int) -> None:
     """첫 글 조각을 에디터 길이 안 받음 (x: appendComponents 가 던짐 · w: 모형에 안 생김) — 예전(v18)은 붙여넣기가 커서가 남은 제목 칸으로 가 '제목 칸에 들어감'으로 멈춤.
     v19: ② 본문 맨 아래 빈 곳 한 번 누름(까닭 TX 가 그 줄에) → 본문에 붙여넣기 → 사진·태그·발행까지. 제목 칸은 원고 제목 그대로 · 누름은 그 글에서 한 번 (사진 붙여넣기도 그 누름으로)."""
@@ -71,7 +71,19 @@ def test_v19_text_piece_refused_after_title_goes_to_the_body_after_one_body_tap(
     asked = [x for x in got["bars"] if "눌러 주세요" in x]
     assert got.get("hands", 0) == 1 and len(asked) == 1 and asked[0].endswith("② 본문 맨 아래 빈 곳을 한 번 눌러 주세요 — 그 뒤 손대지 마세요 · 에디터 길 " + why), asked
     assert why in autopub.EG_RE.findall(got["done"][-1]["n"] or ""), got["done"][-1]
-    assert got["bars"][-1].endswith(" · v19") and "에디터 길 1편 ok," + why in got["bars"][-1], got["bars"][-1]
+    assert got["bars"][-1].endswith(f" · v{autopub.version()}") and "에디터 길 1편 ok," + why in got["bars"][-1], got["bars"][-1]
+
+
+@needs_node
+def test_v20_text_piece_silently_dropped_once_lands_on_the_plain_retry_without_a_tap() -> None:
+    """v19 의 'w' (첫 글 부품만 조용히 안 넣음 → TX:W → ② 본문 누름) — v20: 7초 뒤 글자 꾸밈을 뺀 같은 글로 한 번 더 → 들어감 · 누름 없음 · 메모 'TX:W>P'."""
+    got = _run("w", ta._posts(ta._tomorrow())[:1])
+    assert got["dialogs"] == [] and [(d["id"], d["r"]) for d in got["done"]] == [("pub:issue:11", "hold"), ("pub:issue:11", "ok")], (got["done"], got["bars"][-4:])
+    a = got["pub"][0]
+    assert a["title"] == "첫 글 제목이에요" and a["text"].count("첫 글 첫 문단.") == 1 and "첫 글 끝 문단." in a["text"] and a["imgs"] == 1, a
+    calls, lost = got["calls"][0]
+    assert lost == 0 and got.get("hands", 0) == 0 and not any("눌러 주세요" in x for x in got["bars"]), (lost, got["bars"][-4:])
+    assert "TX:W>P" in autopub.EG_RE.findall(got["done"][-1]["n"] or ""), got["done"][-1]
 
 
 @needs_node

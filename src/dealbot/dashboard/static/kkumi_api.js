@@ -12,6 +12,10 @@
    돌려주는 값: 이 식 = 함수 f(조각) (v17 부터 늘 함수 — 전에는 에디터 객체가 없으면 null) → 넣었으면 true (꾸미기는 다음 조각으로) · 아니면 false (꾸미기 원래 붙여넣기 길).
    f.t(제목) → 빈 글에서 setDocumentTitle 로 제목을 넣고 모형·화면 모두 그 제목이면 true (하루치 한 번에가 제목 칸·본문 누름을 건너뜀).
    await f.i(사진 파일) → 커서를 본문 맨 끝에 두고 에디터 사진 넣기 명령에 넘겼으면 1 (v21 · 하루치 v18 부터 Promise · 0·2 는 아래) · f.f() → 에디터 커서를 제목 칸으로 (v21 — 제목 가운데용 · 됐으면 1 · 아니면 undefined).
+   하루치 v20 (12/26 오후 — 주인 아이패드 v19 가 데런픽 글에서 '② 본문 … · 에디터 길 TX:W'): 진짜 SE ONE 2.21.0 모의 화면에서 appendComponents 로 글 부품을 이어 붙이면 앞 부품이 글일 때 그 부품에 합쳐져
+     (문단만 늘고 id 그대로) 새 id 가 안 생김 · 빈 첫 칸에 붙는 첫 조각은 2.21.0 에서는 새 id 로 바뀌지만 진짜 빌드가 빈 칸 id 를 남기면 첫 조각부터 TX:W.
+     → g 는 '새 id' 또는 조각 끝 줄(빈칸 빼고 20자)이 모형(mc)·화면(cnt)에 늘었으면 들어간 것 · 7초까지 · 안 들어갔으면 글자 꾸밈을 뺀 같은 부품(pl — 문단 정렬은 남김)으로 한 번 더 →
+     되면 메모 '에디터 길 TX:W>P'(또는 TX:<오류>>P — 진짜 빌드가 어떤 꾸밈을 안 받는지) · 그래도 안 되면 v19 처럼 ② 본문 한 번 누름 뒤 붙여넣기 (넣기 전마다 들어왔는지 다시 봄 — 두 번 넣지 않음).
    하루치 v19 (12/26 13:10 — 주인 아이패드 v18 이 제목 칸에 본문 첫 문단 · 본문 빈 칸 · '제목 칸에 들어감'): 글 조각을 안 받은 까닭을 Y 에 — TX:<맨 위 칸 이름(P·H·DIV 밖) 또는 사진·표가 든 칸> ·
      TX:<appendComponents 오류> · TX:W (3초 안에 모형에 새 부품이 안 생김) · (에디터를 못 찾으면 seek 의 SE·FN:…) · 누름 없는 길(T)이면 붙여넣기 전에 본문 한 번 누름 (아래 f 위 풀이).
    하루치 v18 (12/26 — 주인 아이패드 v17 이 '① 제목 칸을 한 번 눌러 주세요 · 에디터 길 IM:INSERT_IMAGES,INSERT_IMAGE_FILES,INSERT_IMAGE_URLS'): 진짜 에디터의 IMAGE 표에 INSERT_IMAGES_TYPE 이 없음 → 아래 f.i 위 풀이.
@@ -47,7 +51,8 @@ const seek = () => {
 const AP = 'appendComponentsCommand';
 const FS = [11, 13, 15, 16, 19, 24, 28, 30, 34, 38];
 const FF = /nanum(gothic|myeongjo|barungothic|square|maruburi|uriddalsongeulssi|dasisijaghae|bareunhipi)/;
-const id = () => 'SE-' + (W.crypto.randomUUID ? W.crypto.randomUUID() : Math.random().toString(16).slice(2));
+// 하루치 v20: 에디터가 부품 id 를 새로 매김 (진짜 SE ONE 2.21.0 — 보낸 id 는 모형에 안 남음) · 겹치지만 않으면 됨
+const id = () => 'SE-' + Math.random().toString(36).slice(2);
 const hex = c => { const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)(,\s*0(\.0*)?\))?/.exec(c || ''); return m ? (m[4] ? '' : '#' + m.slice(1, 4).map(x => (+x).toString(16).padStart(2, '0')).join('')) : /^#[0-9a-f]{3,6}$/i.test(c || '') ? c.toLowerCase() : ''; };
 // 글자 하나의 꾸밈: 그 글자에서 문단(p)까지 감싼 칸을 거슬러 올라가며 가장 안쪽 값
 const st = (n, p) => {
@@ -82,6 +87,10 @@ const par = (p, mid) => {
   return {id: id(), nodes: ns, style: ps, '@ctype': 'paragraph'};
 };
 const cs = () => E.getDocumentData().document.components;
+// 하루치 v20: 모형에서 s 세기 (빈칸 빼고 · 모형 JSON 글 — 글자 꾸밈이 바뀌는 자리를 걸친 s 는 못 셈: 그때는 화면 세기 cnt 가 봄) ·
+//   글자 꾸밈을 뺀 같은 부품 pl (글자 조각의 꾸밈만 빈 것으로 · 문단 정렬은 그대로 — 가운데 글이 가운데 점검에 걸리지 않게 · id 는 에디터가 새로 매김)
+const mc = s => tz(JSON.stringify(cs())).split(tz(s)).length - 1;
+const pl = c => ({...c, value: c.value.map(q => ({...q, nodes: q.nodes.map(n => ({...n, style: {'@ctype': 'nodeStyle'}}))}))});
 // v21 (주인 12/24 '전부 자동'): 에디터 커서를 본문 맨 끝으로 (사진·링크 카드는 커서 자리에 들어감) — 진짜 SE ONE 2.21.0 모의 화면에서 확인한 것만:
 //   맨 끝 부품이 빈 글(빈 본문 · 사진 뒤)이면 focusComponentById (부품 '처음'에 커서 — 빈 글이면 곧 맨 끝) ·
 //   맨 끝이 글이고 커서가 이미 그 글 끝이면(appendComponents 바로 뒤) 그대로 ·
@@ -113,10 +122,14 @@ const g = async p => {
   else if (p.k === 'rule') c = {id: id(), layout: p.L ? 'line1' : 'default', '@ctype': 'horizontalLine'};
 // 링크 카드는 꾸미기 원래 길(툴바) — 그 전에 에디터 커서를 맨 끝으로 (v21 · 사진은 꾸미기 pic 이 f.i 로)
   else return p.k === 'card' && end(), false;
-  const q0 = quotes(), l0 = lines(), pr = p.k === 'text' ? (p.lines[p.lines.length - 1] || '').slice(0, 20) : '', n0 = pr && cnt(pr), i0 = new Set(cs().map(x => x.id));
-  try { E.execCommand(AP, {data: {components: [c]}}); } catch (e) { return Y = 'TX:' + e, false; }
-// 모형에 들어갔는지 — 에디터는 부품 id 를 새로 매기므로 '전에 없던 id + 같은 종류' 부품이 생겼는지 (안 생겼으면 꾸미기 원래 길로)
-  if (!await wait(() => cs().some(x => !i0.has(x.id) && x['@ctype'] === c['@ctype']), 3000)) return Y = 'TX:W', false;
+  const q0 = quotes(), l0 = lines(), pr = p.k === 'text' ? p.lines.filter(tz).pop()?.slice(0, 20) : '', n0 = pr && cnt(pr), m0 = pr && mc(pr), i0 = new Set(cs().map(x => x.id));
+// 들어갔는지 — 전에 없던 id 의 부품 (v20 부터 종류는 안 봄 — 붙인 뒤 새로 생긴 부품은 이 명령 것) · 또는 (하루치 v20) 조각 끝 줄이 모형·화면에 늘었음 (앞 글 부품·빈 첫 칸에 합쳐져 새 id 가 없어도)
+  const has = () => cs().some(x => !i0.has(x.id)) || pr && (mc(pr) > m0 || cnt(pr) > n0);
+  let y;
+  const ap = async x => { let e = 'W'; try { E.execCommand(AP, {data: {components: [x]}}); } catch (r) { e = r; } return await wait(has, e == 'W' ? 7e3 : 9) || (y = y || 'TX:' + e, !1); };
+// 7초 안에 안 들어갔으면(던졌으면 한 번만 다시 봄 · 그 사이 들어왔는지는 has 가 마지막에 다시 봄 — 두 번 넣지 않음) 글자 꾸밈을 뺀 같은 글(문단 정렬만 남김 — pl)로 한 번 더 · 들어가면 메모 'TX:…>P'
+  if (!await ap(c) && (!c.value || !await ap(pl(c)))) return Y = y, false;
+  y && !R.notes.includes(y = '에디터 길 ' + y + '>P') && R.notes.push(y);
   const ok = await wait(() => p.k === 'quote' ? newOf(quotes, q0) : p.k === 'rule' ? newOf(lines, l0) : !pr || cnt(pr) > n0, 4000);
   if (p.k === 'quote') R.quotes[1]++, ok && R.quotes[0]++;
   if (p.k === 'rule') R.lines[1]++, ok && R.lines[0]++;
