@@ -1,7 +1,7 @@
 """꾸미기 v20 · 하루치 v15 (주인 12/23 — '글이 AI 같고 읽기 힘들다, 드라마·스포츠 팬 블로그처럼' + 탭 없이 넣기 v3 가 진짜 아이패드에서 됨).
 
 1) 조각: Blog-Auto 묶음의 큰 따옴표 소제목(인용구 첫 줄 앞 \\u2061) · 긴 선(표시 줄 \\u2063\\u2061)을 알아봄 (에디터 속 길이 꺼져 있어도 — 그때는 포스트잇·짧은 선).
-2) 설정 kkumi_api (봇 DB kv "1" · 환경 변수 KKUMI_API=1 — 기본 꺼짐): 켜면 static/kkumi_api.js 를 'const API = null;' 자리에 넣어
+2) 설정 kkumi_api (봇 DB kv "1" · 환경 변수 KKUMI_API=1 — 기본 꺼짐 · 12/24~12/26 만 기본 켜짐, 주인 12/26 실기기 TX:W 로 다시 끔): 켜면 static/kkumi_api.js 를 'const API = null;' 자리에 넣어
    글·인용구·선을 execCommand('appendComponentsCommand') 로 SE ONE 부품 JSON 으로 넣음 (글자 꾸밈 → nodeStyle · 가운데 → align).
    꺼져 있으면 책갈피 코드에 에디터 속 길이 없음 (예전 길 그대로 · 하루치 한 번에 50.5KB 안).
 3) 하루치 한 번에: 에디터 속 길이 있으면 빈 글에 setDocumentTitle → 제목 칸·본문 누름을 건너뜀 · 안 되면 예전 두 번 누름.
@@ -37,10 +37,19 @@ class KV:
         self.v[k] = v
 
 
-def test_on_by_default_since_1224_and_off_switch_keeps_the_old_bookmarklet(monkeypatch: pytest.MonkeyPatch) -> None:
-    """주인 12/24 '전부 자동' — 에디터 속 길 기본 켜짐 (진짜 SE ONE 모의 화면 하루치 통과 뒤). 끄기: kv "0" · 환경 변수 KKUMI_API=0 (환경 변수가 먼저)."""
+def test_off_by_default_since_1226_and_on_switch_adds_the_editor_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    """주인 12/26 18:0x — 진짜 아이패드에서 에디터 길이 글 조각을 말없이 안 받음(TX:W) → 고칠 때까지 기본 꺼짐 (예전 두 번 누름 길).
+    켜기: kv "1" · 환경 변수 KKUMI_API=1 (환경 변수가 먼저). 12/24~12/26 은 기본 켜짐이었음."""
     monkeypatch.delenv("KKUMI_API", raising=False)
-    assert kkumi.api_on(None) and kkumi.api_on(KV()) and kkumi.api_on(KV({"kkumi_api": "1"})) and not kkumi.api_on(KV({"kkumi_api": "0"}))
+    assert not kkumi.api_on(None) and not kkumi.api_on(KV()) and not kkumi.api_on(KV({"kkumi_api": "0"})) and not kkumi.api_on(KV({"kkumi_api": "yes"}))
+    assert kkumi.api_on(KV({"kkumi_api": "1"}))
+
+    class Broken:
+        def kv_get(self, k):  # noqa: ANN001, ANN201
+            raise RuntimeError("db")
+
+    assert not kkumi.api_on(Broken())  # DB 를 못 읽어도 꺼짐
+    assert kkumi.view(KV())["code"] == kkumi.bookmarklet() and "appendComponentsCommand" not in unquote(kkumi.view(None)["code"])
     off = unquote(kkumi.bookmarklet())
     assert "API=null" in off and "appendComponentsCommand" not in off and "setDocumentTitle" not in off
     on = unquote(kkumi.bookmarklet(True))
@@ -54,7 +63,7 @@ def test_on_by_default_since_1224_and_off_switch_keeps_the_old_bookmarklet(monke
 
 def test_view_and_ack_follow_the_flag(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("KKUMI_API", raising=False)
-    db = KV()
+    db = KV({"kkumi_api": "1"})  # 12/26 부터 기본 꺼짐 — 켠 판을 보려면 kv "1"
     v = kkumi.view(db)
     assert v["code"] == kkumi.bookmarklet(True) and v["ver"] == kkumi.ver(True) != kkumi.ver() and v["ack"] is False
     assert kkumi.ack(db, kkumi.ver(True)) and not kkumi.is_new(db) and not kkumi.ack(db, kkumi.ver())
@@ -99,13 +108,15 @@ def test_autopub_with_the_editor_path_fits_the_bookmark_limit(monkeypatch: pytes
     on = autopub.bookmarklet("https://x.example/dashboard/api/autopub", "k", True)
     assert len(off) < len(on) <= autopub.LEN_MAX == 50500, (len(off), len(on))
     assert "appendComponentsCommand" not in unquote(off) and "appendComponentsCommand" in unquote(on) and "INSERT_IMAGES" in unquote(on)
-    db = KV({autopub.KV_SECRET: "ab" * 32})
+    db = KV({autopub.KV_SECRET: "ab" * 32, "kkumi_api": "1"})  # 12/26 부터 기본 꺼짐 — 켠 판은 kv "1"
     # 진짜 대시보드 주소 길이(40자 남짓)·열쇠(43자)로도 한도 안 + 다음 고침 자리 150자
     v = autopub.view(db, "https://dash-abcdefghij.example-domain.co.kr")
     assert v["len"] <= autopub.LEN_MAX - 150 and "appendComponentsCommand" in unquote(v["code"]) and "단축어 판에만" not in v["note"], v["len"]
     db.v["kkumi_api"] = "0"
     v0 = autopub.view(db, "https://dash-abcdefghij.example-domain.co.kr")
     assert "appendComponentsCommand" not in unquote(v0["code"]) and v0["len"] < v["len"]
+    del db.v["kkumi_api"]  # 12/26: 값이 없으면 꺼짐 = 예전 길 판 (하루치 기본)
+    assert autopub.view(db, "https://dash-abcdefghij.example-domain.co.kr")["code"] == v0["code"]
     b = shortcut.build_shortcut_script("https://x.example", autopub_key="a", seoi_key="b", stat_key="c", post_audit_key="d", api=True)
     s = json.dumps(b, ensure_ascii=False)
     assert "appendComponentsCommand" in s and "setDocumentTitle" in s

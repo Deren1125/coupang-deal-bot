@@ -176,21 +176,23 @@ def encode_short(code: str) -> str:
 
 API_SRC = Path(__file__).resolve().parent / "static" / "kkumi_api.js"
 API_SLOT = "const API = null;\n"  # kkumi.js 의 자리 (딱 한 번)
-KV_API = "kkumi_api"  # 에디터 속 길(appendComponents·사진 넣기 명령) — 주인 12/23 팬 블로그 꾸밈 · 12/24 '전부 자동' 부터 기본 켜짐 (끄기: kv "0" 또는 환경 변수 KKUMI_API=0)
+KV_API = "kkumi_api"  # 에디터 속 길(appendComponents·사진 넣기 명령) — 주인 12/23 팬 블로그 꾸밈 · 12/24 기본 켜짐 → 12/26 실기기 TX:W 로 다시 기본 꺼짐 (켜기: kv "1" 또는 환경 변수 KKUMI_API=1)
 
 
 def api_on(db: Any = None) -> bool:
-    """에디터 속 길(static/kkumi_api.js)을 책갈피에 넣나 — 기본 켜짐 (v21 · 주인 12/24: 진짜 SE ONE 2.21.0 모의 화면에서 하루치 세 편이 누름 없이 끝까지 — tests/test_dash_autopub_real).
-    끄기: 봇 DB kv kkumi_api="0" 또는 환경 변수 KKUMI_API=0 (환경 변수가 먼저 · "1" 이면 켬). 꺼도 책갈피는 예전 길(두 번 누름·붙여넣기) 그대로 돈다."""
+    """에디터 속 길(static/kkumi_api.js)을 책갈피에 넣나 — 기본 꺼짐 (주인 12/26 18:0x: 진짜 아이패드에서 에디터 길이 몇몇 글의 글 조각을
+    말없이 안 받음(까닭 TX:W) · v19 누른 뒤 붙여넣기도 실패 → 사진·링크만 남은 본문, 한 편은 발행 전에 멈춤. 고칠 때까지 끔 —
+    하루치는 v16 전에 되던 예전 길(① 제목 누름 · ② 본문 누름 · 붙여넣기). 서버 kv 쓰기가 막혀서 코드로 끔).
+    켜기: 환경 변수 KKUMI_API=1 또는 봇 DB kv kkumi_api="1" (환경 변수가 먼저 · "0" 이면 끔). 그 밖(값 없음·DB 못 읽음)은 꺼짐."""
     import os
 
     env = os.environ.get("KKUMI_API")
     if env in ("0", "1"):
         return env == "1"
     try:
-        return db is None or str(db.kv_get(KV_API) or "") != "0"
-    except Exception:  # noqa: BLE001 — DB 를 못 읽으면 기본(켜짐)
-        return True
+        return db is not None and str(db.kv_get(KV_API) or "") == "1"
+    except Exception:  # noqa: BLE001 — DB 를 못 읽으면 기본(꺼짐)
+        return False
 
 
 def source(api: bool = False) -> str:
