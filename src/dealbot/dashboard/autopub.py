@@ -36,6 +36,8 @@ kv: "autopub:day:<날 KST>" = {tried: {줄 id: r}, stops: {줄 id: 수}, last: {
     "autopub:plan" = {블로그: {slots: {줄 id: 시각}, used: [발행을 눌러 본 글의 시각]}} ·
     "autopub:cool" = {블로그: {until, at, why}} (쉬는 것 — until 을 남김 · CLAUDE.md '딜봇이 스스로 쉬기 시작하면').
 today() = 할 일 탭 블로그 카드의 진행 한 줄 (routine.view 의 autopub) · 연결 탭 설치 칸의 한 줄.
+v22 (12/27 11:3x — 주인 아이패드 v21 'TX:W2': 10초 동안 글 부품이 안 생기고 에디터 오류 글도 없음): kkumi_api.js 가 붙이기 명령 이름을 12/22 탭 없이 넣기 v3 처럼 에디터 명령 표
+COMMAND.COMMON.APPEND_COMPONENTS 에서 읽음 (없으면 'appendComponentsCommand') · TX 까닭 뒤 진단 ';n=<표 이름 · 같으면 0>;x=<명령 관리자에 있나 1·0·?>;b=<에디터 판>' · 주소 줄이기는 kkumi_api.js 안에서만.
 v20 (12/26 오후 — 주인 아이패드 v19 가 데런픽 글에서 '② 본문 … · 에디터 길 TX:W'): kkumi_api.js g 가 글 부품이 앞 부품에 합쳐져도(새 id 없음) 조각 끝 줄로 들어간 것을 알아봄 · 7초 ·
 안 되면 글자 꾸밈을 뺀 같은 글로 한 번 더 (메모 '에디터 길 TX:W>P') · 그다음에만 ② 본문 누름 · MID 가 'text-align:center;font-size:16px' 도 가운데로 ·
 주소 줄이기: 진행기가 안 읽는 꾸미기 셈(R.lines·R.api·R.catOk·R.pieces·R.q)을 PATCHES·API_PATCHES 로 뺌.
@@ -174,7 +176,7 @@ API_PATCHES: tuple[tuple[str, str], ...] = (
 )
 # 기본 판(에디터 속 길 꺼짐)의 진행기 껍데기는 v19 그대로: 판 번호 19 · 가운데 글 알아보기(MID)는 옛 식 (v20 MID 넓힘은 에디터 속 길 판에만 — 12/26 밤)
 OFF_V = 19
-OFF_SHELL = (("const V = 21;\n", f"const V = {OFF_V};\n"),  # 진행기 판(V)이 바뀌면 여기 21 도 (기본 판을 새로 낼 때는 OFF_V 도)
+OFF_SHELL = (("const V = 22;\n", f"const V = {OFF_V};\n"),  # 진행기 판(V)이 바뀌면 여기 22 도 (기본 판을 새로 낼 때는 OFF_V 도)
              ("const MID = it => { const a = it.html.match(/<p[^>]*>(?!<img|<br>|<\\/)/g) || []; return a.filter(x => /center/.test(x)).length * 2 > a.length; };\n",
               "const MID = it => (it.html.match(/<p style=\"text-align:center\">(?!<img)/g) || []).length * 2 > (it.html.match(/<p[ >]/g) || []).length;\n"))
 CUT = ("const ask = () => new Promise(res => {\n", "  setTimeout(() => box.focus(), 50);\n});\n")  # ⑤ 붙여넣기 칸 — 처음 줄부터 끝 줄까지 뺌

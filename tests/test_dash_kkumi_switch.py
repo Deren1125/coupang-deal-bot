@@ -44,7 +44,7 @@ async def test_owner_turns_the_editor_path_on_and_off_from_safari(bot: DealBot, 
     kkumi.ack(bot.db, kkumi.ver(True))  # 주인이 기본(에디터 길) 판을 설치해 둔 상태
     assert not kkumi.is_new(bot.db)
     st, v1, _ = await get_json(bot, "/dashboard/api/autopub", session_headers(bot))
-    assert st == 200 and v1["version"] == autopub.version() == 21 and "appendComponentsCommand" in unquote(v1["code"])
+    assert st == 200 and v1["version"] == autopub.version() == 22 and "appendComponentsCommand" in unquote(v1["code"])
 
     # 다른 사이트에서 보낸 폼 · 이상한 값은 안 바뀜
     h, raw = _form({**s, "sec-fetch-site": "cross-site"}, "0")
@@ -65,4 +65,4 @@ async def test_owner_turns_the_editor_path_on_and_off_from_safari(bot: DealBot, 
     r = await bot.web.dispatch("POST", kkumi.SWITCH_PATH, h, raw)
     assert r[0] == 200 and "켜짐" in r[1] and bot.db.kv_get(kkumi.KV_API) == "1" and kkumi.api_on(bot.db) and not kkumi.is_new(bot.db)
     st, v2, _ = await get_json(bot, "/dashboard/api/autopub", session_headers(bot))
-    assert v2["code"] == v1["code"] and v2["version"] == 21
+    assert v2["code"] == v1["code"] and v2["version"] == 22

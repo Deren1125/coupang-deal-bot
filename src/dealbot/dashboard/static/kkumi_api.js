@@ -12,6 +12,8 @@
    돌려주는 값: 이 식 = 함수 f(조각) (v17 부터 늘 함수 — 전에는 에디터 객체가 없으면 null) → 넣었으면 true (꾸미기는 다음 조각으로) · 아니면 false (꾸미기 원래 붙여넣기 길).
    f.t(제목) → 빈 글에서 setDocumentTitle 로 제목을 넣고 모형·화면 모두 그 제목이면 true (하루치 한 번에가 제목 칸·본문 누름을 건너뜀).
    await f.i(사진 파일) → 커서를 본문 맨 끝에 두고 에디터 사진 넣기 명령에 넘겼으면 1 (v21 · 하루치 v18 부터 Promise · 0·2 는 아래) · f.f() → 에디터 커서를 제목 칸으로 (v21 — 제목 가운데용 · 됐으면 1 · 아니면 undefined).
+   하루치 v22 (12/27 11:3x — 주인 아이패드 v21 'TX:W2' · 에디터 오류 글 없음): 붙이기 명령 이름을 탭 없이 넣기 v3 처럼 에디터 명령 표 COMMAND.COMMON.APPEND_COMPONENTS 에서 (없으면 글자 그대로) ·
+     TX 까닭 뒤 진단 ;n=<표 이름 · 같으면 0>;x=<명령 관리자에 있나 1·0·?>;b=<에디터 판 · 없으면 -> (아래 dg).
    하루치 v20 (12/26 오후 — 주인 아이패드 v19 가 데런픽 글에서 '② 본문 … · 에디터 길 TX:W'): 진짜 SE ONE 2.21.0 모의 화면에서 appendComponents 로 글 부품을 이어 붙이면 앞 부품이 글일 때 그 부품에 합쳐져
      (문단만 늘고 id 그대로) 새 id 가 안 생김 · 빈 첫 칸에 붙는 첫 조각은 2.21.0 에서는 새 id 로 바뀌지만 진짜 빌드가 빈 칸 id 를 남기면 첫 조각부터 TX:W.
      → g 는 '새 id' 또는 조각 끝 줄(빈칸 빼고 20자)이 모형(mc)·화면(cnt)에 늘었으면 들어간 것 · 7초까지 (검수 뒤 10초) · 안 들어갔으면 글자 꾸밈을 뺀 같은 부품(pl — 문단 정렬은 남김)으로 한 번 더 →
@@ -35,7 +37,7 @@
      ② 제목을 넣었는데 화면(D)에 안 보이면(SC) 그 에디터는 이 문서 것이 아님 → 버리고 다시 찾지 않음 (X) — 그 글은 본문·사진도 예전 두 번 누름 길.
      ③ 모형이 빈 글이 아니면(TT·BD) 8초 기다리지 않고 바로 예전 길. */
 (() => {
-let E = null, IM = 0, Y = '', T = 0, X = 0, EV = '';
+let E = null, IM = 0, Y = '', T = 0, X = 0, EV = '', C, AP;
 // 에디터 찾기 (찾았으면 1 · 못 찾았으면 까닭을 Y 에) — 명령 표는 빌드에 따라 SE.launcher.COMMAND (2.21.0) 또는 SE.COMMAND (주인 12/22 진단)
 // 책갈피 주소에서 { } [ ] 는 세 글자라 되도록 안 씀 (IM 처음 값 0 — 0.이름 은 undefined · Object.keys(0) 은 빈 목록)
 const seek = () => {
@@ -43,35 +45,46 @@ const seek = () => {
   if (X) return;
   Y = 'SE';
   try {
-    for (const s of [W.SE, f.o ? 0 : window.SE]) for (const l of [s && s.launcher, s]) {
-      const es = l && l._editors, ks = Object.keys(es || 0), e = es && (es.blogpc001 || (ks[1] ? 0 : es[ks[0]]));
+    for (const s of [W.SE, f.o ? 0 : window.SE]) for (const l of [s?.launcher, s]) {
+      const es = l?._editors, ks = Object.keys(es ?? 0), e = es && (es.blogpc001 ?? (ks[1] ? 0 : es[ks[0]]));
       const m = e ? '' + ['execCommand', 'getDocumentData', 'setDocumentTitle', 'getDocumentTitle', 'isEmptyDocumentContent'].filter(k => !e[k]) : 'ED';
-      if (!m) return E = e, IM = (l.COMMAND || s.COMMAND || 0).IMAGE || 0, e.addEventListener?.((l.EVENT || 0).ERROR, q => EV = q), 1;
+      if (!m) return E = e, IM = (C = l.COMMAND ?? s.COMMAND ?? 0).IMAGE ?? 0, AP = C.COMMON?.APPEND_COMPONENTS ?? AL, e.addEventListener?.(l.EVENT?.ERROR, q => EV = q), 1;
       if (es) Y = 'FN:' + m + ks.length;
     }
   } catch (e) {}
 };
-const AP = 'appendComponentsCommand';
+// v22 (주인 12/27 11:3x 진짜 아이패드 v21 'TX:W2' — 10초 동안 아무것도 안 들어가고 에디터 오류 글도 없음): 붙이기 명령 이름을 12/22 탭 없이 넣기 v3 (진짜 아이패드에서 글이 들어감)처럼
+//   에디터 명령 표 COMMAND.COMMON.APPEND_COMPONENTS 값에서 읽음 (seek — 없으면 글자 그대로 AL) · SE ONE execCommand 는 모르는 이름이면 말없이 아무것도 안 함
+const AL = 'appendComponentsCommand';
+// v22: TX 까닭 뒤 진단 (책갈피 주소에서 안 늘어나는 ; =) — ;n= 명령 표 이름(AL 과 같으면 0) ;x= 에디터 명령 관리자에 그 이름이 있나 (1·0 · 못 봄 ?) ;b= 에디터 정적 파일 주소의 판 (못 찾으면 -)
+const dg = () => {
+  let x = '?';
+  try { x = E._papyrus.get('module.executerManager').get(AP) ? 1 : 0; } catch (e) {}
+  return ';n=' + (AP == AL ? 0 : AP) + ';x=' + x + ';b=' + (/r-static[^,]*?\/(\d[\d.]+)\//.exec(W.performance.getEntries().map(r => r.name))?.[1] ?? '-');
+};
 const FS = [11, 13, 15, 16, 19, 24, 28, 30, 34, 38];
 const FF = /nanum[a-z]+/;
 // 하루치 v20: 에디터가 부품 id 를 새로 매김 (진짜 SE ONE 2.21.0 — 보낸 id 는 모형에 안 남음) · 겹치지만 않으면 됨
 const id = () => 'SE-' + Math.random().toString(36).slice(2);
-const hex = c => { const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)(,\s*0(\.0*)?\))?/.exec(c || ''); return m ? (m[4] ? '' : '#' + m.slice(1, 4).map(x => (+x).toString(16).padStart(2, '0')).join('')) : /^#[0-9a-f]{3,6}$/i.test(c || '') ? c.toLowerCase() : ''; };
+// 맨 끝에 부품 하나 붙이기 (v22: 이름은 명령 표에서 — AP) · 글·인용구 부품 (문단 목록 v · 모양 l · 종류 t) · 글자 조각 (글 v · 꾸밈 s)
+const add = x => E.execCommand(AP, {data: {components: [x]}}), tc = (v, l = 'default', t = 'text') => ({id: id(), layout: l, value: v, '@ctype': t}),
+  tn = (v, s) => ({id: id(), value: v, style: s, '@ctype': 'textNode'});
+const hex = c => { const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)(,\s*0(\.0*)?\))?/.exec(c ?? ''); return m ? (m[4] ? '' : '#' + m.slice(1, 4).map(x => (+x).toString(16).padStart(2, '0')).join('')) : /^#[0-9a-f]{3,6}$/i.test(c ?? '') ? c.toLowerCase() : ''; };
 // 글자 하나의 꾸밈: 그 글자에서 문단(p)까지 감싼 칸을 거슬러 올라가며 가장 안쪽 값 (굵게·기울임·밑줄·취소선은 어느 칸이든 켜져 있으면)
 const st = (n, p) => {
   const o = {'@ctype': 'nodeStyle'};
   for (let e = n.parentElement; e; e = e == p ? null : e.parentElement) {
-    const s = e.style || {}, t = e.tagName;
+    let s = e.style ?? {}, t = e.tagName, h;
     if (/^(B|STRONG)$/.test(t) || /bold|[6-9]00/.test(s.fontWeight)) o.bold = true;
     if (/^(I|EM)$/.test(t)) o.italic = true;
     if (t == 'U') o.underline = true;
     if (/^(S|DEL|STRIKE)$/.test(t)) o.strikethrough = true;
     const px = parseFloat(s.fontSize);
     if (!o.fontSizeCode && px) o.fontSizeCode = 'fs' + FS.reduce((a, b) => Math.abs(b - px) < Math.abs(a - px) ? b : a);
-    const f = FF.exec(s.fontFamily + ' ' + (G(e, 'class') || ''));
+    const f = FF.exec(s.fontFamily + ' ' + (G(e, 'class') ?? ''));
     if (!o.fontFamily && f) o.fontFamily = f[0];
-    if (!o.fontColor && hex(s.color)) o.fontColor = hex(s.color);
-    if (!o.backgroundColor && hex(s.backgroundColor)) o.backgroundColor = hex(s.backgroundColor);
+    if (!o.fontColor && (h = hex(s.color))) o.fontColor = h;
+    if (!o.backgroundColor && (h = hex(s.backgroundColor))) o.backgroundColor = h;
   }
   return o;
 };
@@ -79,13 +92,13 @@ const st = (n, p) => {
 const par = (p, mid) => {
   const ns = [], w = p.ownerDocument.createTreeWalker(p, 4), ps = {'@ctype': 'paragraphStyle'};
   while (w.nextNode()) {
-    const v = w.currentNode.data.replace(/[\u2061-\u2064\u200b\ufeff]/g, '').replace(/\u00a0/g, ' '), s = st(w.currentNode, p), l = ns[ns.length - 1];
+    const v = w.currentNode.data.replace(/[\u2061-\u2064\u200b\ufeff]/g, '').replace(/\u00a0/g, ' '), s = st(w.currentNode, p), l = ns.at(-1);
     if (!v) continue;
     if (l && JSON.stringify(l.style) == JSON.stringify(s)) l.value += v;
-    else ns.push({id: id(), value: v, style: s, '@ctype': 'textNode'});
+    else ns.push(tn(v, s));
   }
-  if (!ns.length) ns.push({id: id(), value: '', style: {'@ctype': 'nodeStyle'}, '@ctype': 'textNode'});
-  const a = (p.style && p.style.textAlign || G(p, 'align') || '').toLowerCase();
+  if (!ns.length) ns.push(tn('', {'@ctype': 'nodeStyle'}));
+  const a = (p.style?.textAlign || G(p, 'align') || '').toLowerCase();
   if (a == 'center' || !a && mid) ps.align = 'center';
   return {id: id(), nodes: ns, style: ps, '@ctype': 'paragraph'};
 };
@@ -105,10 +118,10 @@ const pl = c => JSON.parse(JSON.stringify(c, (k, v) => k == 'style' && !v.align 
 const end = () => {
   try {
     for (let n = 0; n < 2; n++) {
-      const a = cs(), l = a[a.length - 1], s = E.getSelection().focus, v = l['@ctype'] == 'text' && l.value, p = v && v[v.length - 1], x = p && p.nodes[p.nodes.length - 1];
+      const a = cs(), l = a.at(-1), s = E.getSelection().focus, v = l['@ctype'] == 'text' && l.value, p = v && v.at(-1), x = p && p.nodes.at(-1);
       if (v && v.every(q => q.nodes.every(y => !y.value))) { E.focusComponentById(l.id); return a.length > 1 && E.getSelection().focus.compId == l.id; }
       if (x && s.nodeId == x.id && s.offset == x.value.length) return true;
-      if (!n) E.execCommand(AP, {data: {components: [{id: id(), layout: 'default', value: [par(kids('<p></p>')[0])], '@ctype': 'text'}]}});
+      if (!n) add(tc([par(kids('<p>')[0])]));
     }
   } catch (e) {}
   return false;
@@ -126,9 +139,9 @@ const g = async p => {
   if (p.k == 'text') {
     const ch = kids(p.html);
     const b = ch.find(e => !/^(P|H[1-6]|DIV)$/.test(e.tagName) || e.querySelector('img,table,iframe,video'));
-    if (!ch.length || b) return Y = 'TX:' + (b && b.tagName), false;
-    c = {id: id(), layout: 'default', value: ch.map(e => par(e, p.align == 'center')), '@ctype': 'text'};
-  } else if (p.k == 'quote') c = {id: id(), layout: p.h ? 'default' : 'quotation_postit', value: kids(p.html).map(e => par(e)), '@ctype': 'quotation'};
+    if (!ch.length || b) return Y = 'TX:' + b?.tagName, false;
+    c = tc(ch.map(e => par(e, p.align == 'center')));
+  } else if (p.k == 'quote') c = tc(kids(p.html).map(e => par(e)), p.h ? 'default' : 'quotation_postit', 'quotation');
   else if (p.k == 'rule') c = {id: id(), layout: p.L ? 'line1' : 'default', align: 'center', '@ctype': 'horizontalLine'};
 // 링크 카드는 꾸미기 원래 길(툴바) — 그 전에 에디터 커서를 맨 끝으로 (v21 · 사진은 꾸미기 pic 이 f.i 로)
   else return p.k == 'card' && end(), false;
@@ -139,13 +152,13 @@ const g = async p => {
 // 한 벌에 든 그 줄 수 (조각 안에 같은 끝 줄이 또 있으면 한 벌로도 2번 늚 — 두 벌로 잘못 보지 않게)
     k = pr ? cn(p.lines + '', pr) : 1;
   let y;
-  const ap = async x => { let e = 'W'; try { E.execCommand(AP, {data: {components: [x]}}); } catch (r) { e = r; } return await wait(has, e == 'W' ? 1e4 : 9) || (y = y || 'TX:' + e + cs().length + (EV.message || EV), !1); };
+  const ap = async x => { let e = 'W'; try { add(x); } catch (r) { e = r; } return await wait(has, e == 'W' ? 1e4 : 9) || (y ??= 'TX:' + e + cs().length + dg() + (EV.message ?? EV), !1); };
 // 들어왔나 (두 벌 셈은 화면(cnt)만 — 12/26 밤 검수: 모형 JSON 셈은 꾸밈 자리에서 어긋날 수 있음 · 두 벌이면 멈춤 — 늦게 들어온 첫 부품 + 꾸밈 뺀 부품 · 또는 + 붙여넣기 · 발행 안 함) — 꾸밈 뺀 다시 넣기 뒤 · f 의 ② 본문 누름 뒤 (L)
   L = () => d(1) > k && R.bad.push('같은 글 두 번 들어감') || has();
 // 10초 안에 안 들어갔으면 (v20 검수: 7 → 10초 — 늦은 것과 안 받은 것은 구별이 안 됨 · 늦은 첫 부품 위에 또 넣지 않게 · 던졌으면 한 번만 다시 봄)
 //   글자 꾸밈을 뺀 같은 글(문단 정렬만 남김 — pl)로 한 번 더 · 들어가면 메모 'TX:…>P' · 2초 뒤 두 벌인지 봄 (첫 부품이 그 사이 늦게 들어왔으면 멈춤)
   if (!await ap(c) && (!c.value || (end(), !await ap(pl(c))))) return Y = y, Q = pr, false;
-  y && (await S(2e3), L(), R.notes.includes(y = '에디터 길 ' + y + '>P') || R.notes.push(y));
+  y && (await S(2e3), L(), R.notes.includes(y = '에디터 길 ' + y + '>P') ? 0 : R.notes.push(y));
   const ok = await wait(() => p.k == 'quote' ? newOf(quotes, q0) : p.k == 'rule' ? newOf(lines, l0) : !pr || cnt(pr) > n0, 4000);
   if (p.k == 'quote') R.quotes[1]++, ok && R.quotes[0]++;
   if (p.k == 'rule') R.lines[1]++, ok && R.lines[0]++;
@@ -160,7 +173,7 @@ const g = async p => {
 //   → (글·포스트잇 조각) 붙여넣기 전에 사진과 같은 ② 본문 한 번 누름(bd — 그 글에서 한 번 · 누른 뒤 커서를 본문 끝으로 end) · 까닭은 메모 '에디터 길 TX:…' (안 누르면 붙이지 않고 '글 안 들어감: TX:…' — 그 글은 멈춤)
 //   (두 번 누름 길·꾸미기 책갈피는 T 가 없어 그대로)
 // v20 검수: 누름을 기다리는 사이(10분까지) 에디터 길 부품이 늦게 들어왔으면(L) 붙여넣지 않음 (두 벌이면 멈춤 — g 의 L)
-const f = async p => { const ok = await g(p); if (!ok && p.h) p.h = 0, R.want = want(ps); return ok || /xt|qu/.test(p.k) && T && (H || R.notes.push('에디터 길 ' + Y), await bd() ? L && L() : R.bad.push('글 안 들어감: ' + Y)); };
+const f = async p => { const ok = await g(p); if (!ok && p.h) p.h = 0, R.want = want(ps); return ok || /xt|qu/.test(p.k) && T && (H ? 0 : R.notes.push('에디터 길 ' + Y), await bd() ? L && L() : R.bad.push('글 안 들어감: ' + Y)); };
 // 제목: 빈 글(모형 제목·본문 모두 빈)에서만 · 넣은 뒤 모형·화면 모두 그 제목일 때만 true
 // (v21~v17 은 사진 넣기 명령·INSERT_IMAGES_TYPE 이 없는 에디터면 false 였음 — v18 부터 안 봄: 사진은 f.i 가 장마다 길을 고름)
 // v17: 에디터가 늦게 생기면 8초까지 기다림 · 못 탄 까닭은 Y (f.y) · 빈 글이 아니면 바로 false · 화면에 안 보이면 그 에디터를 버림 (E = null · X)
@@ -195,7 +208,7 @@ f.f = () => { try { return E.focusTitle(), 1; } catch (e) {} };
 // 돌려주는 값: 1 (true) 넘김 · 0 못 넘김 → 꾸미기 원래 길(파일 붙여넣기) · 2 붙여넣지도 않음 ('사진 안 들어감' — 커서를 본문 끝에 못 뒀고 누름 없는 길 · 본문 누름을 안 함)
 let P, H;
 // 붙여넣기 전 본문 누름 (누름 없는 길만 · 그 글에서 한 번 — H 1 누름 · 2 안 누름) → 붙여도 되면 1 (커서를 본문 끝으로)
-const bd = async () => (H = H || (!f.h || await f.h() ? 1 : 2)) < 2 && (end(), 1);
+const bd = async () => (H ??= !f.h || await f.h() ? 1 : 2) < 2 && (end(), 1);
 f.i = async file => {
   const e = seek() && end(), data = [{file}], n = nImg();
   if (!e && !T) return !1;
@@ -204,7 +217,7 @@ f.i = async file => {
     let b = 0;
     try { Promise.resolve(E.execCommand(IM[k], k[13] ? {data} : {type: 'file', data})).catch(e => b = e); } catch (e) { b = e; }
     if (P ? !b : (await wait(() => b || nImg() > n, 1e4), nImg() > n && R.notes.push('에디터 길 ' + (P = k).slice(7)))) return !0;
-    Y += ' ' + (k[13] || 'I') + ':' + (b && b.message || '' + b).slice(0, 24);
+    Y += ' ' + (k[13] || 'I') + ':' + (b?.message || '' + b).slice(0, 24);
   }
   if (!+P) R.notes.push('에디터 길 ' + Y), P = 1;
   return await bd() ? nImg() > n : 2;

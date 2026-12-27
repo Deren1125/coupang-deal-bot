@@ -49,10 +49,10 @@ def test_v21_plain_retry_has_no_style_keys_except_centred_paragraph_align() -> N
 def test_v21_sources() -> None:
     assert "align: 'center', '@ctype': 'horizontalLine'" in API_SRC  # 에디터 길 선 부품 가운데
     assert "(end(), !await ap(pl(c)))" in API_SRC  # 다시 넣기 전 커서를 본문 끝으로
-    assert "'TX:' + e + cs().length + (EV.message || EV)" in API_SRC and "(l.EVENT || 0).ERROR, q => EV = q" in API_SRC
+    assert "'TX:' + e + cs().length + dg() + (EV.message ?? EV)" in API_SRC and "l.EVENT?.ERROR, q => EV = q" in API_SRC  # v22: 진단 dg 가 부품 수 뒤에
     on, off = autopub.runner(True), autopub.runner(False)
     assert "button[data-value='line1']" in on and "button[data-value='line1']" not in off  # 누름 길 긴 선은 에디터 길 판에만 (끈 판은 v19 그대로)
-    assert "const V = 21;" in on and "const V = 19;" in off
+    assert "const V = 22;" in on and "const V = 19;" in off
 
 
 # 가짜 에디터: 글 부품을 받지 않고 ERROR 이벤트만 냄 (진짜 SE ONE execCommand 처럼 오류를 삼킴) · 받은 글 부품 몸을 모두 적음
@@ -95,8 +95,8 @@ def test_v21_swallowed_editor_error_goes_into_the_tx_note_with_component_count_a
     got = _run(editor, _with_line(ta._posts(ta._tomorrow())[:1]))
     assert got["dialogs"] == [] and [(d["id"], d["r"]) for d in got["done"]] == [("pub:issue:11", "hold"), ("pub:issue:11", "ok")], (got["done"], got["bars"][-4:])
     eg = autopub.EG_RE.findall(got["done"][-1]["n"] or "")
-    assert any(re.fullmatch(r"TX:W\d+boom", x) for x in eg), eg
-    assert any(re.search(r"② 본문 맨 아래 빈 곳을 한 번 눌러 주세요 — 그 뒤 손대지 마세요 · 에디터 길 TX:W\d+boom$", x) for x in got["bars"]), got["bars"][-4:]
+    assert any(re.fullmatch(r"TX:W\d+;n=0;x=[01?];b=[-\d.]+boom", x) for x in eg), eg
+    assert any(re.search(r"② 본문 맨 아래 빈 곳을 한 번 눌러 주세요 — 그 뒤 손대지 마세요 · 에디터 길 TX:W\d+;n=0;x=[01?];b=[-\d.]+boom$", x) for x in got["bars"]), got["bars"][-4:]
     c = got["calls"][0]
     tx = [x for x in c["pls"] if "첫 글 첫 문단." in x]
     assert len(tx) == 2 and '"style"' in tx[0] and '"style"' not in tx[1], tx  # 첫 넣기는 꾸밈 그대로 · 다시 넣기는 맨 모양
