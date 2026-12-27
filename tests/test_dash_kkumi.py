@@ -144,12 +144,14 @@ const selectComp = c => { selected = c; document.querySelectorAll('.fbar').forEa
   const st = document.createElement('button'); st.className = 'zz-st'; st.textContent = '—';
   const tr = document.createElement('button'); tr.className = 'zz-tr'; tr.textContent = '🗑'; tr.onclick = () => { if (selected) { selected.remove(); selected = null; } bar.remove(); };
   bar.append(al, st, tr); c.before(bar); };
-document.querySelector("[data-name='horizontal-line-select']").onclick = () => menu('ld', {'data-value': 'default', 'data-name': 'horizontal-default'}, '기본', () => {
-  const c = comp('se-horizontalLine se-l-default', '<div class="se-section se-section-align-' + align + '"><hr></div>');
+// 하루치 v21: 진짜 SE ONE 툴바처럼 가로선 메뉴에 '구분선 2'(긴 선 line1 — data-value 'line1' · class se-horizontalLine-line1-toolbar-button)도
+const hline = l => () => {
+  const c = comp('se-horizontalLine se-l-' + l, '<div class="se-section se-section-align-' + align + '"><hr></div>');
   if (inPostit) { inPostit.after(c); inPostit = null; } else add(c);
   selectComp(c);
-  
-});
+};
+document.querySelector("[data-name='horizontal-line-select']").onclick = () => { menu('ld', {'data-value': 'default', 'data-name': 'horizontal-default'}, '기본', hline('default'));
+  menu('l1', {'data-value': 'line1', 'data-name': 'line1', class: 'se-toolbar-option-horizontalLine-line1-button se-horizontalLine-line1-toolbar-button'}, '긴 선', hline('line1')); };
 document.addEventListener('click', e => { if (e.target.getAttribute && e.target.getAttribute('data-name') === 'align') menu('ac', {'data-value': 'center'}, '가운데', () => { if (selected) selected.querySelector('.se-section').classList.add('se-section-align-center'); }); }, true);
 document.querySelector("[data-name='quotation-select']").onclick = () => menu('qp', {'data-value': 'quotation_postit'}, '포스트잇', () => {
   const c = add(comp('se-quotation se-l-quotation_postit', '<div class="qbox"></div>')); inPostit = c;

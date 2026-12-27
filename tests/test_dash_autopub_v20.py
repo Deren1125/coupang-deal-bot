@@ -136,7 +136,7 @@ def test_v20_component_landing_while_waiting_for_the_body_tap_is_not_pasted_agai
     누른 뒤 들어왔는지 다시 보고 붙여넣지 않음 (글 한 번씩) · 발행."""
     got = _run("lateonly", ta._posts(ta._tomorrow())[:1], tapwait=8000)
     a, c, eg = _check(got, taps=1)
-    assert c["slow"] == 1 and c["rej"] == 1 and "TX:W" in eg, (c, eg)
+    assert c["slow"] == 1 and c["rej"] == 1 and any(re.fullmatch(r"TX:W\d+", x) for x in eg), (c, eg)
     assert _text_of(c["model"]).count("첫 글 첫 문단.") == 1, c["model"]  # 모형(에디터 길)에 한 번 · 붙여넣지 않음 (화면 한 번은 _check)
 
 
@@ -146,10 +146,10 @@ def test_v20_style_rejecting_editor_takes_the_same_text_without_character_styles
     들어감 · 메모 '에디터 길 TX:W>P' · 누름 없음 · 가운데 글이라 제목도 가운데 (MID — v19 는 text-align:center;font-size:15px 를 가운데로 못 셈)."""
     got = _run("style", _centred(ta._posts(ta._tomorrow())[:1]))
     a, c, eg = _check(got)
-    assert "TX:W>P" in eg and "TX:W" not in eg, eg
+    assert any(re.fullmatch(r"TX:W\d+>P", x) for x in eg) and not any(re.fullmatch(r"TX:W\d+", x) for x in eg), eg
     assert c["rej"] >= 2, c["rej"]
     texts = [c_ for c_ in c["model"] if c_["@ctype"] == "text" and any(n["value"] for p in c_["value"] for n in p["nodes"])]
-    assert texts and all(p["style"].get("align") == "center" and all(set(n["style"]) == {"@ctype"} for n in p["nodes"])
+    assert texts and all(p["style"].get("align") == "center" and all("style" not in n for n in p["nodes"])
                          for c_ in texts for p in c_["value"] if any(n["value"] for n in p["nodes"])), texts
     assert not any("제목 가운데" in x for x in got["bars"]) and "제목 가운데 아님" not in (got["done"][-1]["n"] or ""), (got["bars"][-3:], got["done"][-1])
 
@@ -160,8 +160,8 @@ def test_v20_align_rejecting_editor_on_a_centred_post_still_falls_back_to_one_bo
     (왼쪽 글이면 정렬이 없어 그대로 들어감 — 위 merge·slow 시험)"""
     got = _run("align", _centred(ta._posts(ta._tomorrow())[:1]))
     a, c, eg = _check(got, taps=1)
-    assert "TX:W" in eg and not any(x.endswith(">P") for x in eg), eg
-    assert any(x.endswith("② 본문 맨 아래 빈 곳을 한 번 눌러 주세요 — 그 뒤 손대지 마세요 · 에디터 길 TX:W") for x in got["bars"]), got["bars"][-4:]
+    assert any(re.fullmatch(r"TX:W\d+", x) for x in eg) and not any(x.endswith(">P") for x in eg), eg
+    assert any(re.search(r"② 본문 맨 아래 빈 곳을 한 번 눌러 주세요 — 그 뒤 손대지 마세요 · 에디터 길 TX:W\d+$", x) for x in got["bars"]), got["bars"][-4:]
     # 12/26 밤 검수: 첫 글 조각이 끝내 안 들어가 누름으로 갔으면 남은 글 조각은 에디터 길로 다시 기다리지 않음 (글 조각마다 10초+10초 — 바로 붙여넣기)
     assert c["rej"] == 2, c["rej"]
 
@@ -235,7 +235,7 @@ def test_off_switch_two_tap_build_is_byte_identical_to_the_155cecb_build_and_def
     assert all(autopub.SRC.read_text(encoding="utf-8").count(o) == 1 for o, _ in autopub.OFF_SHELL)
     assert hashlib.sha256(autopub._code(False).encode()).hexdigest() == DEFAULT_SHA
     off, on = autopub.runner(False), autopub.runner(True)
-    assert "const V = 20;" in on and "const V = 19;" in off
+    assert "const V = 21;" in on and "const V = 19;" in off
     assert '/<p style="text-align:center">(?!<img)/g' in off and '/<p style="text-align:center">(?!<img)/g' not in on and "/center/.test(x)" in on
     url = "https://dash-abcdefghij.example-domain.co.kr"
     db = k20.KV({autopub.KV_SECRET: "ab" * 32, "kkumi_api": "0"})
@@ -244,5 +244,5 @@ def test_off_switch_two_tap_build_is_byte_identical_to_the_155cecb_build_and_def
     assert "appendComponentsCommand" not in unquote(v0["code"])
     del db.v["kkumi_api"]
     v = autopub.view(db, url)
-    assert v["version"] == 20 and v["code"] == autopub.bookmarklet(url + autopub.PATH, autopub.key(db), True)
+    assert v["version"] == 21 and v["code"] == autopub.bookmarklet(url + autopub.PATH, autopub.key(db), True)
     assert "appendComponentsCommand" in unquote(v["code"]) and v["len"] <= autopub.LEN_MAX - 150, v["len"]

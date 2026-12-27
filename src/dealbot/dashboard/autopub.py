@@ -167,10 +167,14 @@ API_PATCHES: tuple[tuple[str, str], ...] = (
     ("if (w) R.bad.push('카테고리 ' + w); else R.catOk = 1; }\n", "if (w) R.bad.push('카테고리 ' + w); }\n"),
     # v20 검수 (12/26): 끝 알림 글 모음(위 CUTS 로 뺀 alert 의 out)도 뺌 — 에디터 길 두 벌 점검 자리
     ("const out = [];\nconst nm = (a, label) =>", "const nm = (a, label) =>"),
+    # v21 (주인 12/27 09:1x '선은 왜 가운데 정렬 안 되어 있어'): 누름 길(툴바) 선도 긴 선(line1 — 진짜 SE ONE 툴바 data-value 'line1') · 짧은 220px 왼쪽 선(default) 대신 ·
+    #   메뉴 밖 아무 'default' 단추를 잡던 넓은 선택자 셋은 뺌 (line1 이 없을 때만 가로선 메뉴 안 default)
+    ("const LINE_DEFAULT = [\"button[data-value='default'][data-name*='horizontal']\", \"[class*='horizontal'] button[data-value='default']\", \"button[data-value='horizontal-line-default']\", \"button[class*='horizontal-line-default']\", \"button[data-value='default']\"];\n",
+     "const LINE_DEFAULT = [\"button[data-value='line1']\", \"button[class*='horizontalLine-line1']\", \"button[data-value='default'][data-name*='horizontal']\", \"[class*='horizontal'] button[data-value='default']\"];\n"),
 )
 # 기본 판(에디터 속 길 꺼짐)의 진행기 껍데기는 v19 그대로: 판 번호 19 · 가운데 글 알아보기(MID)는 옛 식 (v20 MID 넓힘은 에디터 속 길 판에만 — 12/26 밤)
 OFF_V = 19
-OFF_SHELL = (("const V = 20;\n", f"const V = {OFF_V};\n"),  # 진행기 판(V)이 바뀌면 여기 20 도 (기본 판을 새로 낼 때는 OFF_V 도)
+OFF_SHELL = (("const V = 21;\n", f"const V = {OFF_V};\n"),  # 진행기 판(V)이 바뀌면 여기 21 도 (기본 판을 새로 낼 때는 OFF_V 도)
              ("const MID = it => { const a = it.html.match(/<p[^>]*>(?!<img|<br>|<\\/)/g) || []; return a.filter(x => /center/.test(x)).length * 2 > a.length; };\n",
               "const MID = it => (it.html.match(/<p style=\"text-align:center\">(?!<img)/g) || []).length * 2 > (it.html.match(/<p[ >]/g) || []).length;\n"))
 CUT = ("const ask = () => new Promise(res => {\n", "  setTimeout(() => box.focus(), 50);\n});\n")  # ⑤ 붙여넣기 칸 — 처음 줄부터 끝 줄까지 뺌

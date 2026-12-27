@@ -35,7 +35,7 @@
      ② 제목을 넣었는데 화면(D)에 안 보이면(SC) 그 에디터는 이 문서 것이 아님 → 버리고 다시 찾지 않음 (X) — 그 글은 본문·사진도 예전 두 번 누름 길.
      ③ 모형이 빈 글이 아니면(TT·BD) 8초 기다리지 않고 바로 예전 길. */
 (() => {
-let E = null, IM = 0, Y = '', T = 0, X = 0;
+let E = null, IM = 0, Y = '', T = 0, X = 0, EV = '';
 // 에디터 찾기 (찾았으면 1 · 못 찾았으면 까닭을 Y 에) — 명령 표는 빌드에 따라 SE.launcher.COMMAND (2.21.0) 또는 SE.COMMAND (주인 12/22 진단)
 // 책갈피 주소에서 { } [ ] 는 세 글자라 되도록 안 씀 (IM 처음 값 0 — 0.이름 은 undefined · Object.keys(0) 은 빈 목록)
 const seek = () => {
@@ -46,14 +46,14 @@ const seek = () => {
     for (const s of [W.SE, f.o ? 0 : window.SE]) for (const l of [s && s.launcher, s]) {
       const es = l && l._editors, ks = Object.keys(es || 0), e = es && (es.blogpc001 || (ks[1] ? 0 : es[ks[0]]));
       const m = e ? '' + ['execCommand', 'getDocumentData', 'setDocumentTitle', 'getDocumentTitle', 'isEmptyDocumentContent'].filter(k => !e[k]) : 'ED';
-      if (!m) return E = e, IM = (l.COMMAND || s.COMMAND || 0).IMAGE || 0, 1;
+      if (!m) return E = e, IM = (l.COMMAND || s.COMMAND || 0).IMAGE || 0, e.addEventListener?.((l.EVENT || 0).ERROR, q => EV = q), 1;
       if (es) Y = 'FN:' + m + ks.length;
     }
   } catch (e) {}
 };
 const AP = 'appendComponentsCommand';
 const FS = [11, 13, 15, 16, 19, 24, 28, 30, 34, 38];
-const FF = /nanum(gothic|myeongjo|barungothic|square|maruburi|uriddalsongeulssi|dasisijaghae|bareunhipi)/;
+const FF = /nanum[a-z]+/;
 // 하루치 v20: 에디터가 부품 id 를 새로 매김 (진짜 SE ONE 2.21.0 — 보낸 id 는 모형에 안 남음) · 겹치지만 않으면 됨
 const id = () => 'SE-' + Math.random().toString(36).slice(2);
 const hex = c => { const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)(,\s*0(\.0*)?\))?/.exec(c || ''); return m ? (m[4] ? '' : '#' + m.slice(1, 4).map(x => (+x).toString(16).padStart(2, '0')).join('')) : /^#[0-9a-f]{3,6}$/i.test(c || '') ? c.toLowerCase() : ''; };
@@ -95,7 +95,8 @@ const cs = () => E.getDocumentData().document.components;
 // 글 t 안에 s 가 몇 번 (빈칸 빼고 — 모형 세기 mc · 화면 세기 cnt · 한 벌 줄 수 k 가 같이 씀)
 const cn = (t, s) => tz(t).split(tz(s)).length - 1, mc = s => cn(JSON.stringify(cs()), s);
 // (JSON 으로: 글자 조각 꾸밈은 늘 '@ctype' 이 첫 열쇠 — st · 글 속 따옴표는 \" 라 안 걸림)
-const pl = c => JSON.parse(JSON.stringify(c).replace(/"nodeStyle"[^}]*/g, '"nodeStyle"'));
+// v21: 맨 모양 (style 열쇠를 다 뺌 — 12/22 탭 없이 넣기 v3 가 진짜 아이패드에서 넣은 꼴) · 가운데 문단의 정렬만 남김 (빼면 가운데 점검에 걸려 멈춤)
+const pl = c => JSON.parse(JSON.stringify(c, (k, v) => k == 'style' && !v.align ? void 0 : v));
 // v21 (주인 12/24 '전부 자동'): 에디터 커서를 본문 맨 끝으로 (사진·링크 카드는 커서 자리에 들어감) — 진짜 SE ONE 2.21.0 모의 화면에서 확인한 것만:
 //   맨 끝 부품이 빈 글(빈 본문 · 사진 뒤)이면 focusComponentById (부품 '처음'에 커서 — 빈 글이면 곧 맨 끝) ·
 //   맨 끝이 글이고 커서가 이미 그 글 끝이면(appendComponents 바로 뒤) 그대로 ·
@@ -128,7 +129,7 @@ const g = async p => {
     if (!ch.length || b) return Y = 'TX:' + (b && b.tagName), false;
     c = {id: id(), layout: 'default', value: ch.map(e => par(e, p.align == 'center')), '@ctype': 'text'};
   } else if (p.k == 'quote') c = {id: id(), layout: p.h ? 'default' : 'quotation_postit', value: kids(p.html).map(e => par(e)), '@ctype': 'quotation'};
-  else if (p.k == 'rule') c = {id: id(), layout: p.L ? 'line1' : 'default', '@ctype': 'horizontalLine'};
+  else if (p.k == 'rule') c = {id: id(), layout: p.L ? 'line1' : 'default', align: 'center', '@ctype': 'horizontalLine'};
 // 링크 카드는 꾸미기 원래 길(툴바) — 그 전에 에디터 커서를 맨 끝으로 (v21 · 사진은 꾸미기 pic 이 f.i 로)
   else return p.k == 'card' && end(), false;
   const q0 = quotes(), l0 = lines(), pr = p.k == 'text' ? p.lines.filter(tz).pop()?.slice(0, 20) : '', n0 = pr && cnt(pr), m0 = pr && mc(pr), i0 = new Set(cs().map(x => x.id));
@@ -138,12 +139,12 @@ const g = async p => {
 // 한 벌에 든 그 줄 수 (조각 안에 같은 끝 줄이 또 있으면 한 벌로도 2번 늚 — 두 벌로 잘못 보지 않게)
     k = pr ? cn(p.lines + '', pr) : 1;
   let y;
-  const ap = async x => { let e = 'W'; try { E.execCommand(AP, {data: {components: [x]}}); } catch (r) { e = r; } return await wait(has, e == 'W' ? 1e4 : 9) || (y = y || 'TX:' + e, !1); };
+  const ap = async x => { let e = 'W'; try { E.execCommand(AP, {data: {components: [x]}}); } catch (r) { e = r; } return await wait(has, e == 'W' ? 1e4 : 9) || (y = y || 'TX:' + e + cs().length + (EV.message || EV), !1); };
 // 들어왔나 (두 벌 셈은 화면(cnt)만 — 12/26 밤 검수: 모형 JSON 셈은 꾸밈 자리에서 어긋날 수 있음 · 두 벌이면 멈춤 — 늦게 들어온 첫 부품 + 꾸밈 뺀 부품 · 또는 + 붙여넣기 · 발행 안 함) — 꾸밈 뺀 다시 넣기 뒤 · f 의 ② 본문 누름 뒤 (L)
   L = () => d(1) > k && R.bad.push('같은 글 두 번 들어감') || has();
 // 10초 안에 안 들어갔으면 (v20 검수: 7 → 10초 — 늦은 것과 안 받은 것은 구별이 안 됨 · 늦은 첫 부품 위에 또 넣지 않게 · 던졌으면 한 번만 다시 봄)
 //   글자 꾸밈을 뺀 같은 글(문단 정렬만 남김 — pl)로 한 번 더 · 들어가면 메모 'TX:…>P' · 2초 뒤 두 벌인지 봄 (첫 부품이 그 사이 늦게 들어왔으면 멈춤)
-  if (!await ap(c) && (!c.value || !await ap(pl(c)))) return Y = y, Q = pr, false;
+  if (!await ap(c) && (!c.value || (end(), !await ap(pl(c))))) return Y = y, Q = pr, false;
   y && (await S(2e3), L(), R.notes.includes(y = '에디터 길 ' + y + '>P') || R.notes.push(y));
   const ok = await wait(() => p.k == 'quote' ? newOf(quotes, q0) : p.k == 'rule' ? newOf(lines, l0) : !pr || cnt(pr) > n0, 4000);
   if (p.k == 'quote') R.quotes[1]++, ok && R.quotes[0]++;

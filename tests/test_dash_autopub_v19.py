@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 from urllib.parse import unquote
@@ -69,9 +70,10 @@ def test_v19_text_piece_refused_after_title_goes_to_the_body_after_one_body_tap(
     assert lost == 0, (lost, calls)  # 제목 칸·누른 적 없는 화면에 붙인 것 없음
     assert calls.count("appendComponentsCommand") >= aps and "setDocumentData" not in calls, calls
     asked = [x for x in got["bars"] if "눌러 주세요" in x]
-    assert got.get("hands", 0) == 1 and len(asked) == 1 and asked[0].endswith("② 본문 맨 아래 빈 곳을 한 번 눌러 주세요 — 그 뒤 손대지 마세요 · 에디터 길 " + why), asked
-    assert why in autopub.EG_RE.findall(got["done"][-1]["n"] or ""), got["done"][-1]
-    assert got["bars"][-1].endswith(f" · v{autopub.version()}") and "에디터 길 1편 ok," + why in got["bars"][-1], got["bars"][-1]
+    wr = re.escape(why) + r"\d+"  # v21: TX 까닭 끝에 그때 모형 부품 수 (+ 에디터 ERROR 이벤트 글 — 가짜 에디터는 안 냄)
+    assert got.get("hands", 0) == 1 and len(asked) == 1 and re.search("② 본문 맨 아래 빈 곳을 한 번 눌러 주세요 — 그 뒤 손대지 마세요 · 에디터 길 " + wr + "$", asked[0]), asked
+    assert any(re.fullmatch(wr, x) for x in autopub.EG_RE.findall(got["done"][-1]["n"] or "")), got["done"][-1]
+    assert got["bars"][-1].endswith(f" · v{autopub.version()}") and re.search("에디터 길 1편 ok," + wr, got["bars"][-1]), got["bars"][-1]
 
 
 @needs_node
@@ -83,7 +85,7 @@ def test_v20_text_piece_silently_dropped_once_lands_on_the_plain_retry_without_a
     assert a["title"] == "첫 글 제목이에요" and a["text"].count("첫 글 첫 문단.") == 1 and "첫 글 끝 문단." in a["text"] and a["imgs"] == 1, a
     calls, lost = got["calls"][0]
     assert lost == 0 and got.get("hands", 0) == 0 and not any("눌러 주세요" in x for x in got["bars"]), (lost, got["bars"][-4:])
-    assert "TX:W>P" in autopub.EG_RE.findall(got["done"][-1]["n"] or ""), got["done"][-1]
+    assert any(re.fullmatch(r"TX:W\d+>P", x) for x in autopub.EG_RE.findall(got["done"][-1]["n"] or "")), got["done"][-1]
 
 
 @needs_node
@@ -115,7 +117,7 @@ def test_v19_body_tap_not_given_means_no_paste_and_the_post_stops_with_the_code(
     assert out.returncode == 0, out.stderr
     got = json.loads(out.stdout)
     assert got["pub"] == [] and not any(d["r"] in ("hold", "ok") for d in got["done"]), (got["done"], got["bars"][-4:])
-    assert any(x.endswith("② 본문 맨 아래 빈 곳을 한 번 눌러 주세요 — 그 뒤 손대지 마세요 · 에디터 길 TX:Error: tx") for x in got["bars"]), got["bars"][-4:]
+    assert any(re.search(r"② 본문 맨 아래 빈 곳을 한 번 눌러 주세요 — 그 뒤 손대지 마세요 · 에디터 길 TX:Error: tx\d+$", x) for x in got["bars"]), got["bars"][-4:]
     assert not any("제목 칸에 들어감" in x for x in got["bars"]), got["bars"][-4:]
 
 
