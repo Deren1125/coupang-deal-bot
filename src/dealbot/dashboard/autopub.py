@@ -36,6 +36,9 @@ kv: "autopub:day:<날 KST>" = {tried: {줄 id: r}, stops: {줄 id: 수}, last: {
     "autopub:plan" = {블로그: {slots: {줄 id: 시각}, used: [발행을 눌러 본 글의 시각]}} ·
     "autopub:cool" = {블로그: {until, at, why}} (쉬는 것 — until 을 남김 · CLAUDE.md '딜봇이 스스로 쉬기 시작하면').
 today() = 할 일 탭 블로그 카드의 진행 한 줄 (routine.view 의 autopub) · 연결 탭 설치 칸의 한 줄.
+v23 (12/27 13:0x — 주인 아이패드 v22 'TX:W5;n=appendComponents;x=?;b=1.81.0' · 포스트잇 「마감 시계」 두 번): 주인 블로그 에디터는 SE ONE 1.81.0 — 넘긴 부품 JSON 을 그 자리에서 바꿔
+새 인용구를 못 셈 → kkumi_api.js 가 복사본을 넘기고 · 같은 조각을 에디터 길로 다시 넣지 않음 (10초+4초 넓은 확인 뒤 ② 본문 누름 길) · 1.81.0 꼴이면 글자 꾸밈 기본값·문단 정렬 그대로 ·
+진단 ';n=…;b=…' · 주소 줄이기는 API_PATCHES (.at(-1)).
 v22 (12/27 11:3x — 주인 아이패드 v21 'TX:W2': 10초 동안 글 부품이 안 생기고 에디터 오류 글도 없음): kkumi_api.js 가 붙이기 명령 이름을 12/22 탭 없이 넣기 v3 처럼 에디터 명령 표
 COMMAND.COMMON.APPEND_COMPONENTS 에서 읽음 (없으면 'appendComponentsCommand') · TX 까닭 뒤 진단 ';n=<표 이름 · 같으면 0>;x=<명령 관리자에 있나 1·0·?>;b=<에디터 판>' · 주소 줄이기는 kkumi_api.js 안에서만.
 v20 (12/26 오후 — 주인 아이패드 v19 가 데런픽 글에서 '② 본문 … · 에디터 길 TX:W'): kkumi_api.js g 가 글 부품이 앞 부품에 합쳐져도(새 id 없음) 조각 끝 줄로 들어간 것을 알아봄 · 7초 ·
@@ -173,10 +176,16 @@ API_PATCHES: tuple[tuple[str, str], ...] = (
     #   메뉴 밖 아무 'default' 단추를 잡던 넓은 선택자 셋은 뺌 (line1 이 없을 때만 가로선 메뉴 안 default)
     ("const LINE_DEFAULT = [\"button[data-value='default'][data-name*='horizontal']\", \"[class*='horizontal'] button[data-value='default']\", \"button[data-value='horizontal-line-default']\", \"button[class*='horizontal-line-default']\", \"button[data-value='default']\"];\n",
      "const LINE_DEFAULT = [\"button[data-value='line1']\", \"button[class*='horizontalLine-line1']\", \"button[data-value='default'][data-name*='horizontal']\", \"[class*='horizontal'] button[data-value='default']\"];\n"),
+    # v23 (주인 12/27 13:0x — 1.81.0 꾸밈 기본값·넓은 확인을 넣을 자리): 뜻 같은 줄이기 a[a.length - 1] → a.at(-1) (kkumi_api.js 가 v22 부터 진짜 아이패드에서 .at 을 씀)
+    ("  setSel(at || ps[ps.length - 1]);\n", "  setSel(at || ps.at(-1));\n"),
+    ("i = a[a.length - 1]; return a.length > n", "i = a.at(-1); return a.length > n"),
+    ("txt(p)); return ps[ps.length - 1]; };", "txt(p)); return ps.at(-1); };"),
+    ("await tap(hit || pl[d < 15 ? 0 : pl.length - 1]);", "await tap(hit || pl.at(d < 15 ? 0 : -1));"),
+    ("const probe = (p.lines[p.lines.length - 1] || '').slice(0, 20);", "const probe = (p.lines.at(-1) || '').slice(0, 20);"),
 )
 # 기본 판(에디터 속 길 꺼짐)의 진행기 껍데기는 v19 그대로: 판 번호 19 · 가운데 글 알아보기(MID)는 옛 식 (v20 MID 넓힘은 에디터 속 길 판에만 — 12/26 밤)
 OFF_V = 19
-OFF_SHELL = (("const V = 22;\n", f"const V = {OFF_V};\n"),  # 진행기 판(V)이 바뀌면 여기 22 도 (기본 판을 새로 낼 때는 OFF_V 도)
+OFF_SHELL = (("const V = 23;\n", f"const V = {OFF_V};\n"),  # 진행기 판(V)이 바뀌면 여기 23 도 (기본 판을 새로 낼 때는 OFF_V 도)
              ("const MID = it => { const a = it.html.match(/<p[^>]*>(?!<img|<br>|<\\/)/g) || []; return a.filter(x => /center/.test(x)).length * 2 > a.length; };\n",
               "const MID = it => (it.html.match(/<p style=\"text-align:center\">(?!<img)/g) || []).length * 2 > (it.html.match(/<p[ >]/g) || []).length;\n"))
 CUT = ("const ask = () => new Promise(res => {\n", "  setTimeout(() => box.focus(), 50);\n});\n")  # ⑤ 붙여넣기 칸 — 처음 줄부터 끝 줄까지 뺌

@@ -79,11 +79,14 @@ def _text_complete(text: str, h: str, who: str) -> None:
 # ── 1) 진짜 SE ONE ─────────────────────────────────────────────
 
 @needs_node
+@pytest.mark.parametrize("ver", ["2.21.0", "1.81.0"])
 @pytest.mark.parametrize("engine", ["chromium", "ipad-webkit", "iphone-webkit", "galaxy-chrome"])
-def test_v20_default_real_se_one_whole_day_with_blogauto_1227_packages_no_taps(engine: str) -> None:
-    cache = os.environ.get("TAPFREE_SE1_CACHE")
+def test_v20_default_real_se_one_whole_day_with_blogauto_1227_packages_no_taps(engine: str, ver: str) -> None:
+    """ver 1.81.0 = 주인 블로그 에디터 빌드 (12/27 13:0x 진단 b=1.81.0 — TAPFREE_SE181_CACHE 폴더)."""
+    from tests.test_dash_autopub_real import SE_VERS
+    cache = os.environ.get(SE_VERS[ver])
     if not cache:
-        pytest.skip("TAPFREE_SE1_CACHE 없음 — 진짜 SE ONE 시험은 손으로 켤 때만")
+        pytest.skip(SE_VERS[ver] + " 없음 — 진짜 SE ONE 시험은 손으로 켤 때만")
     env = _playwright_env()
     if env is None:
         pytest.skip("node playwright·크롬 없음")
@@ -99,23 +102,26 @@ def test_v20_default_real_se_one_whole_day_with_blogauto_1227_packages_no_taps(e
     # 기본 판 = 연결 탭 책갈피 (kv 값 없음 → 에디터 길 v20)
     from tests.test_dash_kkumi_v20 import KV
     db = KV({autopub.KV_SECRET: "ab" * 32})
-    assert kkumi.api_on(db) and autopub.view(db, "https://dash.test")["version"] == autopub.version() == 22
+    assert kkumi.api_on(db) and autopub.view(db, "https://dash.test")["version"] == autopub.version() == 23
     loader = unquote(autopub.bookmarklet("https://dash.test/dashboard/api/autopub_act", "KEY", True)[len("javascript:"):])
     assert tr.PUBLISH.count(CAT_AT) == 1
-    page = tr.PAGE.replace("__PUBLISH__", tr.PUBLISH.replace(CAT_AT, CATS)).replace("__RSV__", RSV.replace("__MODE__", "full").replace("</body></html>", ""))
+    page = tr.PAGE_T.replace("__SEVER__", ver).replace("__PUBLISH__", tr.PUBLISH.replace(CAT_AT, CATS)).replace("__RSV__", RSV.replace("__MODE__", "full").replace("</body></html>", ""))
     opt = {"mode": "xhr", "hands": False, "cache": cache, "jpg": tr._jpg(), "give_up": 420, **tr.ENGINES[engine]}
     out = subprocess.run([NODE, "-e", tr.REAL_FLOW, page, loader, json.dumps(posts, ensure_ascii=False), json.dumps(opt)],
                          capture_output=True, text=True, timeout=1700, env=env)
     assert out.returncode == 0, out.stderr[-3000:]
     got = json.loads(out.stdout)
     bars = got["bars"]
-    assert got["dialogs"] == [] and set(got["outside"]) <= {"ssl.pstatic.net"}, (got["dialogs"], got["outside"])
+    assert got["dialogs"] == [] and set(got["outside"]) <= {"ssl.pstatic.net", "nlog.naver.com"}, (got["dialogs"], got["outside"])  # 막은 것: 사진 편집기 CSS · 1.81.0 에디터 자기 기록(nlog — 막힘)
     assert not any("눌러 주세요" in x and "책갈피" not in x for x in bars), [x for x in bars if "눌러" in x]  # 제목 칸·본문 누름 부탁 0
     assert not any("두 번" in x for x in bars) and not any("두 번" in (d.get("n") or "") for d in got["done"]), [x for x in bars if "두 번" in x]
     assert [(d["id"], d["r"]) for d in got["done"]] == [(p["id"], r) for p in posts for r in ("hold", "ok")], (got["done"], bars[-6:])
     for b, p, x in zip(BLOGS, posts, got["pub"], strict=True):
         assert x["title"] == p["title"] == x["domTitle"] and x["first"] == "documentTitle" and x["bad"] == [], (b, x["title"], x["bad"])
-        assert x["imgs"] == p["photos"] == len(x["domImgs"]) and all(i.startswith(tr.UP[2:]) for i in x["domImgs"]), (b, x["imgs"], p["photos"])
+        # 1.81.0 은 화면 밖 사진을 늦게 그림 (자리 그림 data:image/svg — 모형에는 올린 주소) → 사진 주소는 모형(comps I:)으로 · 화면은 수와 자리 그림만
+        lazy = ("data:image/svg+xml",) if ver == "1.81.0" else ()
+        assert x["imgs"] == p["photos"] == len(x["domImgs"]) and all(i.startswith((tr.UP[2:], *lazy)) for i in x["domImgs"]), (b, x["imgs"], p["photos"], x["domImgs"])
+        assert len([k for k in x["comps"] if k[:2] == "I:"]) == p["photos"] and all(k.startswith(tr.UP) for k in x["comps"] if k[:2] == "I:"), (b, x["comps"])
         assert x["calls"].count("img:byfile") == p["photos"] and not any(k.startswith("paste") for k in x["calls"]), (b, x["calls"])  # 글·사진 모두 에디터 명령 (붙여넣기 0)
         comps = [k for k in x["comps"] if k != "T:"]
         kinds = [{"text": "T", "image": "I", "quotation": "Q", "horizontalLine": "L"}[d] for d, k in zip(x["dom"], x["comps"], strict=True) if k != "T:"]

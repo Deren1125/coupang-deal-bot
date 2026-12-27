@@ -12,8 +12,13 @@
    돌려주는 값: 이 식 = 함수 f(조각) (v17 부터 늘 함수 — 전에는 에디터 객체가 없으면 null) → 넣었으면 true (꾸미기는 다음 조각으로) · 아니면 false (꾸미기 원래 붙여넣기 길).
    f.t(제목) → 빈 글에서 setDocumentTitle 로 제목을 넣고 모형·화면 모두 그 제목이면 true (하루치 한 번에가 제목 칸·본문 누름을 건너뜀).
    await f.i(사진 파일) → 커서를 본문 맨 끝에 두고 에디터 사진 넣기 명령에 넘겼으면 1 (v21 · 하루치 v18 부터 Promise · 0·2 는 아래) · f.f() → 에디터 커서를 제목 칸으로 (v21 — 제목 가운데용 · 됐으면 1 · 아니면 undefined).
+   하루치 v23 (12/27 13:0x — 주인 아이패드 v22 'TX:W5;n=appendComponents;x=?;b=1.81.0' · 포스트잇 「마감 시계」 두 번): 주인 블로그 에디터는 SE ONE 1.81.0 (2.21.0 이 아님).
+     공개 묶음 editor-static.pstatic.net/e/basic.desktop/1.81.0 을 모의 화면에 띄워 봄 — 붙이기는 들어갔는데 우리가 못 셌음: 1.81.0 은 넘긴 부품 JSON 을 그 자리에서 바꿈('@ctype' → 'ctype') →
+     새 인용구·선 셈(c['@ctype'])이 늘 0 → 10초 뒤 같은 부품을 또 넣음 (두 번) · 빈 줄만인 글 조각은 사진 뒤 빈 글에 합쳐져 새 id 없음 (TX:W4) · 글 부품은 넣는 자리 꾸밈을 물려받음.
+     → 복사본을 넘김 · 인용구도 끝 줄로 셈 · 빈 줄 조각은 던지지 않았으면 들어간 것 · 넓은 확인(첫·끝 줄 뒤 12자가 화면 전체·모형에 늘었나) · 같은 조각을 에디터 길로 다시 넣지 않음
+     (v20~v22 꾸밈 뺀 다시 넣기 뺌 — 10초+4초 뒤에도 없으면 ② 본문 한 번 누름 길) · 1.81.0 꼴 표(N)면 글자 꾸밈 기본값 RS·followCurrentAlign 끔 · 진단은 ;n=…;b=… (x·에디터 오류 글은 뺌).
    하루치 v22 (12/27 11:3x — 주인 아이패드 v21 'TX:W2' · 에디터 오류 글 없음): 붙이기 명령 이름을 탭 없이 넣기 v3 처럼 에디터 명령 표 COMMAND.COMMON.APPEND_COMPONENTS 에서 (없으면 글자 그대로) ·
-     TX 까닭 뒤 진단 ;n=<표 이름 · 같으면 0>;x=<명령 관리자에 있나 1·0·?>;b=<에디터 판 · 없으면 -> (아래 dg).
+     TX 까닭 뒤 진단 ;n=<표 이름 · 같으면 0>;x=<명령 관리자에 있나 1·0·?>;b=<에디터 판 · 없으면 -> (아래 dg — v23 에서 x 뺌).
    하루치 v20 (12/26 오후 — 주인 아이패드 v19 가 데런픽 글에서 '② 본문 … · 에디터 길 TX:W'): 진짜 SE ONE 2.21.0 모의 화면에서 appendComponents 로 글 부품을 이어 붙이면 앞 부품이 글일 때 그 부품에 합쳐져
      (문단만 늘고 id 그대로) 새 id 가 안 생김 · 빈 첫 칸에 붙는 첫 조각은 2.21.0 에서는 새 id 로 바뀌지만 진짜 빌드가 빈 칸 id 를 남기면 첫 조각부터 TX:W.
      → g 는 '새 id' 또는 조각 끝 줄(빈칸 빼고 20자)이 모형(mc)·화면(cnt)에 늘었으면 들어간 것 · 7초까지 (검수 뒤 10초) · 안 들어갔으면 글자 꾸밈을 뺀 같은 부품(pl — 문단 정렬은 남김)으로 한 번 더 →
@@ -37,7 +42,7 @@
      ② 제목을 넣었는데 화면(D)에 안 보이면(SC) 그 에디터는 이 문서 것이 아님 → 버리고 다시 찾지 않음 (X) — 그 글은 본문·사진도 예전 두 번 누름 길.
      ③ 모형이 빈 글이 아니면(TT·BD) 8초 기다리지 않고 바로 예전 길. */
 (() => {
-let E = null, IM = 0, Y = '', T = 0, X = 0, EV = '', C, AP;
+let E = null, IM = 0, Y = '', T = 0, X = 0, C, AP;
 // 에디터 찾기 (찾았으면 1 · 못 찾았으면 까닭을 Y 에) — 명령 표는 빌드에 따라 SE.launcher.COMMAND (2.21.0) 또는 SE.COMMAND (주인 12/22 진단)
 // 책갈피 주소에서 { } [ ] 는 세 글자라 되도록 안 씀 (IM 처음 값 0 — 0.이름 은 undefined · Object.keys(0) 은 빈 목록)
 const seek = () => {
@@ -48,7 +53,7 @@ const seek = () => {
     for (const s of [W.SE, f.o ? 0 : window.SE]) for (const l of [s?.launcher, s]) {
       const es = l?._editors, ks = Object.keys(es ?? 0), e = es && (es.blogpc001 ?? (ks[1] ? 0 : es[ks[0]]));
       const m = e ? '' + ['execCommand', 'getDocumentData', 'setDocumentTitle', 'getDocumentTitle', 'isEmptyDocumentContent'].filter(k => !e[k]) : 'ED';
-      if (!m) return E = e, IM = (C = l.COMMAND ?? s.COMMAND ?? 0).IMAGE ?? 0, AP = C.COMMON?.APPEND_COMPONENTS ?? AL, e.addEventListener?.(l.EVENT?.ERROR, q => EV = q), 1;
+      if (!m) return E = e, IM = (C = l.COMMAND ?? s.COMMAND ?? 0).IMAGE ?? 0, AP = C.COMMON?.APPEND_COMPONENTS ?? AL, 1;
       if (es) Y = 'FN:' + m + ks.length;
     }
   } catch (e) {}
@@ -57,17 +62,19 @@ const seek = () => {
 //   에디터 명령 표 COMMAND.COMMON.APPEND_COMPONENTS 값에서 읽음 (seek — 없으면 글자 그대로 AL) · SE ONE execCommand 는 모르는 이름이면 말없이 아무것도 안 함
 const AL = 'appendComponentsCommand';
 // v22: TX 까닭 뒤 진단 (책갈피 주소에서 안 늘어나는 ; =) — ;n= 명령 표 이름(AL 과 같으면 0) ;x= 에디터 명령 관리자에 그 이름이 있나 (1·0 · 못 봄 ?) ;b= 에디터 정적 파일 주소의 판 (못 찾으면 -)
-const dg = () => {
-  let x = '?';
-  try { x = E._papyrus.get('module.executerManager').get(AP) ? 1 : 0; } catch (e) {}
-  return ';n=' + (AP == AL ? 0 : AP) + ';x=' + x + ';b=' + (/r-static[^,]*?\/(\d[\d.]+)\//.exec(W.performance.getEntries().map(r => r.name))?.[1] ?? '-');
-};
+// (v23: 진단 x 는 뺌 — 1.81.0 에는 명령 관리자 get 이 없어 늘 '?' · 명령은 _commandManager)
+const dg = () => ';n=' + (AP == AL ? 0 : AP) + ';b=' + (/r-static[^,]*?\/(\d[\d.]+)\//.exec(W.performance.getEntries().map(r => r.name))?.[1] ?? '-');
 const FS = [11, 13, 15, 16, 19, 24, 28, 30, 34, 38];
 const FF = /nanum[a-z]+/;
 // 하루치 v20: 에디터가 부품 id 를 새로 매김 (진짜 SE ONE 2.21.0 — 보낸 id 는 모형에 안 남음) · 겹치지만 않으면 됨
 const id = () => 'SE-' + Math.random().toString(36).slice(2);
 // 맨 끝에 부품 하나 붙이기 (v22: 이름은 명령 표에서 — AP) · 글·인용구 부품 (문단 목록 v · 모양 l · 종류 t) · 글자 조각 (글 v · 꾸밈 s)
-const add = x => E.execCommand(AP, {data: {components: [x]}}), tc = (v, l = 'default', t = 'text') => ({id: id(), layout: l, value: v, '@ctype': t}),
+// v23 (주인 12/27 13:0x 'TX:W5;n=appendComponents;x=?;b=1.81.0 · 마감 시계 두 번'): 주인 블로그 빌드 SE ONE 1.81.0 (공개 묶음 basic.desktop/1.81.0 을 모의 화면에 띄워 봄) —
+//   ① convertComponents 가 넘긴 부품 JSON 을 그 자리에서 바꿈 ('@ctype' → 'ctype') → 그 뒤 c['@ctype'] 로 새 인용구·선을 세던 것이 늘 0 → 들어간 인용구를 또 넣음 (마감 시계 두 번)
+//      → 넘길 때 복사본 (JSON) · ② 글 부품은 앞 글 부품에 합쳐지고 (새 id 없음) 넣는 자리의 글자 꾸밈을 물려받음 (굵게·형광·24px 가 다음 글 전체로 · 문단 가운데도 안 먹음)
+//      → 1.81.0 꼴 표(이름이 'appendComponents' — N)면 글자 조각마다 꾸밈 기본값을 적고 (RS · 크기는 fs15 — '' 는 안 지워짐 · 기울임·밑줄·취소선은 Blog-Auto 글에 없음) · option followCurrentAlign 끔 (문단 정렬 그대로)
+const N = () => AP != AL, RS = {bold: false, fontColor: '', backgroundColor: '', fontFamily: '', fontSizeCode: 'fs15'};
+const add = x => E.execCommand(AP, {data: {components: [JSON.parse(JSON.stringify(x))]}, option: N() && {followCurrentAlign: false}}), tc = (v, l = 'default', t = 'text') => ({id: id(), layout: l, value: v, '@ctype': t}),
   tn = (v, s) => ({id: id(), value: v, style: s, '@ctype': 'textNode'});
 const hex = c => { const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)(,\s*0(\.0*)?\))?/.exec(c ?? ''); return m ? (m[4] ? '' : '#' + m.slice(1, 4).map(x => (+x).toString(16).padStart(2, '0')).join('')) : /^#[0-9a-f]{3,6}$/i.test(c ?? '') ? c.toLowerCase() : ''; };
 // 글자 하나의 꾸밈: 그 글자에서 문단(p)까지 감싼 칸을 거슬러 올라가며 가장 안쪽 값 (굵게·기울임·밑줄·취소선은 어느 칸이든 켜져 있으면)
@@ -86,7 +93,7 @@ const st = (n, p) => {
     if (!o.fontColor && (h = hex(s.color))) o.fontColor = h;
     if (!o.backgroundColor && (h = hex(s.backgroundColor))) o.backgroundColor = h;
   }
-  return o;
+  return N() ? {...o, ...RS, ...o} : o;
 };
 // 문단 하나 → paragraph (같은 꾸밈이 이어지면 한 글자 조각으로 · 안 보이는 표시 글자는 뺌 · 빈 문단은 빈 글자 하나)
 const par = (p, mid) => {
@@ -108,8 +115,7 @@ const cs = () => E.getDocumentData().document.components;
 // 글 t 안에 s 가 몇 번 (빈칸 빼고 — 모형 세기 mc · 화면 세기 cnt · 한 벌 줄 수 k 가 같이 씀)
 const cn = (t, s) => tz(t).split(tz(s)).length - 1, mc = s => cn(JSON.stringify(cs()), s);
 // (JSON 으로: 글자 조각 꾸밈은 늘 '@ctype' 이 첫 열쇠 — st · 글 속 따옴표는 \" 라 안 걸림)
-// v21: 맨 모양 (style 열쇠를 다 뺌 — 12/22 탭 없이 넣기 v3 가 진짜 아이패드에서 넣은 꼴) · 가운데 문단의 정렬만 남김 (빼면 가운데 점검에 걸려 멈춤)
-const pl = c => JSON.parse(JSON.stringify(c, (k, v) => k == 'style' && !v.align ? void 0 : v));
+// (v21 맨 모양 다시 넣기 pl 은 v23 에서 뺌 — 아래 g)
 // v21 (주인 12/24 '전부 자동'): 에디터 커서를 본문 맨 끝으로 (사진·링크 카드는 커서 자리에 들어감) — 진짜 SE ONE 2.21.0 모의 화면에서 확인한 것만:
 //   맨 끝 부품이 빈 글(빈 본문 · 사진 뒤)이면 focusComponentById (부품 '처음'에 커서 — 빈 글이면 곧 맨 끝) ·
 //   맨 끝이 글이고 커서가 이미 그 글 끝이면(appendComponents 바로 뒤) 그대로 ·
@@ -145,20 +151,25 @@ const g = async p => {
   else if (p.k == 'rule') c = {id: id(), layout: p.L ? 'line1' : 'default', align: 'center', '@ctype': 'horizontalLine'};
 // 링크 카드는 꾸미기 원래 길(툴바) — 그 전에 에디터 커서를 맨 끝으로 (v21 · 사진은 꾸미기 pic 이 f.i 로)
   else return p.k == 'card' && end(), false;
-  const q0 = quotes(), l0 = lines(), pr = p.k == 'text' ? p.lines.filter(tz).pop()?.slice(0, 20) : '', n0 = pr && cnt(pr), m0 = pr && mc(pr), i0 = new Set(cs().map(x => x.id));
+// v23: 인용구도 끝 줄로 셈 (1.81.0 에서 새 id 를 못 셌음 · 인용구가 글로 바뀌어 들어가도 또 넣지 않게) · 빈 줄만인 글 조각(보이는 글 없음)은 던지지 않았으면 들어간 것 (1.81.0 은 사진 뒤 빈 글에 합침 — 새 id 가 없어 TX:W4 · 빈 줄은 다시 넣거나 붙일 것이 없음)
+//   넓은 확인 bc: 조각 첫 줄·끝 줄의 뒤 12자가 화면 전체 글(D.body)·모형에 늘었나 — 다시 넣기 전에 한 번 더 봄 (어디든 들어갔으면 또 넣지 않음)
+  const q0 = quotes(), l0 = lines(), ln = (p.lines ?? []).filter(tz), pr = ln.at(-1)?.slice(0, 20) ?? '', n0 = pr && cnt(pr), m0 = pr && mc(pr), i0 = new Set(cs().map(x => x.id)),
+    ws = ln[0] ? [ln[0], ln.at(-1)].map(s => tz(s).slice(-12)) : [], bc = () => ws.map(s => cn(D.body.textContent, s) + mc(s)), b0 = bc();
 // 들어간 벌 수 d — 글 조각은 조각 끝 줄이 모형(mc)·화면(cnt)에 는 수 (하루치 v20: 앞 글 부품·빈 첫 칸에 합쳐져 새 id 가 없어도 · v20 검수: 새 id 만으로는 안 셈 —
 //   에디터가 스스로 붙이는 부품(사진 뒤 빈 글 등)을 글이 들어간 것으로 보지 않게) · 인용구·선은 전에 없던 id 의 같은 종류 부품 수
-  const d = o => pr ? Math.max(o ? 0 : mc(pr) - m0, cnt(pr) - n0) : cs().filter(x => !i0.has(x.id) && x['@ctype'] == c['@ctype']).length, has = () => d() > 0,
+  const d = o => pr ? Math.max(o ? 0 : mc(pr) - m0, cnt(pr) - n0) : cs().filter(x => !i0.has(x.id) && x['@ctype'] == c['@ctype']).length || p.k == 'text',
+    has = () => d() > 0 || bc().some((v, i) => v > b0[i]),
 // 한 벌에 든 그 줄 수 (조각 안에 같은 끝 줄이 또 있으면 한 벌로도 2번 늚 — 두 벌로 잘못 보지 않게)
-    k = pr ? cn(p.lines + '', pr) : 1;
+    k = pr ? cn(ln + '', pr) : 1;
   let y;
-  const ap = async x => { let e = 'W'; try { add(x); } catch (r) { e = r; } return await wait(has, e == 'W' ? 1e4 : 9) || (y ??= 'TX:' + e + cs().length + dg() + (EV.message ?? EV), !1); };
+  const ap = async x => { let e = 'W'; try { add(x); } catch (r) { e = r; } return await wait(has, e == 'W' ? 1e4 : 9) || (y ??= 'TX:' + e + cs().length + dg(), !1); };
 // 들어왔나 (두 벌 셈은 화면(cnt)만 — 12/26 밤 검수: 모형 JSON 셈은 꾸밈 자리에서 어긋날 수 있음 · 두 벌이면 멈춤 — 늦게 들어온 첫 부품 + 꾸밈 뺀 부품 · 또는 + 붙여넣기 · 발행 안 함) — 꾸밈 뺀 다시 넣기 뒤 · f 의 ② 본문 누름 뒤 (L)
   L = () => d(1) > k && R.bad.push('같은 글 두 번 들어감') || has();
 // 10초 안에 안 들어갔으면 (v20 검수: 7 → 10초 — 늦은 것과 안 받은 것은 구별이 안 됨 · 늦은 첫 부품 위에 또 넣지 않게 · 던졌으면 한 번만 다시 봄)
 //   글자 꾸밈을 뺀 같은 글(문단 정렬만 남김 — pl)로 한 번 더 · 들어가면 메모 'TX:…>P' · 2초 뒤 두 벌인지 봄 (첫 부품이 그 사이 늦게 들어왔으면 멈춤)
-  if (!await ap(c) && (!c.value || (end(), !await ap(pl(c))))) return Y = y, Q = pr, false;
-  y && (await S(2e3), L(), R.notes.includes(y = '에디터 길 ' + y + '>P') ? 0 : R.notes.push(y));
+// v23 (주인 12/27 13:0x '마감 시계 두 번'): 같은 조각을 에디터 길로 다시 넣지 않음 — 1.81.0 의 TX:W 는 안 받은 것이 아니라 들어간 것을 못 센 것이었음 (꾸밈 거절 아님) ·
+//   10초 뒤 4초 더 봄 (넓은 확인까지 — 어디든 들어갔으면 들어간 것) · 그래도 없으면 다시 넣기 대신 ② 본문 한 번 누름 길 (f — 누른 뒤 붙이기 전에 L 로 또 봄 · 두 벌이면 멈춤)
+  if (!await ap(c) && !await wait(has, 4e3)) return Y = y, Q = pr, false;
   const ok = await wait(() => p.k == 'quote' ? newOf(quotes, q0) : p.k == 'rule' ? newOf(lines, l0) : !pr || cnt(pr) > n0, 4000);
   if (p.k == 'quote') R.quotes[1]++, ok && R.quotes[0]++;
   if (p.k == 'rule') R.lines[1]++, ok && R.lines[0]++;

@@ -42,22 +42,23 @@ def _editor(no: bool = False) -> str:
 def test_v22_sources() -> None:
     assert "const AL = 'appendComponentsCommand';" in API_SRC and "AP = C.COMMON?.APPEND_COMPONENTS ?? AL" in API_SRC
     assert "(C = l.COMMAND ?? s.COMMAND ?? 0).IMAGE ?? 0" in API_SRC  # 명령 표는 탭 없이 넣기 v3 와 같은 곳 (launcher.COMMAND → SE.COMMAND)
-    assert "'TX:' + e + cs().length + dg() + (EV.message ?? EV)" in API_SRC
+    assert "'TX:' + e + cs().length + dg()" in API_SRC and "EV" not in API_SRC  # v23: 에디터 ERROR 이벤트 글(v21)·;x= 명령 관리자(v22) 진단은 뺌 — 1.81.0 에는 둘 다 없음 (늘 비고 '?')
     on, off = autopub.runner(True), autopub.runner(False)
-    assert "const V = 22;" in on and "const V = 19;" in off and "executerManager" in on and "executerManager" not in off
+    assert "const V = 23;" in on and "const V = 19;" in off and "executerManager" not in on
 
 
 @needs_node
 def test_v22_dg_reads_the_editor_build_version_from_editor_static_urls() -> None:
-    dg = re.search(r"^const dg = \(\) => \{\n.*?\n\};$", API_SRC, re.M | re.S).group(0)
+    dg = re.search(r"^const dg = \(\) => .*?;$", API_SRC, re.M).group(0)
     js = ("const AL = 'appendComponentsCommand'; let AP = AL, E = {}; const W = {performance: {getEntries: () => JSON.parse(process.argv[1]).map(name => ({name}))}};\n"
           + dg + "\nprocess.stdout.write(dg());")
     def run(urls: list[str]) -> str:
         out = subprocess.run([NODE, "-e", js, json.dumps(urls)], capture_output=True, text=True, timeout=30)
         assert out.returncode == 0, out.stderr
         return out.stdout
-    assert run(["https://blog.naver.com/x.js", "https://editor-static.pstatic.net/e/basic.desktop/2.21.0/se-launcher.js"]) == ";n=0;x=?;b=2.21.0"
-    assert run(["https://ssl.pstatic.net/static/blog/2.1.3/a.js", "https://editor-static.pstatic.net/c/resources/x.png"]) == ";n=0;x=?;b=-"
+    assert run(["https://blog.naver.com/x.js", "https://editor-static.pstatic.net/e/basic.desktop/2.21.0/se-launcher.js"]) == ";n=0;b=2.21.0"
+    assert run(["https://editor-static.pstatic.net/e/basic.desktop/1.81.0/se-launcher.js", "https://editor-static.pstatic.net/e/basic.desktop/1.81.0/se-82.js?t=1"]) == ";n=0;b=1.81.0"
+    assert run(["https://ssl.pstatic.net/static/blog/2.1.3/a.js", "https://editor-static.pstatic.net/c/resources/x.png"]) == ";n=0;b=-"
 
 
 @needs_node
@@ -74,10 +75,10 @@ def test_v22_uses_the_append_command_name_from_the_editor_command_table() -> Non
 
 @needs_node
 def test_v22_tx_note_carries_name_executer_and_build_diagnostic() -> None:
-    """명령 표 이름으로 불러도 글이 안 생김 → 까닭 'TX:W<부품 수>;n=<표 이름>;x=1;b=-' 이 ② 안내 줄·메모에 (명령 관리자에 그 이름이 있음 = 1)."""
+    """명령 표 이름으로 불러도 글이 안 생김 → 까닭 'TX:W<부품 수>;n=<표 이름>;b=-' 이 ② 안내 줄·메모에 (v23: ;x= 는 뺌)."""
     got = _run(_editor(no=True), ta._posts(ta._tomorrow())[:1])
     eg = autopub.EG_RE.findall(got["done"][-1]["n"] or "")
-    want = r"TX:W\d+;n=" + V9 + r";x=1;b=-"
+    want = r"TX:W\d+;n=" + V9 + r";b=-"
     assert any(re.fullmatch(want, x) for x in eg), eg
     assert any(re.search(r"② 본문 맨 아래 빈 곳을 한 번 눌러 주세요 — 그 뒤 손대지 마세요 · 에디터 길 " + want + "$", x) for x in got["bars"]), got["bars"][-4:]
     assert "appendComponentsCommand" not in got["calls"][0]["calls"], got["calls"][0]["calls"]

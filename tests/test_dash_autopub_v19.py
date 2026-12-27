@@ -70,22 +70,24 @@ def test_v19_text_piece_refused_after_title_goes_to_the_body_after_one_body_tap(
     assert lost == 0, (lost, calls)  # 제목 칸·누른 적 없는 화면에 붙인 것 없음
     assert calls.count("appendComponentsCommand") >= aps and "setDocumentData" not in calls, calls
     asked = [x for x in got["bars"] if "눌러 주세요" in x]
-    wr = re.escape(why) + r"\d+;n=0;x=[01?];b=[-\d.]+"  # v22: 부품 수 뒤 진단 n·x·b · v21: TX 까닭 끝에 그때 모형 부품 수 (+ 에디터 ERROR 이벤트 글 — 가짜 에디터는 안 냄)
+    wr = re.escape(why) + r"\d+;n=0;b=[-\d.]+"  # v22: 부품 수 뒤 진단 n·x·b · v21: TX 까닭 끝에 그때 모형 부품 수 (+ 에디터 ERROR 이벤트 글 — 가짜 에디터는 안 냄)
     assert got.get("hands", 0) == 1 and len(asked) == 1 and re.search("② 본문 맨 아래 빈 곳을 한 번 눌러 주세요 — 그 뒤 손대지 마세요 · 에디터 길 " + wr + "$", asked[0]), asked
     assert any(re.fullmatch(wr, x) for x in autopub.EG_RE.findall(got["done"][-1]["n"] or "")), got["done"][-1]
     assert got["bars"][-1].endswith(f" · v{autopub.version()}") and re.search("에디터 길 1편 ok," + wr, got["bars"][-1]), got["bars"][-1]
 
 
 @needs_node
-def test_v20_text_piece_silently_dropped_once_lands_on_the_plain_retry_without_a_tap() -> None:
-    """v19 의 'w' (첫 글 부품만 조용히 안 넣음 → TX:W → ② 본문 누름) — v20: 7초 뒤 글자 꾸밈을 뺀 같은 글로 한 번 더 → 들어감 · 누름 없음 · 메모 'TX:W>P'."""
+def test_v23_text_piece_silently_dropped_once_is_not_re_added_but_goes_to_one_body_tap() -> None:
+    """v19 의 'w' (첫 글 부품만 조용히 안 넣음) — v20~v22 는 7~10초 뒤 꾸밈 뺀 같은 글로 한 번 더 (메모 'TX:W>P') ·
+    v23 (주인 12/27 13:0x '마감 시계 두 번' — 늦게 들어온 것과 안 받은 것은 구별이 안 됨): 에디터 길로는 다시 넣지 않고 10초 + 4초 뒤 ② 본문 한 번 누름 → 붙여넣기 · 글 한 번."""
     got = _run("w", ta._posts(ta._tomorrow())[:1])
     assert got["dialogs"] == [] and [(d["id"], d["r"]) for d in got["done"]] == [("pub:issue:11", "hold"), ("pub:issue:11", "ok")], (got["done"], got["bars"][-4:])
     a = got["pub"][0]
     assert a["title"] == "첫 글 제목이에요" and a["text"].count("첫 글 첫 문단.") == 1 and "첫 글 끝 문단." in a["text"] and a["imgs"] == 1, a
     calls, lost = got["calls"][0]
-    assert lost == 0 and got.get("hands", 0) == 0 and not any("눌러 주세요" in x for x in got["bars"]), (lost, got["bars"][-4:])
-    assert any(re.fullmatch(r"TX:W\d+;n=0;x=[01?];b=[-\d.]+>P", x) for x in autopub.EG_RE.findall(got["done"][-1]["n"] or "")), got["done"][-1]
+    asked = [x for x in got["bars"] if "눌러 주세요" in x]
+    assert lost == 0 and got.get("hands", 0) == 1 and len(asked) == 1, (lost, asked)
+    assert any(re.fullmatch(r"TX:W\d+;n=0;b=[-\d.]+", x) for x in autopub.EG_RE.findall(got["done"][-1]["n"] or "")), got["done"][-1]
 
 
 @needs_node
@@ -117,7 +119,7 @@ def test_v19_body_tap_not_given_means_no_paste_and_the_post_stops_with_the_code(
     assert out.returncode == 0, out.stderr
     got = json.loads(out.stdout)
     assert got["pub"] == [] and not any(d["r"] in ("hold", "ok") for d in got["done"]), (got["done"], got["bars"][-4:])
-    assert any(re.search(r"② 본문 맨 아래 빈 곳을 한 번 눌러 주세요 — 그 뒤 손대지 마세요 · 에디터 길 TX:Error: tx\d+;n=0;x=[01?];b=[-\d.]+$", x) for x in got["bars"]), got["bars"][-4:]
+    assert any(re.search(r"② 본문 맨 아래 빈 곳을 한 번 눌러 주세요 — 그 뒤 손대지 마세요 · 에디터 길 TX:Error: tx\d+;n=0;b=[-\d.]+$", x) for x in got["bars"]), got["bars"][-4:]
     assert not any("제목 칸에 들어감" in x for x in got["bars"]), got["bars"][-4:]
 
 

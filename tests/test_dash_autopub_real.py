@@ -30,7 +30,7 @@ from dealbot.dashboard import autopub, kkumi
 needs_node = pytest.mark.skipif(NODE is None, reason="node 없음")
 PUBLISH = INNER[INNER.index("document.querySelector('.publish_btn').onclick"):INNER.index("</script></body></html>")]
 # 글쓰기 화면: 진짜 SE ONE (#ed) + 발행 단추·발행창. 발행 '확인'을 누르면 에디터 모형을 읽어 /RabbitWrite.naver 로 (가짜 대시보드가 적음)
-PAGE = r"""<!doctype html><html><head><meta charset="utf-8"><title>w</title></head><body style="margin:0">
+PAGE_T = r"""<!doctype html><html><head><meta charset="utf-8"><title>w</title></head><body style="margin:0">
 <div id="ed" style="height:760px"></div>
 <div id="tb"><button class="publish_btn">발행</button></div>
 <script>
@@ -43,7 +43,7 @@ document.addEventListener('click', e => {
   const tx = c => (c.value || []).map(p => p.nodes.map(n => n.value).join('')).join('/');
   const body = JSON.stringify({title: ed.getDocumentTitle(), titleAlign: cs[0].align || '', first: cs[0]['@ctype'], text: ed.getContentText(), bad: window.__bad, up: window.__up, calls: window.__calls,
     comps: cs.slice(1).map(c => c['@ctype'] === 'text' ? 'T:' + tx(c) : c['@ctype'] === 'image' ? 'I:' + c.src : c['@ctype'] === 'quotation' ? 'Q:' + c.layout + ':' + tx(c) : c['@ctype'] === 'horizontalLine' ? 'L:' + c.layout : c['@ctype']),
-    styles: cs.slice(1).filter(c => c['@ctype'] === 'text').flatMap(c => c.value.flatMap(p => p.nodes.map(n => [n.value, n.style, p.style.align || '']))),
+    styles: cs.slice(1).filter(c => c['@ctype'] === 'text').flatMap(c => c.value.flatMap(p => p.nodes.map(n => [n.value, n.style, (p.style || {}).align || '']))),
     dom: [...document.querySelectorAll('.se-content .se-component')].filter(c => !c.closest('.se-documentTitle')).map(c => (c.className.match(/se-(text|image|quotation|horizontalLine)\b/) || ['', '?'])[1]),
     domImgs: [...document.querySelectorAll('.se-component.se-image img')].map(i => i.src),
     domTitle: document.querySelector('.se-documentTitle').innerText.replace(/\ufeff/g, '').trim(),
@@ -54,8 +54,10 @@ document.addEventListener('click', e => {
   x.send(body);
 });
 const s = document.createElement('script');
-s.src = 'https://editor-static.pstatic.net/e/basic.desktop/2.21.0/se-launcher.js';
+s.src = 'https://editor-static.pstatic.net/e/basic.desktop/__SEVER__/se-launcher.js';
 s.onload = async () => {
+  // 1.81.0 (주인 블로그 빌드 — 12/27 진단 b=1.81.0)은 전역 SE 를 안 만듦 · 블로그 화면이 SE.launcher·SE.COMMAND 를 둠 (주인 12/22 진단 모양) → 그 모양 흉내
+  if (!window.SE) window.SE = {launcher: window.SmartEditor, COMMAND: window.SmartEditor.COMMAND};
   // 가짜 업로더: 에디터가 넘긴 파일마다 0.6초 뒤 '올라감' — 주소는 네이버 사진 서버 흉내 (진짜 블로그에서는 네이버가 넣어 둔 업로더가 이 자리)
   const imageUpload = async a => { const out = []; for (const x of a.data) { await new Promise(r => setTimeout(r, 600)); const n = ++window.__up;
     out.push(a.handleEachUpload({id: x.id, code: 'SUCCESS', data: {domain: 'https://blogfiles.pstatic.net', path: '/mock/up' + n + '_' + x.file.size + '.jpg', fileName: x.file.name, fileSize: x.file.size, width: x.file.fileInfo.width, height: x.file.fileInfo.height}})); } return out; };
@@ -65,25 +67,32 @@ s.onload = async () => {
   await new Promise(r => setTimeout(r, 1500));
   document.querySelectorAll('.se-modal button[class*="close"], .se-popup-close-button').forEach(b => b.click());
   const ed = window.SE.launcher._editors.blogpc001;
+  // 1.81.0 은 executers.imageUpload 를 안 씀 — 네이버 사진 서버 업로더(NAVER_PHOTO_INFRA)를 같은 가짜 업로더로 바꿈 (진짜 블로그에서는 네이버 업로더가 이 자리)
+  const ius = ed._videoUploadService && ed._videoUploadService._imageUploadService;
+  if (ius && ius._imageUploader !== undefined && !window.SmartEditor.launcher) ius._imageUploader = {PROVIDER: 'MOCK', warmUp: async () => {}, upload: async f => { await new Promise(r => setTimeout(r, 600)); const n = ++window.__up;
+    return {code: 'SUCCESS', domain: 'https://blogfiles.pstatic.net', path: '/mock/up' + n + '_' + f.size + '.jpg', fileName: f.name, fileSize: f.size, width: 800, height: 500}; }};
   for (const k of ['setDocument', 'setDocumentData', 'destroy', 'validate', 'validateAsync']) { const o = ed[k]; ed[k] = function () { window.__bad.push(k); return o.apply(this, arguments); }; }
-  window.__calls = []; const ex = ed.execCommand; ed.execCommand = function (n, pl) { window.__calls.push(n === 'appendComponentsCommand' ? 'ap:' + pl.data.components.map(c => c['@ctype'] + (c.value && !c.value.some(p => p.nodes.some(x => x.value)) ? '(빈)' : '')).join(',') : n === 'insertImagesCommand' ? 'img:' + pl.type : n === 'insertImagesByFileCommand' ? 'img:byfile' + ('type' in pl ? '+type' : '') : n); return ex.apply(this, arguments); };
+  window.__calls = []; const ex = ed.execCommand; ed.execCommand = function (n0, pl) { const n = String(n0).replace(/Command$/, ''); window.__calls.push(n === 'appendComponents' ? 'ap:' + pl.data.components.map(c => c['@ctype'] + (c.value && !c.value.some(p => p.nodes.some(x => x.value)) ? '(빈)' : '')).join(',') : n === 'insertImages' ? 'img:' + pl.type : n === 'insertImagesByFile' ? 'img:byfile' + ('type' in pl ? '+type' : '') : n0); return ex.apply(this, arguments); };
   document.addEventListener('paste', e => { window.__calls.push('paste' + (e.clipboardData && e.clipboardData.files.length ? ':file' : '')); }, true);
   window.__seReady = 1;
 };
 document.head.append(s);
 </script></body></html>"""
+# 에디터 판 → 받아 둔 폴더 환경 변수 (12/27 13:0x 주인 진단 b=1.81.0 — 주인 블로그 빌드는 1.81.0 · 2.21.0 은 공개 GitHub 코드에서 본 주소)
+SE_VERS = {"2.21.0": "TAPFREE_SE1_CACHE", "1.81.0": "TAPFREE_SE181_CACHE"}
+PAGE = PAGE_T.replace("__SEVER__", "2.21.0")
 # test_dash_autopub FLOW 에: 엔진·기기 고르기 · pstatic 정적 파일(받아 둔 폴더)·에디터 설정 흉내·사진 서버 흉내 · 진짜 JPEG · 에디터가 다 뜬 뒤 책갈피
 REAL_FLOW = (ta.FLOW
              .replace("const b = await chromium.launch();", "const PW = require('playwright'), fs = require('fs'), path = require('path'), crypto = require('crypto'), cp = require('child_process');\n"
                       "  const CT = {'.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.woff2': 'font/woff2', '.svg': 'image/svg+xml'};\n"
-                      "  const get = u => { const f = path.join(opt.cache, crypto.createHash('sha1').update(u).digest('hex').slice(0, 16)); if (!fs.existsSync(f) && cp.spawnSync('curl', ['-sSf', '-o', f, u], {timeout: 60000}).status !== 0) return null; return f; };\n"
+                      "  const get = u0 => { const u = u0.replace(/^http:/, 'https:').replace(/\\?t=\\d+$/, ''), f = path.join(opt.cache, crypto.createHash('sha1').update(u).digest('hex').slice(0, 16)); if (!fs.existsSync(f) && cp.spawnSync('curl', ['-sSf', '-o', f, u], {timeout: 60000}).status !== 0) return null; return f; };\n"
                       "  const JPG = Buffer.from(opt.jpg, 'base64'), outside_ = [];\n"
                       "  const b = await (opt.engine === 'webkit' ? PW.webkit : chromium).launch();")
              .replace("const ctx = await b.newContext({viewport: {width: 1100, height: 900}});",
                       "const ctx = await b.newContext(opt.device ? {...PW.devices[opt.device], locale: 'ko-KR'} : {viewport: {width: 1300, height: 1000}, locale: 'ko-KR'});")
              .replace("r.fulfill({headers: {'Access-Control-Allow-Origin': '*'}, contentType: 'image/jpeg', body: Buffer.from([255, 216, 255, 217])});",
                       "r.fulfill({headers: {'Access-Control-Allow-Origin': '*'}, contentType: 'image/jpeg', body: JPG});\n"
-                      "    if (/^https:\\/\\/editor-static\\.pstatic\\.net\\//.test(q.url())) { const f = get(q.url().split('#')[0]); return f ? r.fulfill({contentType: CT[path.extname(u.pathname)] || 'application/octet-stream', headers: {'access-control-allow-origin': '*'}, body: fs.readFileSync(f)}) : r.abort(); }\n"
+                      "    if (/^https?:\\/\\/editor-static\\.pstatic\\.net\\//.test(q.url())) { const f = get(q.url().split('#')[0]); return f ? r.fulfill({contentType: CT[path.extname(u.pathname)] || 'application/octet-stream', headers: {'access-control-allow-origin': '*'}, body: fs.readFileSync(f)}) : r.abort(); }\n"
                       "    if (u.host === 'platform.editor.naver.com') return r.fulfill({contentType: 'application/json', headers: {'access-control-allow-origin': 'https://blog.naver.com', 'access-control-allow-credentials': 'true'}, body: '{\"serviceInfo\":{\"isInHouse\":false}}'});\n"
                       "    if (u.host === 'blogfiles.pstatic.net') return r.fulfill({contentType: 'image/jpeg', body: JPG});\n"
                       "    if (u.host !== 'blog.naver.com' && u.host !== 'dash.test' && !/^(blob|data):/.test(q.url())) outside_.push(u.host);")
