@@ -36,6 +36,9 @@ kv: "autopub:day:<날 KST>" = {tried: {줄 id: r}, stops: {줄 id: 수}, last: {
     "autopub:plan" = {블로그: {slots: {줄 id: 시각}, used: [발행을 눌러 본 글의 시각]}} ·
     "autopub:cool" = {블로그: {until, at, why}} (쉬는 것 — until 을 남김 · CLAUDE.md '딜봇이 스스로 쉬기 시작하면').
 today() = 할 일 탭 블로그 카드의 진행 한 줄 (routine.view 의 autopub) · 연결 탭 설치 칸의 한 줄.
+v24 (12/27 16:1x·17:00 — 주인 아이패드 v23 '글 차례가 원고와 달라요' 자주): 원래 차례(want)에서 보이는 글 없는 빈 줄 조각을 뺌 (화면에는 안 보여 늘 어긋남 — API_PATCHES) ·
+  카드 앞 커서를 끝에 못 두면(1.81.0 focusComponentById 는 화면만 옮김) 마지막 글 줄 끝을 누르고 · 끝내 못 두면 카드를 건너뜀 (글 줄 가운데 카드 → 줄이 끊김) ·
+  멈춤 글에 처음 다른 자리 '<몇째>:<화면>/<원고>' (끈 판은 OFF_SHELL 로 옛 줄).
 v23 (12/27 13:0x — 주인 아이패드 v22 'TX:W5;n=appendComponents;x=?;b=1.81.0' · 포스트잇 「마감 시계」 두 번): 주인 블로그 에디터는 SE ONE 1.81.0 — 넘긴 부품 JSON 을 그 자리에서 바꿔
 새 인용구를 못 셈 → kkumi_api.js 가 복사본을 넘기고 · 같은 조각을 에디터 길로 다시 넣지 않음 (10초+4초 넓은 확인 뒤 ② 본문 누름 길) · 1.81.0 꼴이면 글자 꾸밈 기본값·문단 정렬 그대로 ·
 진단 ';n=…;b=…' · 주소 줄이기는 API_PATCHES (.at(-1)).
@@ -182,10 +185,24 @@ API_PATCHES: tuple[tuple[str, str], ...] = (
     ("txt(p)); return ps[ps.length - 1]; };", "txt(p)); return ps.at(-1); };"),
     ("await tap(hit || pl[d < 15 ? 0 : pl.length - 1]);", "await tap(hit || pl.at(d < 15 ? 0 : -1));"),
     ("const probe = (p.lines[p.lines.length - 1] || '').slice(0, 20);", "const probe = (p.lines.at(-1) || '').slice(0, 20);"),
+    # v24 (주인 12/27 16:1x·17:00 '글 차례가 원고와 달라요' — 굿파트너2 · 투어스): 보이는 글 없는 빈 줄 조각(사진·인용구·선·카드 사이에 낀 <p><br></p> 만)은
+    #   화면에서 글 부품으로 안 보이는데(kind '') 원래 차례에는 '글'로 들어가 늘 어긋났음 (큰 따옴표 소제목 둘 사이 빈 줄 · 소제목 밑 사진 뒤 빈 줄 뒤 소제목) → 원래 차례에서도 뺌
+    ("const want = ps => ps.map(p => p.h && API ? '인용구' : ({text:", "const want = ps => ps.map(p => p.h && API ? '인용구' : p.lines == '' ? 0 : ({text:"),
+    # v24: 커서를 본문 끝에 못 둔 카드(kkumi_api end — p.x)는 넣지 않고 건너뜀 (글 줄 가운데 들어가 그 줄을 끊지 않게 · 원래 차례에서도 뺌)
+    # v24: press(칸, 1) = 그 칸 오른쪽 아래 끝을 누름 (kkumi_api end — 마지막 글 줄 끝에 커서 · 없으면 가운데 그대로)
+    ("const press = e => fire(e, ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'], mid_(e));", "const press = (e, p) => fire(e, ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'], p ? (p = e.getBoundingClientRect(), {x: p.right - 2, y: p.bottom - 4}) : mid_(e));"),
+    # v24 (주소 자리): 포스트잇 툴바 길이 못 나온 포스트잇 안에 든 다음 글 알림(R.stuck)은 뺌 — 에디터 길 판의 포스트잇은 에디터 부품 (못 나온 글은 lite 포스트잇 점검이 그대로 잡음)
+    ("  else R.stuck = [Q(), i];\n", ""),
+    ("      if (R.stuck && probe && tz(R.stuck[0].textContent).includes(tz(probe))) R.bad.push('포스트잇 ' + R.stuck[1] + \" 안에 든 글 '\" + probe + \"'\");\n      R.stuck = 0;\n", ""),
+    ("      const why = await card(p.u);\n", "      const why = p.x || await card(p.u);\n"),
 )
 # 기본 판(에디터 속 길 꺼짐)의 진행기 껍데기는 v19 그대로: 판 번호 19 · 가운데 글 알아보기(MID)는 옛 식 (v20 MID 넓힘은 에디터 속 길 판에만 — 12/26 밤)
 OFF_V = 19
-OFF_SHELL = (("const V = 23;\n", f"const V = {OFF_V};\n"),  # 진행기 판(V)이 바뀌면 여기 23 도 (기본 판을 새로 낼 때는 OFF_V 도)
+OFF_SHELL = (("const V = 24;\n", f"const V = {OFF_V};\n"),  # 진행기 판(V)이 바뀌면 여기 24 도 (기본 판을 새로 낼 때는 OFF_V 도)
+             # v24: 차례 다른 자리 알림은 에디터 길 판에만 (기본 판 v19 는 글자 하나 다르지 않게 — 옛 두 줄로 되돌림)
+             ("""  const sh = K.shape(), a = sh.split(' '), b = R.want.split(' ');\n  let i = 0;\n  while (a[i] && a[i] == b[i]) i++;\n"""
+              """  if (sh !== R.want && !(re && noC(sh) === noC(R.want))) P.push('글 차례가 원고와 달라요 ' + i + ':' + a[i] + '/' + b[i]);\n""",
+              """  const sh = K.shape();\n  if (sh !== R.want && !(re && noC(sh) === noC(R.want))) P.push('글 차례가 원고와 달라요');\n"""),
              ("const MID = it => { const a = it.html.match(/<p[^>]*>(?!<img|<br>|<\\/)/g) || []; return a.filter(x => /center/.test(x)).length * 2 > a.length; };\n",
               "const MID = it => (it.html.match(/<p style=\"text-align:center\">(?!<img)/g) || []).length * 2 > (it.html.match(/<p[ >]/g) || []).length;\n"))
 CUT = ("const ask = () => new Promise(res => {\n", "  setTimeout(() => box.focus(), 50);\n});\n")  # ⑤ 붙여넣기 칸 — 처음 줄부터 끝 줄까지 뺌

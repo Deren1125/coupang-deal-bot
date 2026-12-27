@@ -34,7 +34,7 @@ def test_v21_sources() -> None:
     assert "'TX:' + e + cs().length + dg()" in API_SRC  # 진단 dg 가 부품 수 뒤에
     on, off = autopub.runner(True), autopub.runner(False)
     assert "button[data-value='line1']" in on and "button[data-value='line1']" not in off  # 누름 길 긴 선은 에디터 길 판에만 (끈 판은 v19 그대로)
-    assert "const V = 23;" in on and "const V = 19;" in off
+    assert "const V = 24;" in on and "const V = 19;" in off
 
 
 # 가짜 에디터: 글 부품을 받지 않고 ERROR 이벤트만 냄 (진짜 SE ONE execCommand 처럼 오류를 삼킴) · 받은 글 부품 몸을 모두 적음

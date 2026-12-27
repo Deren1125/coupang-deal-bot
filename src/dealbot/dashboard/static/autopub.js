@@ -11,7 +11,7 @@
    네이버가 자동입력 방지·보호조치·이용 제한·한도 안내를 보이면 풀지 않고 그 자리에서 멈춘다 → 대시보드가 그 블로그를 24시간 쉬게 함.
    알림·확인·입력 창은 쓰지 않는다 (사파리에서 멈춤 — 모두 화면의 한 줄과 단추 하나로). */
 async CFG => {
-const V = 23;
+const V = 24;
 const W = window, D0 = document, S = m => new Promise(r => setTimeout(r, m));
 // 한글 글은 autopub.py 가 Z('…') 로 줄여 넣는다 (seoi.pack — 한 번에 책갈피 one.js 와 같은 Z · 껍데기만 · 정규식 안에 따옴표 없음 · 한글 글 안에 역슬래시 없음)
 // v16: 한글 글자 표 (autopub.py _repack 이 채움 — 자주 쓰는 20자는 G~Z 한 글자 · 다음 216자는 A~F + 36진 한 글자 · 표에 없는 글자 ~xxxx · .xx · 빈칸 _)
@@ -342,8 +342,11 @@ const lite = (it, R, re) => {
   if (K.quotes().length < R.quotes[1]) P.push('포스트잇 ' + K.quotes().length + '/' + R.quotes[1]);
   else pits(src, P);
   if (!re && K.cards() < R.cards[1]) P.push('링크 카드 ' + K.cards() + '/' + R.cards[1]);
-  const sh = K.shape();
-  if (sh !== R.want && !(re && noC(sh) === noC(R.want))) P.push('글 차례가 원고와 달라요');
+  // v24 (주인 12/27 16:1x — 자주 뜨는데 어디가 다른지 안 보임): 처음 다른 자리 하나를 같이 — '<몇째(0부터)>:<화면 종류>/<원고 종류>' (끝이면 undefined)
+  const sh = K.shape(), a = sh.split(' '), b = R.want.split(' ');
+  let i = 0;
+  while (a[i] && a[i] == b[i]) i++;
+  if (sh !== R.want && !(re && noC(sh) === noC(R.want))) P.push('글 차례가 원고와 달라요 ' + i + ':' + a[i] + '/' + b[i]);
   if (!!it.disc !== DISC.test(bt)) P.push(it.disc ? '제휴 고지가 빠졌어요' : '원고에 없는 제휴 고지');
   return P;
 };

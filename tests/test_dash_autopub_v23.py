@@ -58,7 +58,7 @@ def test_v23_sources_copy_components_and_never_re_add_through_the_editor() -> No
     assert "D.body.textContent" in API_SRC and "fontSizeCode: 'fs15'" in API_SRC and "followCurrentAlign: false" in API_SRC
     assert "const N = () => AP != AL" in API_SRC  # 1.81.0 꼴 (표 이름이 appendComponents) 에서만 꾸밈 기본값·정렬 옵션 — 2.21.0 은 그대로
     on = autopub.runner(True)
-    assert "const V = 23;" in on and "ps.at(-1)" not in autopub.runner(False)  # API_PATCHES 의 .at(-1) 줄이기는 에디터 길 판에만
+    assert "const V = 24;" in on and "ps.at(-1)" not in autopub.runner(False)  # API_PATCHES 의 .at(-1) 줄이기는 에디터 길 판에만
 
 
 @needs_node

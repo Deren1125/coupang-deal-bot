@@ -52,7 +52,7 @@ const seek = () => {
   try {
     for (const s of [W.SE, f.o ? 0 : window.SE]) for (const l of [s?.launcher, s]) {
       const es = l?._editors, ks = Object.keys(es ?? 0), e = es && (es.blogpc001 ?? (ks[1] ? 0 : es[ks[0]]));
-      const m = e ? '' + ['execCommand', 'getDocumentData', 'setDocumentTitle', 'getDocumentTitle', 'isEmptyDocumentContent'].filter(k => !e[k]) : 'ED';
+      const m = e ? '' + ['execCommand', 'getDocumentData', 'getDocumentTitle'].filter(k => !e[k]) : 'ED';
       if (!m) return E = e, IM = (C = l.COMMAND ?? s.COMMAND ?? 0).IMAGE ?? 0, AP = C.COMMON?.APPEND_COMPONENTS ?? AL, 1;
       if (es) Y = 'FN:' + m + ks.length;
     }
@@ -121,16 +121,18 @@ const cn = (t, s) => tz(t).split(tz(s)).length - 1, mc = s => cn(JSON.stringify(
 //   맨 끝이 글이고 커서가 이미 그 글 끝이면(appendComponents 바로 뒤) 그대로 ·
 //   아니면(선·인용구 뒤 · 커서가 다른 곳) 빈 글 부품을 맨 끝에 붙여 커서를 끝으로 (빈 글은 앞 글에 합쳐지거나 사진이 그 자리를 차지 — 줄이 늘지 않음) 한 번 더 봄.
 // 커서가 본문 맨 끝에 있으면 true (아니면 false — 사진을 에디터 명령으로 넣지 않음)
-const end = () => {
-  try {
-    for (let n = 0; n < 2; n++) {
-      const a = cs(), l = a.at(-1), s = E.getSelection().focus, v = l['@ctype'] == 'text' && l.value, p = v && v.at(-1), x = p && p.nodes.at(-1);
-      if (v && v.every(q => q.nodes.every(y => !y.value))) { E.focusComponentById(l.id); return a.length > 1 && E.getSelection().focus.compId == l.id; }
-      if (x && s.nodeId == x.id && s.offset == x.value.length) return true;
-      if (!n) add(tc([par(kids('<p>')[0])]));
-    }
-  } catch (e) {}
-  return false;
+// 하루치 v24 (주인 12/27 16:1x 굿파트너2 — 「함께 보면」 링크 카드가 앞 글 줄 가운데 들어가 그 줄이 끊김 · '글 차례가 원고와 달라요'): 1.81.0 의 focusComponentById 는 화면만 옮기고 커서는 그대로 →
+//   맨 끝이 빈 글(사진 뒤)인데 focusComponentById 로 커서가 안 오면 · 또는 빈 글을 붙여도 커서가 끝이 아니면 마지막 글 줄 오른쪽 끝을 한 번 누름 (1.81.0·2.21.0 모두 눌린 자리로 커서를 옮김 — 모의 화면에서 확인) 뒤 다시 봄 (볼 때마다 0.4초 먼저 기다림 — 붙인 뒤 늦게 옮겨 가는 커서까지) ·
+//   그래도 끝이 아니면 거짓 (카드는 넣지 않고 건너뜀 — 글 줄 가운데 들어가지 않게 · 사진은 원래 길)
+const end = async () => {
+  for (let n = 0; n < 3; n++) try {
+    await S(400);
+    const l = cs().at(-1), v = l['@ctype'] == 'text' && l.value, x = v && v.at(-1).nodes.at(-1), e = v && !v.some(q => q.nodes.some(y => y.value));
+    e && E.focusComponentById(l.id);
+    const s = E.getSelection().focus;
+    if (e ? s.compId == l.id : x && s.nodeId == x.id && s.offset == x.value.length) return 1;
+    n || e ? press(body_().at(-1), 1) : add(tc([par(kids('<p>')[0])]));
+  } catch (r) {}
 };
 const kids = h => [...new DOMParser().parseFromString(h, 'text/html').body.children];
 // 화면 글 세기 (빈칸·안 보이는 글자 모두 빼고 — SE ONE 은 글자 조각마다 \ufeff 를 붙임)
@@ -150,7 +152,7 @@ const g = async p => {
   } else if (p.k == 'quote') c = tc(kids(p.html).map(e => par(e)), p.h ? 'default' : 'quotation_postit', 'quotation');
   else if (p.k == 'rule') c = {id: id(), layout: p.L ? 'line1' : 'default', align: 'center', '@ctype': 'horizontalLine'};
 // 링크 카드는 꾸미기 원래 길(툴바) — 그 전에 에디터 커서를 맨 끝으로 (v21 · 사진은 꾸미기 pic 이 f.i 로)
-  else return p.k == 'card' && end(), false;
+  else return p.k == 'card' && !await end() && (p.x = 1), false;
 // v23: 인용구도 끝 줄로 셈 (1.81.0 에서 새 id 를 못 셌음 · 인용구가 글로 바뀌어 들어가도 또 넣지 않게) · 빈 줄만인 글 조각(보이는 글 없음)은 던지지 않았으면 들어간 것 (1.81.0 은 사진 뒤 빈 글에 합침 — 새 id 가 없어 TX:W4 · 빈 줄은 다시 넣거나 붙일 것이 없음)
 //   넓은 확인 bc: 조각 첫 줄·끝 줄의 뒤 12자가 화면 전체 글(D.body)·모형에 늘었나 — 다시 넣기 전에 한 번 더 봄 (어디든 들어갔으면 또 넣지 않음)
   const q0 = quotes(), l0 = lines(), ln = (p.lines ?? []).filter(tz), pr = ln.at(-1)?.slice(0, 20) ?? '', n0 = pr && cnt(pr), m0 = pr && mc(pr), i0 = new Set(cs().map(x => x.id)),
@@ -198,7 +200,8 @@ f.t = async t => {
   } catch (e) { Y = 'X:' + e, E = null, X = 1; }
   return !!T;
 };
-f.y = () => Y.slice(0, 60);
+// v24: 60자 자르기 뺌 (주소 자리 — 하루치가 메모·멈춤 글을 300자로 자름)
+f.y = () => Y;
 // v21: 에디터 커서를 제목 칸으로 (focusTitle — 누름 없이) → 꾸미기 titleMid 의 도구줄 '가운데'가 제목에 먹음 (진짜 SE ONE 2.21.0 모의 화면: 제목 부품 align center)
 f.f = () => { try { return E.focusTitle(), 1; } catch (e) {} };
 // v18 (주인 12/26 03:04 진짜 아이패드 v17 — '① 제목 칸을 한 번 눌러 주세요 · 에디터 길 IM:INSERT_IMAGES,INSERT_IMAGE_FILES,(주소로 넣는 명령)' — 머리말):
@@ -219,9 +222,9 @@ f.f = () => { try { return E.focusTitle(), 1; } catch (e) {} };
 // 돌려주는 값: 1 (true) 넘김 · 0 못 넘김 → 꾸미기 원래 길(파일 붙여넣기) · 2 붙여넣지도 않음 ('사진 안 들어감' — 커서를 본문 끝에 못 뒀고 누름 없는 길 · 본문 누름을 안 함)
 let P, H;
 // 붙여넣기 전 본문 누름 (누름 없는 길만 · 그 글에서 한 번 — H 1 누름 · 2 안 누름) → 붙여도 되면 1 (커서를 본문 끝으로)
-const bd = async () => (H ??= !f.h || await f.h() ? 1 : 2) < 2 && (end(), 1);
+const bd = async () => (H ??= !f.h || await f.h() ? 1 : 2) < 2 && (await end(), 1);
 f.i = async file => {
-  const e = seek() && end(), data = [{file}], n = nImg();
+  const e = seek() && await end(), data = [{file}], n = nImg();
   if (!e && !T) return !1;
   Y = e ? 'IMP' : 'IMP E';
   for (const k of ['INSERT_IMAGE_FILES', 'INSERT_IMAGES']) if (e && (P ? P == k : IM[k])) {
