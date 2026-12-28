@@ -115,21 +115,48 @@ async def test_api_dayall_under_login_and_off_switch(bot: DealBot) -> None:  # n
     assert st in (401, 403) and "code" not in v or not str(v.get("code", "")).startswith("javascript:")
     st, v, _ = await get_json(bot, "/dashboard/api/dayall", session_headers(bot))
     assert st == 200 and v["code"].startswith("javascript:") and v["version"] == autopub.version() and v["steps"] == list(dayall.STEPS)
+    assert v["note"].startswith(f"지금 판 v{autopub.version()}·전부 — 끝 줄 맨 끝이 'v{autopub.version()}·전부' 면 이 하나로 책갈피")
+    # 12/28 18시: 새로 고치기 전 옛 연결 탭(칸 이름 '(발행까지)' — only 없이 부름)도 하나로를 받음 · 발행만은 ?only=1 로만
+    st, o, _ = await get_json(bot, "/dashboard/api/autopub", session_headers(bot))
+    assert st == 200 and o["code"] == v["code"] and o["note"].startswith(dayall.OLD_TAB + " · 지금 판 v")
+    st, a, _ = await get_json(bot, "/dashboard/api/autopub?only=1", session_headers(bot))
+    assert st == 200 and a["code"] != v["code"] and plain(v["code"]).count(plain(a["code"])) == 1 and a["note"].startswith(f"지금 판 v{autopub.version()} — ")
     bot.settings.dashboard.auto_pub = False
     st, v, _ = await get_json(bot, "/dashboard/api/dayall", session_headers(bot))
     assert st == 403 and v["code"] == "off"
+    for q in ("", "?only=1"):
+        st, v, _ = await get_json(bot, "/dashboard/api/autopub" + q, session_headers(bot))
+        assert st == 403 and v["code"] == "off"
 
 
 def test_connect_tab_recommends_the_one_and_keeps_old_buttons_folded() -> None:
     lg = (t1.STATIC / "logins.js").read_text(encoding="utf-8")
     bm = lg.split("const BM = [", 1)[1].split("];", 1)[0]
-    assert bm.startswith("{api: 'dayall', a: 1, t: '하루치 한 번에 버튼 설치 — 발행 + 이웃 추가 + 통계 보내기 (책갈피 하나)'}, MORE,")
-    assert "{api: 'autopub', a: 1, old: 1," in bm and "{api: 'one', old: 1," in bm
+    assert bm.startswith("{api: 'dayall', a: 1, vs: '·전부', t: '★ 하루치 한 번에 (전부) 버튼 설치 — 발행 + 통계 보내기 + 이웃 추가 · 이것 하나만 깔면 돼요'}, MORE,")
+    # 12/28 18시 주인이 발행만 하는 칸을 깔았음 → 발행만은 '따로 쓰고 싶을 때' 안 · 이름·판에 '발행만' · ?only=1 로만 발행만 코드
+    assert "{api: 'autopub?only=1', a: 1, old: 1, vs: '·발행만', t: '하루치 한 번에 (발행만 · 옛) 버튼 설치 — 이건 발행만 해요 (통계·이웃 없음)'}" in bm and "{api: 'one', old: 1," in bm
+    assert "${b.vs || ''}" in lg
 
 
 # ---------------------------------------------------------------- 2) 누른 화면 고르기 (가짜 화면)
+# 다음 할 것 칸(#dabnx)이 화면에 보이는지 (12/28 18시 주인 아이패드 '링크가 안 보임'): 크기·화면 안·첫 링크 가운데를 누르면 그 링크(덮인 것 없음)·진행기 줄과 겹침·html 바로 아래
+GEO = r"""() => {
+  const all = [document, ...[...document.querySelectorAll('iframe,frame')].map(f => { try { return f.contentDocument; } catch (e) { return null; } }).filter(Boolean)];
+  for (const d of all) {
+    const e = d.getElementById('dabnx');
+    if (!e) continue;
+    const w = d.defaultView, r = e.getBoundingClientRect(), as = [...e.querySelectorAll('a')], u = d.getElementById('apb'), ur = u && u.getBoundingClientRect();
+    const hit = as.every(a => { const q = a.getBoundingClientRect(), h = d.elementFromPoint(q.left + q.width / 2, q.top + q.height / 2); return q.height > 0 && q.bottom <= w.innerHeight + 1 && !!h && (h === a || a.contains(h)); });
+    return {n: all.filter(x => x.getElementById('dabnx')).length, h: Math.round(r.height), top: Math.round(r.top), bottom: Math.round(r.bottom), H: w.innerHeight, links: as.length, hit,
+      shown: r.height > 0 && r.top >= 0 && r.bottom <= w.innerHeight + 1 && w.getComputedStyle(e).visibility === 'visible' && hit,
+      over: ur && ur.height ? Math.max(0, Math.round(Math.min(r.bottom, ur.bottom) - Math.max(r.top, ur.top))) : 0, html: e.parentNode === d.documentElement,
+      bar: u && u.firstChild ? u.firstChild.textContent : '', tag: !!(u && u.querySelector('.dabt'))};
+  }
+  return null;
+}"""
 ROUTE = r"""
 const PW = require('playwright');
+const GEO = __GEO__;
 (async () => {
   const [code, sj] = process.argv.slice(1), S = JSON.parse(sj), E = S.eng;
   const b = await (E.engine === 'webkit' ? PW.webkit : PW.chromium).launch();
@@ -140,14 +167,18 @@ const PW = require('playwright');
   await c.route('**/*', async r => {
     const u = new URL(r.request().url());
     if (u.host === 'dash.example') { out.dash.push(u.pathname + ' ' + (r.request().postData() || ''));
-      return r.fulfill({headers: {'Access-Control-Allow-Origin': '*'}, contentType: 'application/json', body: JSON.stringify({ok: true, next: null, left: 0, n: 1, m: 0, wait: 0, text: '데런픽: 지금 올릴 준비된 글이 없어요'})}); }
+      return r.fulfill({headers: {'Access-Control-Allow-Origin': '*'}, contentType: 'application/json', body: JSON.stringify({ok: true, next: null, left: 0, n: 1, m: 0, wait: 0, text: S.ntext || '데런픽: 지금 올릴 준비된 글이 없어요'})}); }
     const pg = S.pages[u.host + u.pathname];
     return r.fulfill({contentType: 'text/html; charset=utf-8', body: pg || '<!doctype html><meta charset=utf-8><body><p>다른 화면</p></body>'});
   });
   await p.goto(S.start);
+  if (S.pre) await p.evaluate(S.pre);
   for (let i = 0; i < (S.presses || 1); i++) {
     p.evaluate(code).catch(e => { out.errors.push(String(e)); });
     await p.waitForTimeout(S.wait || 2500);
+    if (S.mid) { await p.evaluate(S.mid); await p.waitForTimeout(S.wait2 || 1500); }
+    const geos = [];
+    for (const t of S.at || []) { await p.waitForTimeout(t); geos.push(await p.evaluate(GEO).catch(e => ({err: String(e)}))); }
     out.runs.push(await p.evaluate(() => {
       const all = [document, ...[...document.querySelectorAll('iframe,frame')].map(f => { try { return f.contentDocument; } catch (e) { return null; } }).filter(Boolean)];
       const pick = id => all.map(d => d.getElementById(id)).filter(Boolean);
@@ -155,7 +186,7 @@ const PW = require('playwright');
       return {url: location.href, menu: m.length, menuText: m[0] ? m[0].firstChild.textContent : '', menuLinks: m[0] ? [...m[0].querySelectorAll('a')].map(x => x.textContent + '|' + x.href + '|' + (x.target || '')) : [],
         nx: n.length, nxLinks: n[0] ? [...n[0].querySelectorAll('a')].map(x => x.textContent + '|' + x.href + '|' + x.target) : [], bar: a[0] ? a[0].firstChild.textContent : '',
         sb1: !!document.getElementById('sb1card')};
-    }).catch(e => ({err: String(e)})));
+    }).then(r => ({...r, geos})).catch(e => ({err: String(e)})));
   }
   console.log(JSON.stringify(out));
   await b.close();
@@ -167,7 +198,7 @@ LATE = "<!doctype html><meta charset=utf-8><body><p>글쓰기 여는 중</p><scr
 
 def _route(engine: str, start: str, pages: dict[str, str] | None = None, **kw: Any) -> dict[str, Any]:
     env = _env(engine)
-    r = subprocess.run([NODE, "-e", ROUTE, built(FakeDb()), json.dumps({"eng": ENGINES[engine], "start": start, "pages": pages or {}, **kw}, ensure_ascii=False)],
+    r = subprocess.run([NODE, "-e", ROUTE.replace("__GEO__", GEO), built(FakeDb()), json.dumps({"eng": ENGINES[engine], "start": start, "pages": pages or {}, **kw}, ensure_ascii=False)],
                        capture_output=True, text=True, timeout=300, env=env)
     assert r.returncode == 0, r.stderr[-3000:]
     return json.loads(r.stdout)
@@ -204,8 +235,59 @@ def test_write_address_with_a_late_editor_waits_then_runs_the_day_and_offers_nex
     run = got["runs"][0]
     assert got["dialogs"] == [] and got["errors"] == [] and run["menu"] == 0
     assert [d.split(" ")[0] for d in got["dash"]] == ["/dashboard/api/autopub_act"] and "a=next" in got["dash"][0] and "b=issue" in got["dash"][0] and "v=25" in got["dash"][0]
-    assert run["bar"].startswith("하루치 한 번에 · ") and "준비된 글이 없어요" in run["bar"]
+    assert run["bar"].startswith("하루치 한 번에 · ") and "준비된 글이 없어요" in run["bar"] and run["bar"].endswith(f" · v{autopub.version()}·전부")
     assert run["nx"] == 1 and run["nxLinks"] == [f"① 통계 보내기|{SAPP}?blogId=derenpick|_blank", f"② 이웃 추가|{FEED}|_blank"]
+
+
+NX_LINKS = [f"① 통계 보내기|{SAPP}?blogId=derenpick|_blank", f"② 이웃 추가|{FEED}|_blank"]
+OWNER_END = "트로트: 지금 올릴 준비된 글이 없어요"
+# 진행기 줄을 다시 그리고 · 몸을 바꾸고 · 다음 할 것 칸을 지움 (12/28 가설 a — 진행기·네이버 화면이 끝난 뒤 줄을 다시 쓰는 경우)
+WIPE_JS = "(" + "() => {\n" + "  const u = document.getElementById('apb');\n  if (u) { const t = u.firstChild.textContent; u.innerHTML = u.innerHTML; u.firstChild.textContent = t; }\n" \
+    "  const e = document.getElementById('dabnx');\n  if (e) e.remove();\n" \
+    "  const nb = document.createElement('body'); nb.append(...document.body.childNodes); document.body.replaceWith(nb);\n}" + ")()"
+
+
+def _shown(run: dict[str, Any], n: int) -> None:
+    assert len(run["geos"]) == n, run
+    for g in run["geos"]:
+        assert g and g["n"] == 1 and g["html"] and g["shown"] and g["links"] == 2 and g["over"] == 0 and g["tag"], g
+
+
+@needs_node
+@pytest.mark.parametrize("engine", ENG)
+def test_owner_1228_ending_card_stays_on_screen_5s_and_30s_even_when_the_bar_is_redrawn(engine: str) -> None:
+    """12/28 18시 주인 끝 줄 '트로트: 지금 올릴 준비된 글이 없어요 …' 뒤 — 줄 안을 다시 그리고 몸을 바꾸고 칸을 지워도 1초 안에 다시 · 5초·30초 뒤 화면 안 · 누를 수 있음."""
+    got = _route(engine, "https://blog.naver.com/derenpick/postwrite", {"blog.naver.com/derenpick/postwrite": ED}, wait=1500, ntext=OWNER_END, mid=WIPE_JS,
+                 wait2=1500, at=[2000, 25000])
+    run = got["runs"][0]
+    assert got["dialogs"] == [] and got["errors"] == [] and run["menu"] == 0 and run["nxLinks"] == NX_LINKS
+    assert run["bar"] == f"하루치 한 번에 · {OWNER_END} · 올린 글 0 · 할 일 체크 0 · v{autopub.version()}·전부", run["bar"]
+    _shown(run, 2)
+
+
+@needs_node
+@pytest.mark.parametrize("engine", ENG)
+def test_one_by_one_mode_card_sits_above_the_bottom_bar(engine: str) -> None:
+    """'글마다 한 번'(apbd) — 진행기 줄이 화면 아래에 붙음 → 다음 할 것 칸은 그 바로 위 (겹치지 않음) · 5초·30초."""
+    got = _route(engine, "https://blog.naver.com/derenpick/postwrite", {"blog.naver.com/derenpick/postwrite": ED}, wait=1500, pre="localStorage.setItem('apbd', '1')",
+                 at=[3500, 25000])
+    run = got["runs"][0]
+    assert got["errors"] == [] and run["nx"] == 1 and run["nxLinks"] == NX_LINKS
+    _shown(run, 2)
+    assert all(g["bottom"] <= g["H"] - 20 for g in run["geos"]), run["geos"]  # 화면 맨 아래 줄 위
+
+
+@needs_node
+@pytest.mark.parametrize("engine", ["chromium", "ipad-webkit"])
+def test_pressed_while_another_run_is_busy_still_offers_next_steps_when_it_ends(engine: str) -> None:
+    """다른 진행기(옛 발행만 책갈피 등)가 도는 중에 하나로를 누름 — 그 진행기가 끝 줄을 쓰면 1초 안에 다음 할 것 (약속을 기다리지 않음)."""
+    pre = ("window.__apr = 1; const u = document.createElement('div'); u.id = 'apb'; u.style.cssText = 'position:fixed;left:0;right:0;bottom:0';"
+           "const b = document.createElement('div'); b.textContent = '하루치 한 번에 · 2/2 「글」 지금 발행 — 확인하는 중'; u.append(b); document.body.append(u);")
+    mid = f"document.getElementById('apb').firstChild.textContent = '하루치 한 번에 · {OWNER_END} · 올린 글 2 · 할 일 체크 2 · 할 일 줄 체크 ✓ · v25'; window.__apr = 0;"
+    got = _route(engine, "https://blog.naver.com/derenpick/postwrite", {"blog.naver.com/derenpick/postwrite": ED}, wait=2500, pre=pre, mid=mid, wait2=1500, at=[3500])
+    run = got["runs"][0]
+    assert got["errors"] == [] and got["dash"] == [] and run["nx"] == 1 and run["nxLinks"] == NX_LINKS and run["bar"].endswith("· v25·전부")
+    _shown(run, 1)
 
 
 @needs_node
@@ -232,7 +314,9 @@ def test_blogauto_v24_fixtures_carry_rich_marks() -> None:
 
 
 NX_PATCH = ("out.url = p.url(); out.outside = outside_;",
-            "await p.waitForTimeout(1500); out.nx = []; for (const x of p.frames()) { try { const v = await x.evaluate(() => { const e = document.getElementById('dabnx'); "
+            "await p.waitForTimeout(1500); out.geos = []; if (opt.wipe) { for (const x of p.frames()) await x.evaluate(WIPE).catch(() => {}); }\n"
+            "  for (const t of opt.at || []) { await p.waitForTimeout(t); let g = null; for (const x of p.frames()) { try { g = g || await x.evaluate(GEO_); } catch (e) {} } out.geos.push(g); }\n"
+            "  out.nx = []; for (const x of p.frames()) { try { const v = await x.evaluate(() => { const e = document.getElementById('dabnx'); "
             "return e ? [e.firstChild.textContent, ...[...e.querySelectorAll('a')].map(a => a.textContent + '|' + a.href + '|' + a.target)] : null; }); if (v) out.nx.push(v); } catch (e) {} }\n"
             "  out.url = p.url(); out.outside = outside_;")
 OPT_PATCH = ("const q = r.request(), u = new URL(q.url());",
@@ -242,13 +326,28 @@ OPT_PATCH = ("const q = r.request(), u = new URL(q.url());",
 TAP_PATCH = ("p.evaluate(loader).catch(() => {}); };", "p.evaluate(loader).catch(() => {}); if (opt.retap && out.taps === 1) setTimeout(() => { out.retapped = 1; p.evaluate(loader).catch(() => {}); }, opt.retap); };")
 
 
+# 주인 12/28 18시 끝 줄 그대로: 대시보드 답 글 (트로트 · 할 일 줄 체크 ✓) · 끝 줄은 하나로 표시(·전부)까지 끝으로 봄
+TXT_PATCH = ("text: '데런픽: 지금 올릴 준비된 글이 없어요'", "text: opt.ntext || '데런픽: 지금 올릴 준비된 글이 없어요'")
+DTX_PATCH = ("'데런픽 하루치 한 번에는 24시간 쉬어요' : ''", "'데런픽 하루치 한 번에는 24시간 쉬어요' : (opt.dtext || '')")
+END_PATCH = ("if (/ · v\\d+$/.test(bar) ||", "if (/ · v\\d+(·전부)?$/.test(bar) ||")
+GEO_PATCH = ("const {chromium} = require('playwright');", "const {chromium} = require('playwright');\nconst GEO_ = __GEO__, WIPE = __WIPE__;")
+# 진행기가 끝난 뒤 화면을 다시 그리는 경우 (12/28 가설 a): 줄(#apb) 안을 통째로 다시 그리고 · 몸(body)을 바꾸고 · 다음 할 것 칸을 지움 → 1초 안에 다시 떠야 함
+WIPE = r"""() => {
+  const u = document.getElementById('apb');
+  if (u) { const t = u.firstChild.textContent; u.innerHTML = u.innerHTML; u.firstChild.textContent = t + ' · 할 일 줄 체크 ✓'; }
+  const e = document.getElementById('dabnx');
+  if (e) e.remove();
+  if (document.body && document.body.tagName === 'BODY') { const nb = document.createElement('body'); nb.append(...document.body.childNodes); document.body.replaceWith(nb); }
+}"""
+
+
 def _flow() -> str:
     from tests import test_dash_autopub_real as tr
     f = tr.REAL_FLOW
-    for a, b in (NX_PATCH, OPT_PATCH, TAP_PATCH):
+    for a, b in (NX_PATCH, OPT_PATCH, TAP_PATCH, TXT_PATCH, DTX_PATCH, END_PATCH, GEO_PATCH):
         assert f.count(a) == 1, a
         f = f.replace(a, b)
-    return f
+    return f.replace("__GEO__", GEO).replace("__WIPE__", WIPE)
 
 
 def _real(engine: str, ver: str, posts: list[dict[str, Any]], *, og: bool = False, **opt: Any) -> dict[str, Any]:
@@ -307,8 +406,15 @@ def _published(got: dict[str, Any], posts: list[dict[str, Any]], text: bool = Tr
         assert not any(k.startswith("paste") for k in x["calls"]), x["calls"]
         if text:
             t27._text_complete(x["text"], p["html"], p["title"])
-    assert got["end"].endswith(f" · v{autopub.version()}") and f"올린 글 {len(posts)}" in got["end"], got["end"]
+    assert got["end"].endswith(f" · v{autopub.version()}·전부") and f"올린 글 {len(posts)}" in got["end"], got["end"]
     assert got["nx"] == [NX_OK], got["nx"]  # 끝 줄 아래 다음 할 것 (하나만 · 새 탭 · 내 블로그 통계)
+    _seen(got["geos"])
+
+
+def _seen(geos: list[Any]) -> None:
+    """다음 할 것 칸이 화면에 보임 (12/28 18시 주인 아이패드 '링크가 안 보임'): 하나 · html 바로 아래 · 화면 안 · 두 링크 모두 누를 수 있음(덮인 것 없음) · 진행기 줄과 안 겹침."""
+    for g in geos:
+        assert g and g["n"] == 1 and g["html"] and g["shown"] and g["links"] == 2 and g["over"] == 0 and "·전부" in g["bar"], g
 
 
 @needs_node
@@ -317,10 +423,28 @@ def _published(got: dict[str, Any], posts: list[dict[str, Any]], text: bool = Tr
 def test_real_se_one_day_with_blogauto_v24_four_blogs_then_next_steps(engine: str, ver: str) -> None:
     """Blog-Auto 19b3bb49 (paste.VERSION 24) 드라마(트로트)·라커룸·데런픽·투어스 묶음 — 하나로 책갈피를 글쓰기 화면에서 한 번 · 누름 0 으로 네 편 발행 → 다음 할 것 링크."""
     posts = _posts([_ba("finance"), _ba("hotdeal"), _ba("issue"), _ba("tws")])
-    got = _real(engine, ver, posts)
+    got = _real(engine, ver, posts, at=[3500])
     _published(got, posts)
+    assert len(got["geos"]) == 1
     for p, x in zip(posts[:3], got["pub"][:3], strict=True):
         assert x["tags"] and x["cat"], (p["title"], x["tags"], x["cat"])
+
+
+ROUNDS = range(int(os.environ.get("DAYALL_ROUNDS", "1")))
+
+
+@needs_node
+@pytest.mark.parametrize("rnd", ROUNDS)
+@pytest.mark.parametrize("ver", ["1.81.0", "2.21.0"])
+@pytest.mark.parametrize("engine", ENG)
+def test_real_owner_1228_two_posts_then_nothing_left_card_visible_5s_30s(engine: str, ver: str, rnd: int) -> None:
+    """12/28 18시 주인 아이패드 끝 그대로: 두 편 올리고 '트로트: 지금 올릴 준비된 글이 없어요 · 올린 글 2 · 할 일 체크 2 · 할 일 줄 체크 ✓' —
+    끝난 뒤 줄 안을 다시 그리고 몸을 바꾸고 칸을 지워도 다음 할 것 칸이 5초·30초 뒤 화면 안 (DAYALL_ROUNDS=3 이면 세 번)."""
+    posts = _posts([_ba("finance"), _ba("issue")])
+    got = _real(engine, ver, posts, ntext=OWNER_END, dtext="할 일 줄 체크 ✓", wipe=1, at=[3500, 25000])
+    _published(got, posts)
+    assert got["end"] == f"하루치 한 번에 · {OWNER_END} · 올린 글 2 · 할 일 체크 2 · 할 일 줄 체크 ✓ · v{autopub.version()}·전부", got["end"]
+    assert len(got["geos"]) == 2
 
 
 @needs_node
@@ -351,10 +475,11 @@ def test_real_1_81_drama_card_and_pick_from_1227_then_next_steps(engine: str) ->
 @pytest.mark.parametrize("engine", ["chromium", "ipad-webkit"])
 def test_real_1_81_dashboard_down_stops_with_one_line_and_still_offers_next_steps(engine: str) -> None:
     posts = _posts([_ba("issue")])
-    got = _real(engine, "1.81.0", posts, down=1, give_up=120)
+    got = _real(engine, "1.81.0", posts, down=1, give_up=120, at=[3500])
     assert got["dialogs"] == [] and got["pub"] == [] and got["done"] == []
-    assert got["end"] == f"하루치 한 번에 · {autopub_down()} · 올린 글 0 · 할 일 체크 0 · v{autopub.version()}", got["end"]
+    assert got["end"] == f"하루치 한 번에 · {autopub_down()} · 올린 글 0 · 할 일 체크 0 · v{autopub.version()}·전부", got["end"]
     assert got["nx"] == [NX_OK]
+    _seen(got["geos"])
 
 
 def autopub_down() -> str:

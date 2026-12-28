@@ -1007,7 +1007,7 @@ def test_connect_tab_install_section_shows_today_and_copies_the_code(bot: DealBo
     assert out.returncode == 0, out.stderr
     got = json.loads(out.stdout)
     # 맨 위 = 꾸미기 카드 · 접기 첫째 = 하루치 한 번에 하나로 (발행 + 이웃 추가 + 통계 — 주인 12/28) · 옛 하루치(발행만)·이웃 한 번에는 '따로 쓰고 싶을 때' 안
-    assert got["folded"] == 2 and got["folds"][0].startswith("하루치 한 번에 버튼 설치 — 발행 + 이웃 추가 + 통계 보내기")
+    assert got["folded"] == 2 and got["folds"][0].startswith("★ 하루치 한 번에 (전부) 버튼 설치 — 발행 + 통계 보내기 + 이웃 추가")
     assert got["folds"][1] == "따로 쓰고 싶을 때 (옛 하루치 발행만 · 이웃 한 번에 · 이웃 관리 · 통계 보내기 · Ably 랭킹)"
     assert got["folds"][2].startswith("하루치 한 번에 (발행만 · 옛)") and got["folds"][3].startswith("이웃 한 번에 (이웃 서이추·들르기 + 통계 · 옛)")
     assert got["folds"][4] == "이웃 관리 버튼 설치 (서이추·이웃 들르기)"

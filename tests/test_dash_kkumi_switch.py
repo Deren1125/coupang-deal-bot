@@ -43,7 +43,7 @@ async def test_owner_turns_the_editor_path_on_and_off_from_safari(bot: DealBot, 
     assert r[0] == 200 and "켜짐" in r[1] and "기본" in r[1] and "name='on' value='0'" in r[1] and f"action='{kkumi.SWITCH_PATH}'" in r[1]
     kkumi.ack(bot.db, kkumi.ver(True))  # 주인이 기본(에디터 길) 판을 설치해 둔 상태
     assert not kkumi.is_new(bot.db)
-    st, v1, _ = await get_json(bot, "/dashboard/api/autopub", session_headers(bot))
+    st, v1, _ = await get_json(bot, "/dashboard/api/autopub?only=1", session_headers(bot))
     assert st == 200 and v1["version"] == autopub.version() == 25 and "appendComponentsCommand" in unquote(v1["code"])
 
     # 다른 사이트에서 보낸 폼 · 이상한 값은 안 바뀜
@@ -57,12 +57,12 @@ async def test_owner_turns_the_editor_path_on_and_off_from_safari(bot: DealBot, 
     r = await bot.web.dispatch("POST", kkumi.SWITCH_PATH, h, raw)
     assert r[0] == 200 and "꺼짐" in r[1] and "두 번 누름" in r[1] and "다시 설치" in r[1] and "v19" in r[1] and "value='1'" in r[1]
     assert bot.db.kv_get(kkumi.KV_API) == "0" and not kkumi.api_on(bot.db) and kkumi.is_new(bot.db)
-    st, v0, _ = await get_json(bot, "/dashboard/api/autopub", session_headers(bot))
+    st, v0, _ = await get_json(bot, "/dashboard/api/autopub?only=1", session_headers(bot))
     assert st == 200 and v0["version"] == 19 and "appendComponentsCommand" not in unquote(v0["code"]) and v0["code"] != v1["code"]
 
     # 다시 켜기 → 기본 판 그대로 (설치해 둔 지문과 같아 '새 판' 줄도 사라짐)
     h, raw = _form(s, "1")
     r = await bot.web.dispatch("POST", kkumi.SWITCH_PATH, h, raw)
     assert r[0] == 200 and "켜짐" in r[1] and bot.db.kv_get(kkumi.KV_API) == "1" and kkumi.api_on(bot.db) and not kkumi.is_new(bot.db)
-    st, v2, _ = await get_json(bot, "/dashboard/api/autopub", session_headers(bot))
+    st, v2, _ = await get_json(bot, "/dashboard/api/autopub?only=1", session_headers(bot))
     assert v2["code"] == v1["code"] and v2["version"] == 25

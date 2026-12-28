@@ -44,7 +44,7 @@
                                         → seoi.act: 간격·하루·한 시간 상한 (넘으면 429 + 알릴 글) · 이웃 글이면 댓글 초안 (claude CLI) · 서버는 네이버를 열지 않음
   GET  /dashboard/api/writebm           '글쓰기 한 번에' 책갈피 {code, len, steps, note?} (writebm.view — 열쇠가 든 진행기 통째 · 연결 탭 설치 칸을 펼칠 때만 · 주인 11/16)
                                         주인 11/16 14시 접음: 설정 dashboard.write_bm 이 false(기본)면 이것·write_act 둘 다 403 off '이제 안 써요 — 꾸미기 책갈피를 쓰세요'
-  GET  /dashboard/api/autopub           '하루치 한 번에 (발행까지)' 책갈피 {code, len, steps, version, note} (autopub.view — 열쇠가 든 진행기 통째 · 주인 11/23 · 설정 dashboard.auto_pub 을 끄면 403 off)
+  GET  /dashboard/api/autopub           ?only=1 = '하루치 한 번에 (발행만)' 책갈피 {code, len, steps, version, note} · only 없으면 하나로(dayall.view — 12/28 옛 연결 탭 화면 대비) (autopub.view — 열쇠가 든 진행기 통째 · 주인 11/23 · 설정 dashboard.auto_pub 을 끄면 403 off)
   GET  /dashboard/api/dayall            '하루치 한 번에' 하나로 {code, len, steps, version, note} (dayall.view — 하루치 진행기 + 이웃 한 번에를 한 책갈피에 · 누른 화면으로 하나만 · 주인 12/28 · auto_pub 을 끄면 403 off)
   POST /dashboard/api/autopub_act       그 책갈피가 묻는 곳 (로그인 없이 — 열쇠 k · 폼 · CORS 는 https://*.blog.naver.com 만) → autopub.act (데이터만): a=next 다음에 올릴 준비된 글·예약 시각·쉴 초 ·
                                         a=done 결과 (hold·ok·unsure·stop·fail·wall — ok 면 할 일 줄 체크 · wall 이면 그 블로그 24시간 쉼) · 서버는 네이버를 열지 않음
@@ -1019,6 +1019,13 @@ class DashApi:
         if not self.bot.settings.dashboard.auto_pub:
             return err(403, "off", autopub.OFF_TEXT)
         try:
+            if query.get("only") != "1":
+                # 12/28 18시 주인 아이패드: 옛 연결 탭 화면(새로 고치기 전 logins.js — 칸 이름 '(발행까지)')에서 이 길로 발행만 하는 책갈피를 깔았음 →
+                # 칸 이름과 상관없이 하나로(전부)를 줌. 발행만은 새 연결 탭의 '따로 쓰고 싶을 때' 칸(?only=1)에서만
+                from dealbot.dashboard import dayall
+                v = dayall.view(self.bot.db, self.bot.settings.dashboard.public_url, tz=ZoneInfo(self.bot.settings.app.timezone))
+                v["note"] = dayall.OLD_TAB + " · " + v["note"]
+                return jresp(200, v, {"Cache-Control": "no-store"})
             return jresp(200, autopub.view(self.bot.db, self.bot.settings.dashboard.public_url, tz=ZoneInfo(self.bot.settings.app.timezone)),
                          {"Cache-Control": "no-store"})
         except ValueError:

@@ -356,7 +356,7 @@ def test_connect_tab_install_section_copies_the_code(bot: DealBot, tmp_path: Pat
     got = json.loads(out.stdout)
     v = kkumi.version()
     assert got["head"] == [f"꾸미기 책갈피 (v{v})"] and len(got["folds"]) == 2
-    assert got["folds"][0].startswith("하루치 한 번에 버튼 설치 — 발행 + 이웃 추가 + 통계 보내기")  # 주인 12/28 — 책갈피 하나 (옛 하루치·이웃 한 번에는 접기 안)
+    assert got["folds"][0].startswith("★ 하루치 한 번에 (전부) 버튼 설치 — 발행 + 통계 보내기 + 이웃 추가")  # 주인 12/28 — 책갈피 하나 (옛 하루치·이웃 한 번에는 접기 안)
     assert got["folds"][1] == "따로 쓰고 싶을 때 (옛 하루치 발행만 · 이웃 한 번에 · 이웃 관리 · 통계 보내기 · Ably 랭킹)"
     assert got["steps"] == list(kkumi.STEPS) and got["clip"] == [kkumi.bookmarklet()] and got["toast"].startswith("복사했어요")
     assert got["notes"][1:] == [kkumi.check_line(), kkumi.USE] and f"맨 아래가 v{v}" in got["notes"][1]

@@ -361,7 +361,7 @@ async def _post(bot: DealBot, body: dict[str, str], **headers: str):  # type: ig
 async def test_api_code_needs_login_and_act_takes_key_only(bot: DealBot, tmp_path: Path) -> None:
     anon = {":peer": "127.0.0.1", "x-forwarded-for": "203.0.113.7"}
     assert (await bot.web.dispatch("GET", "/dashboard/api/autopub", anon))[0] == 401
-    status, v, hd = await get_json(bot, "/dashboard/api/autopub", session_headers(bot))
+    status, v, hd = await get_json(bot, "/dashboard/api/autopub?only=1", session_headers(bot))
     k = autopub.key(bot.db)
     assert status == 200 and k in unquote(v["code"]) and hd["Cache-Control"] == "no-store" and v["version"] == 19
     res = await _post(bot, {"k": k, "a": "code", "b": "issue"}, origin="https://blog.naver.com")
@@ -378,7 +378,7 @@ async def test_api_code_needs_login_and_act_takes_key_only(bot: DealBot, tmp_pat
     # 설정으로 끄면 코드 받기·이미 깐 책갈피 둘 다 403 (맞는 열쇠라도 목록을 주지 않음) · 연결 탭 칸도 숨김
     assert logins.view(bot)["autopub"] is True
     bot.settings.dashboard.auto_pub = False
-    status, v, _ = await get_json(bot, "/dashboard/api/autopub", session_headers(bot))
+    status, v, _ = await get_json(bot, "/dashboard/api/autopub?only=1", session_headers(bot))
     assert status == 403 and v["code"] == "off" and logins.view(bot)["autopub"] is False
     res = await _post(bot, {"k": k, "a": "next", "b": "issue"}, origin="https://blog.naver.com")
     assert res[0] == 403 and json.loads(res[1]) == {"ok": False, "code": "off", "text": autopub.OFF_TEXT}
@@ -386,8 +386,8 @@ async def test_api_code_needs_login_and_act_takes_key_only(bot: DealBot, tmp_pat
 
 async def test_connect_tab_entry_and_todo_card_progress_line(bot: DealBot, tmp_path: Path) -> None:
     js = (STATIC / "logins.js").read_text(encoding="utf-8")
-    assert "{api: 'autopub', a: 1, old: 1, t: '하루치 한 번에 (발행만 · 옛) 버튼 설치'}" in js.split("const BM = [", 1)[1].split("];", 1)[0]  # 12/28: 맨 위는 하나로(dayall) · 옛 하루치는 '따로 쓰고 싶을 때' 안
-    assert "b.d.version ? ` (v${b.d.version})` : ''" in js and "data.autopub !== false" in js
+    assert "{api: 'autopub?only=1', a: 1, old: 1, vs: '·발행만', t: '하루치 한 번에 (발행만 · 옛) 버튼 설치 — 이건 발행만 해요 (통계·이웃 없음)'}" in js.split("const BM = [", 1)[1].split("];", 1)[0]  # 12/28: 맨 위는 하나로(dayall) · 옛 하루치는 '따로 쓰고 싶을 때' 안 (?only=1 — 18시 주인이 발행만 칸을 깔았음)
+    assert "b.d.version ? ` (v${b.d.version}${b.vs || ''})` : ''" in js and "data.autopub !== false" in js
     rt = (STATIC / "routine.js").read_text(encoding="utf-8")
     assert "data.autopub[k]" in rt and "'data-id': 'autopub:' + k" in rt
     # 할 일 카드 한 줄: 준비된 글 수 → 올린 글 수 (GET /dashboard/api/routine 의 autopub — 블로그마다)

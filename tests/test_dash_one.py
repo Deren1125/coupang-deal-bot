@@ -134,9 +134,9 @@ async def test_api_gives_the_code_under_login_only_and_queue_says_whether_stats_
 def test_install_box_puts_one_first_and_folds_the_two_old_buttons() -> None:
     lg = (STATIC / "logins.js").read_text(encoding="utf-8")
     bm = lg.split("const BM = [", 1)[1].split("];", 1)[0]
-    apis = re.findall(r"api: '(\w+)'", bm)
+    apis = re.findall(r"api: '(\w+)", bm)
     assert apis == ["dayall", "autopub", "one", "seoi", "statscap", "ablyrank", "xhelper", "writebm"]  # 12/28: 하나로(dayall)가 접기 첫째 · 옛 하루치·이웃 한 번에는 접기 안 · 꾸미기는 BM 밖 맨 위 카드
-    assert re.findall(r"api: '(\w+)', (?:a: 1, )?old: 1", bm) == ["autopub", "one", "seoi", "statscap", "ablyrank", "xhelper", "writebm"] and bm.index("MORE") < bm.index("'autopub'")
+    assert re.findall(r"api: '(\w+)(?:\?only=1)?', (?:a: 1, )?old: 1", bm) == ["autopub", "one", "seoi", "statscap", "ablyrank", "xhelper", "writebm"] and bm.index("MORE") < bm.index("'autopub")
     assert "const KK = {api: 'kkumi'}, MORE = {t: '따로 쓰고 싶을 때 (옛 하루치 발행만 · 이웃 한 번에 · 이웃 관리 · 통계 보내기 · Ably 랭킹)'}" in lg
     assert "const shown = b => (!b.old || MORE.o) && (!b.x || (data && data.xhelper)) && (!b.w || (data && data.writebm)) && (!b.a || !data || data.autopub !== false);" in lg
     assert "이웃 한 번에 (이웃 서이추·들르기 + 통계 · 옛) 버튼 설치" in bm

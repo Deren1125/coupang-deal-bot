@@ -52,21 +52,53 @@ const card = (id, t, as) => {
 };
 const nexts = b => [lk('① 통계 보내기', SAPP + (b ? '?blogId=' + b : ''), 1), lk('② 이웃 추가', FEED, 1)];
 const NXT = '다음: ① 통계 보내기 → (보내고 스스로 이웃새글로) → ② 이웃 추가 — 열린 새 탭에서 이 책갈피를 한 번 더';
-// 하루치 발행이 끝난 뒤 그 줄(#apb) 아래에 다음 할 것 (주인이 누를 때만 새 탭 · 스스로 옮기지 않음)
+const apb = () => docs(W).map(d => d.getElementById('apb')).find(Boolean);
+const clr = () => { W.__dabnx = 0; for (const d of docs(W)) { const o = d.getElementById('dabnx'); if (o) o.remove(); } };
+// 하루치 발행이 끝난 뒤 다음 할 것 (주인 12/28 18시 — 링크가 안 보였음): 진행기 줄(#apb) 안이 아니라 그 문서 html 바로 아래 따로 뜬 칸 —
+// 진행기가 줄·화면을 다시 그려도 30분 동안 1초마다 다시 붙이고 자리를 잡음 (줄이 위면 바로 아래 · 아래면 바로 위). 끝 줄(맨 끝 v숫자)에만 · 멈춘 끝도 · 주인이 누를 때만 새 탭
+const xb = f => { const x = D.createElement('button'); x.type = 'button'; x.textContent = '닫기'; x.style.cssText = 'margin:6px 0 0;padding:10px 14px;border:0;border-radius:10px;background:#555;color:#fff;font:15px system-ui'; x.onclick = f; return x; };
 const after = b => {
-  for (const d of docs(W)) { const o = d.getElementById('dabnx'); if (o) o.remove(); }
-  const c = card('dabnx', NXT, nexts(b)), ui = docs(W).map(d => d.getElementById('apb')).find(Boolean);
-  if (ui) { ui.append(c); return; }
-  const d = docs(W).find(x => x.body.tagName !== 'FRAMESET') || D;
-  c.style.cssText += ';position:fixed;left:0;right:0;bottom:0;z-index:2147483647';
-  (d.body || d.documentElement).appendChild(c);
+  const ui = apb(), bar = ui && ui.firstChild, t = bar ? bar.textContent : '';
+  if (t.endsWith('·전부')) return 1;
+  if (!/\sv\d+$/.test(t) || W.__apr) return 0;
+  bar.textContent = t + '·전부';
+  clr();
+  const c = card('dabnx', NXT, nexts(b));
+  c.append(xb(clr));
+  c.style.cssText += ';position:fixed;left:0;right:0;z-index:2147483647;max-height:60vh;overflow:auto';
+  W.__dabnx = c;
+  let n = 0;
+  const pin = () => {
+    if (W.__dabnx !== c || n++ > 1800) return clearInterval(T);
+    const u = apb(), d = u ? u.ownerDocument : docs(W).find(z => z.body.tagName !== 'FRAMESET') || D, h = d.documentElement, H = d.defaultView.innerHeight, r = u && u.getBoundingClientRect();
+    if (h.lastChild !== c) h.appendChild(c);
+    const up = r && r.height && r.top > H / 2, y = up ? H - r.top : Math.max(0, Math.min(r && r.height ? r.bottom : 0, H - c.offsetHeight));
+    c.style.top = up ? '' : y + 'px';
+    c.style.bottom = up ? y + 'px' : '';
+  };
+  const T = setInterval(pin, 1000);
+  pin();
+  return 1;
 };
 // ── PC 글쓰기 화면 → 하루치 발행 (주소가 글쓰기인데 에디터가 아직 안 떴으면 10초까지 기다림)
 if (/(^|\.)blog\.naver\.com$/.test(L.hostname) && L.hostname !== 'm.blog.naver.com' && (isEd() || docs(W).some(d => WRITE.test(href(d))))) {
   for (let i = 0; i < 20 && !isEd() && !W.__apr; i++) await sl(500);
-  const busy = W.__apr, b = me();
-  await '@@AP@@';
-  if (!busy) after(b);
+  const b = me();
+  clr();
+  const P = '@@AP@@', ui = apb();
+  // 하나로 책갈피 표시 (발행만 하는 옛 책갈피와 가르기 — 끝 줄도 v숫자·전부)
+  if (ui && !ui.querySelector('.dabt')) {
+    const g = D.createElement('div');
+    g.className = 'dabt';
+    g.textContent = '하나로(전부) — 끝나면 ① 통계 · ② 이웃 링크';
+    g.style.cssText = 'padding:2px 14px;background:#111;color:#8fd19e;font:12px/1.4 system-ui';
+    ui.append(g);
+  }
+  // 끝 줄을 1초마다도 봄 (진행기 약속이 늦거나 안 끝나도 · 도는 중 다시 누른 것도) · 3시간까지
+  let k = 0;
+  const T = setInterval(() => { if (after(b) || ++k > 10800) clearInterval(T); }, 1000);
+  await P;
+  if (after(b)) clearInterval(T);
   return;
 }
 // ── 통계 화면 · 모바일 블로그 → 이웃 한 번에 (통계 화면 조건은 one.js 의 줄 그대로)
@@ -81,11 +113,6 @@ const lg = /(^|\.)nid\.naver\.com$/.test(L.hostname);
 const m = card('dabmenu', '하루치 한 번에 · ' + (lg ? '네이버 로그인 화면이에요 — 로그인한 뒤 아래에서 고르고, 열린 화면에서 이 책갈피를 한 번 더' : '어디서 할까요? 아래를 눌러 연 화면에서 이 책갈피를 한 번 더') + String.fromCharCode(10)
   + '글쓰기 = 하루치 발행 · 통계 보내기 = 보내고 스스로 이웃새글로 · 이웃 추가 = 서이추·들르기', [lk('글쓰기 (하루치 발행)', GO), lk('통계 보내기', SAPP), lk('이웃 추가', FEED)]);
 m.style.cssText += ';position:fixed;left:8px;right:8px;bottom:8px;z-index:2147483647;border-radius:12px';
-const x = D.createElement('button');
-x.type = 'button';
-x.textContent = '닫기';
-x.style.cssText = 'margin:6px 0 0;padding:10px 14px;border:0;border-radius:10px;background:#555;color:#fff;font:15px system-ui';
-x.onclick = () => m.remove();
-m.append(x);
+m.append(xb(() => m.remove()));
 (D.body || D.documentElement).appendChild(m);
 })();

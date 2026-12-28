@@ -101,10 +101,11 @@ function row(r) {
 // 책갈피 설치 칸 (꾸미기 10/27 · 통계 11/11 · 이웃 관리 11/14 — note = 오늘 수) · 코드는 /dashboard/api/<api>
 // 주인 11/16 14시 '꾸미기 책갈피 코드만': 맨 위 꾸미기(KK — 늘 펼침 · 코드 복사 + 쉬운 3단계 + 판 확인) · 그 아래 이웃 한 번에 ·
 // 나머지는 '따로 쓰고 싶을 때'(MORE) 안. 글쓰기 한 번에(w)는 설정 write_bm, X 도우미(x)는 x_helper 를 켤 때만
-// 12/28 맨 위 = 하나로(dayall) · 옛 하루치·이웃 한 번에는 MORE 안
+// 12/28 맨 위 = 하나로(dayall) · 옛 하루치·이웃 한 번에는 MORE 안 · 12/28 18시 주인이 발행만 하는 칸을 깔았음 → 이름에 '(전부)'·'(발행만)' · 판 뒤에 ·전부/·발행만
+// 발행만은 ?only=1 (없으면 서버가 하나로를 줌 — 새로 고치기 전 옛 화면 대비)
 const KK = {api: 'kkumi'}, MORE = {t: '따로 쓰고 싶을 때 (옛 하루치 발행만 · 이웃 한 번에 · 이웃 관리 · 통계 보내기 · Ably 랭킹)'};
-const BM = [{api: 'dayall', a: 1, t: '하루치 한 번에 버튼 설치 — 발행 + 이웃 추가 + 통계 보내기 (책갈피 하나)'}, MORE,
-  {api: 'autopub', a: 1, old: 1, t: '하루치 한 번에 (발행만 · 옛) 버튼 설치'}, {api: 'one', old: 1, t: '이웃 한 번에 (이웃 서이추·들르기 + 통계 · 옛) 버튼 설치'},
+const BM = [{api: 'dayall', a: 1, vs: '·전부', t: '★ 하루치 한 번에 (전부) 버튼 설치 — 발행 + 통계 보내기 + 이웃 추가 · 이것 하나만 깔면 돼요'}, MORE,
+  {api: 'autopub?only=1', a: 1, old: 1, vs: '·발행만', t: '하루치 한 번에 (발행만 · 옛) 버튼 설치 — 이건 발행만 해요 (통계·이웃 없음)'}, {api: 'one', old: 1, t: '이웃 한 번에 (이웃 서이추·들르기 + 통계 · 옛) 버튼 설치'},
   {api: 'seoi', old: 1, t: '이웃 관리 버튼 설치 (서이추·이웃 들르기)'}, {api: 'statscap', old: 1, t: '통계 보내기 버튼 설치 (네이버 내 통계 → 대시보드)'},
   {api: 'ablyrank', old: 1, t: 'Ably 랭킹 보내기 버튼 설치'}, {api: 'xhelper', old: 1, x: 1, t: 'X 도우미 버튼 설치'},
   {api: 'writebm', old: 1, w: 1, t: '글쓰기 한 번에 버튼 설치 (글마다 발행만 누름)'}];
@@ -122,7 +123,7 @@ function kkDraw() {
       k.check ? el('p', {class: 'note'}, k.check) : '', ack(KK), k.use ? el('p', {class: 'note'}, k.use) : '']
       : [KK.e ? el('button', {class: 'sm', type: 'button', onclick: () => { KK.e = 0; kkLoad(KK); kkDraw(); }}, '다시 불러오기') : el('p', {class: 'note'}, '불러오는 중…')])),
     ...BM.filter(shown).flatMap(b => [el('button', {class: 'fold kf', type: 'button', 'aria-expanded': b.o ? 'true' : 'false', onclick: () => {
-    b.o = !b.o; if (b.o && !b.d && b.api) kkLoad(b); kkDraw(); }}, b.t + (b.a && b.d && b.d.version ? ` (v${b.d.version})` : '')), ...(!b.o || !b.api ? [] : b.d ? [b.d.note ? el('p', {class: 'note'}, b.d.note) : '', b.d.got ? el('p', {class: 'note'}, '📊 ' + b.d.got) : '', el('ol', {}, b.d.steps.map(x => el('li', {text: x}))),
+    b.o = !b.o; if (b.o && !b.d && b.api) kkLoad(b); kkDraw(); }}, b.t + (b.a && b.d && b.d.version ? ` (v${b.d.version}${b.vs || ''})` : '')), ...(!b.o || !b.api ? [] : b.d ? [b.d.note ? el('p', {class: 'note'}, b.d.note) : '', b.d.got ? el('p', {class: 'note'}, '📊 ' + b.d.got) : '', el('ol', {}, b.d.steps.map(x => el('li', {text: x}))),
     cp(b), b.d.go ? el('a', {class: 'sm', href: b.d.go.h}, b.d.go.t) : '', ack(b)] : [el('p', {class: 'note'}, '불러오는 중…')])]));
 }
 async function kkLoad(b) {
