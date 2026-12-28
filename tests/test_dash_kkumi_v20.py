@@ -59,7 +59,7 @@ def test_on_by_default_since_1227_and_off_switch_keeps_the_old_bookmarklet(monke
     assert not kkumi.api_on(None) and not kkumi.api_on(KV({"kkumi_api": "1"}))
     monkeypatch.setenv("KKUMI_API", "1")
     assert kkumi.api_on(KV({"kkumi_api": "0"}))
-    assert kkumi.version() == 21 and autopub.version() == 24
+    assert kkumi.version() == 21 and autopub.version() == 25
 
 
 def test_view_and_ack_follow_the_flag(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -383,7 +383,7 @@ def test_v18_title_and_body_take_the_editor_path_whatever_the_image_command_tabl
     note = got["done"][-1]["n"] or ""
     assert autopub.EG_RE.findall(note) == [path], (setup, note)  # 사진 길은 글마다 한 번 · '에디터 길 IM:' (v17 까닭) 은 이제 안 나옴
     # 끝 요약: 명령으로 넣었으면 안 붙음 · 붙여넣기로 갔으면 까닭이 붙음 ('에디터 길 1편 ok,IMP …')
-    assert got["bars"][-1].endswith(" · v24") and ("에디터 길 1편 ok," + path in got["bars"][-1] if taps else "에디터 길" not in got["bars"][-1]), got["bars"][-1]
+    assert got["bars"][-1].endswith(" · v25") and ("에디터 길 1편 ok," + path in got["bars"][-1] if taps else "에디터 길" not in got["bars"][-1]), got["bars"][-1]
 
 
 @needs_node
@@ -434,7 +434,7 @@ def test_editor_path_build_still_asks_for_the_two_taps_when_the_page_has_no_edit
     assert a["title"] == "첫 글 제목이에요" and a["imgs"] == 1 and a["text"].lstrip().startswith("첫 글 첫 문단.") and b["title"] == "둘째 글 제목" and b["book"] is True
     assert got["hands"] == 4 and any("① 제목 칸을 한 번 눌러 주세요" in x for x in got["bars"]) and any("② 본문을 한 번 눌러 주세요" in x for x in got["bars"])
     # v17: 까닭 SE (에디터 전역이 어느 창에도 없음) — ① 안내 줄 · 끝 요약 · 대시보드 메모
-    assert any("① 제목 칸을 한 번 눌러 주세요 · 에디터 길 SE" in x for x in got["bars"]) and "에디터 길 1편 SE,2편 SE · v24" in got["bars"][-1], got["bars"][-3:]
+    assert any("① 제목 칸을 한 번 눌러 주세요 · 에디터 길 SE" in x for x in got["bars"]) and "에디터 길 1편 SE,2편 SE · v25" in got["bars"][-1], got["bars"][-3:]
     assert all("에디터 길 SE" in d["n"] for d in got["done"] if d["r"] == "ok"), got["done"]
 
 
@@ -463,7 +463,7 @@ def test_v17_editor_that_registers_late_is_still_found_and_needs_no_tap() -> Non
     got = _flow_fake(late, 2)
     assert got["dialogs"] == [] and [d["r"] for d in got["done"]] == ["hold", "ok", "hold", "ok"], (got["done"], got["bars"][-6:])
     assert got.get("hands", 0) == 0 and not any("눌러 주세요" in x or "에디터 길" in x for x in got["bars"]), [x for x in got["bars"] if "눌러" in x or "에디터 길" in x]
-    assert [a["title"] for a in got["pub"]] == ["첫 글 제목이에요", "둘째 글 제목"] and got["pub"][0]["imgs"] == 1 and got["bars"][-1].endswith(" · v24")
+    assert [a["title"] for a in got["pub"]] == ["첫 글 제목이에요", "둘째 글 제목"] and got["pub"][0]["imgs"] == 1 and got["bars"][-1].endswith(" · v25")
 
 
 @needs_node
@@ -487,7 +487,7 @@ def test_v17_records_why_the_editor_path_was_skipped() -> None:
         assert fake != FAKE_SE
         got = _flow_fake(fake)
         assert [d["r"] for d in got["done"]] == ["hold", "ok"] and got["hands"] == 2, (why, got["done"], got["bars"][-4:])
-        assert any("① 제목 칸을 한 번 눌러 주세요 · 에디터 길 " + why in x for x in got["bars"]) and ("에디터 길 1편 " + why + " · v24") in got["bars"][-1], (why, got["bars"][-3:])
+        assert any("① 제목 칸을 한 번 눌러 주세요 · 에디터 길 " + why in x for x in got["bars"]) and ("에디터 길 1편 " + why + " · v25") in got["bars"][-1], (why, got["bars"][-3:])
         assert ("에디터 길 " + why) in got["done"][-1]["n"], (why, got["done"])
 
 
@@ -541,7 +541,7 @@ def test_v17_editor_whose_title_never_shows_on_this_screen_is_dropped_for_the_wh
     assert flow.count("window.__calls") == 1
     got = _flow_x(fake, flow)
     assert [d["r"] for d in got["done"]] == ["hold", "ok"] and got["hands"] == 2, (got["done"], got["bars"][-4:])
-    assert any("① 제목 칸을 한 번 눌러 주세요 · 에디터 길 SC:truefalse" in x for x in got["bars"]) and "에디터 길 1편 SC:truefalse · v24" in got["bars"][-1], got["bars"][-3:]
+    assert any("① 제목 칸을 한 번 눌러 주세요 · 에디터 길 SC:truefalse" in x for x in got["bars"]) and "에디터 길 1편 SC:truefalse · v25" in got["bars"][-1], got["bars"][-3:]
     assert got["calls"] == [[]] and got["pub"][0]["title"] == "첫 글 제목이에요" and got["pub"][0]["text"].lstrip("\ufeff").startswith("첫 글 첫 문단."), (got["calls"], got["pub"])
 
 
@@ -560,7 +560,7 @@ def test_v17_reason_is_per_post_and_the_last_post_shows_the_summary_before_publi
     first = [x for x in got["bars"] if "1/2 「" in x]
     assert any(x.endswith("① 제목 칸을 한 번 눌러 주세요 · 에디터 길 BD") for x in first) and not any("에디터 길" in x for x in got["bars"] if "2/2 「" in x), got["bars"]
     assert "에디터 길 BD" in got["done"][1]["n"] and "에디터 길" not in (got["done"][3]["n"] or ""), got["done"]
-    assert got["bars"][-1].endswith(" · 올린 글 2 · 할 일 체크 2 · 에디터 길 1편 BD,2편 ok · v24"), got["bars"][-1]
+    assert got["bars"][-1].endswith(" · 올린 글 2 · 할 일 체크 2 · 에디터 길 1편 BD,2편 ok · v25"), got["bars"][-1]
     last = [x for x in got["lines"] if x.startswith("2/2 끝 — 할 일 탭에 남아요 · 올린 글 2 · 할 일 체크 2")]
-    assert len(last) == 1 and last[0].endswith(" · 에디터 길 1편 BD,2편 ok · v24") and got["lines"].index(last[0]) == 1, got["lines"]
+    assert len(last) == 1 and last[0].endswith(" · 에디터 길 1편 BD,2편 ok · v25") and got["lines"].index(last[0]) == 1, got["lines"]
 

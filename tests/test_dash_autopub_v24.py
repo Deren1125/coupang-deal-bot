@@ -123,7 +123,7 @@ def _posts(items: list[dict]) -> list[dict]:
 
 def test_v24_sources_blank_pieces_off_want_and_card_only_at_the_end() -> None:
     on, off = autopub.runner(True), autopub.runner(False)
-    assert "const V = 24;" in on and "const V = 19;" in off
+    assert "const V = 25;" in on and "const V = 19;" in off
     assert "p.lines == '' ? 0 :" in on and "p.lines == '' ? 0 :" not in off  # 빈 줄 조각은 원래 차례에서 뺌 — 에디터 길 판에만
     assert "const why = p.x || await card(p.u);" in on and "p.x ||" not in off  # 커서를 끝에 못 둔 카드는 건너뜀
     assert "' + i + ':' + a[i] + '/' + b[i]" in on and "' + i + ':'" not in off  # 처음 다른 자리 — 에디터 길 판에만
@@ -169,7 +169,7 @@ def test_v24_real_1_81_drama_and_pick_rich_posts_publish_with_card_at_the_end(en
     heads = [k.split(":", 2)[2] for k in comps if k.startswith("Q:default:")]
     assert heads[-3:] == ["새해 첫 무대는 하노이,", "봄에는 베루나 돔", "다음 무대는 도쿄"], heads
     assert [k for k in b["comps"] if k.startswith("Q:default:")][-2:] == ["Q:default:투어스 일정", "Q:default:12월 31일 가요대제전"] and b["imgs"] == posts[1]["photos"], b["comps"][-6:]
-    assert got["end"].endswith(" · v24") and "올린 글 2" in got["end"], got["end"]
+    assert got["end"].endswith(f" · v{autopub.version()}") and "올린 글 2" in got["end"], got["end"]
 
 
 @needs_node

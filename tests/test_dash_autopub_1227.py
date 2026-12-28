@@ -102,7 +102,7 @@ def test_v20_default_real_se_one_whole_day_with_blogauto_1227_packages_no_taps(e
     # 기본 판 = 연결 탭 책갈피 (kv 값 없음 → 에디터 길 v20)
     from tests.test_dash_kkumi_v20 import KV
     db = KV({autopub.KV_SECRET: "ab" * 32})
-    assert kkumi.api_on(db) and autopub.view(db, "https://dash.test")["version"] == autopub.version() == 24
+    assert kkumi.api_on(db) and autopub.view(db, "https://dash.test")["version"] == autopub.version() == 25
     loader = unquote(autopub.bookmarklet("https://dash.test/dashboard/api/autopub_act", "KEY", True)[len("javascript:"):])
     assert tr.PUBLISH.count(CAT_AT) == 1
     page = tr.PAGE_T.replace("__SEVER__", ver).replace("__PUBLISH__", tr.PUBLISH.replace(CAT_AT, CATS)).replace("__RSV__", RSV.replace("__MODE__", "full").replace("</body></html>", ""))

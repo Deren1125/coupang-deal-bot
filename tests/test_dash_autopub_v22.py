@@ -44,7 +44,7 @@ def test_v22_sources() -> None:
     assert "(C = l.COMMAND ?? s.COMMAND ?? 0).IMAGE ?? 0" in API_SRC  # 명령 표는 탭 없이 넣기 v3 와 같은 곳 (launcher.COMMAND → SE.COMMAND)
     assert "'TX:' + e + cs().length + dg()" in API_SRC and "EV" not in API_SRC  # v23: 에디터 ERROR 이벤트 글(v21)·;x= 명령 관리자(v22) 진단은 뺌 — 1.81.0 에는 둘 다 없음 (늘 비고 '?')
     on, off = autopub.runner(True), autopub.runner(False)
-    assert "const V = 24;" in on and "const V = 19;" in off and "executerManager" not in on
+    assert "const V = 25;" in on and "const V = 19;" in off and "executerManager" not in on
 
 
 @needs_node

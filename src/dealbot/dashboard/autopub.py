@@ -36,6 +36,8 @@ kv: "autopub:day:<날 KST>" = {tried: {줄 id: r}, stops: {줄 id: 수}, last: {
     "autopub:plan" = {블로그: {slots: {줄 id: 시각}, used: [발행을 눌러 본 글의 시각]}} ·
     "autopub:cool" = {블로그: {until, at, why}} (쉬는 것 — until 을 남김 · CLAUDE.md '딜봇이 스스로 쉬기 시작하면').
 today() = 할 일 탭 블로그 카드의 진행 한 줄 (routine.view 의 autopub) · 연결 탭 설치 칸의 한 줄.
+v25 (12/28 — 주인 '하루치 한 번에 글쓰기랑, 블로그 이웃 추가, 통계 보내기 모두 한 번에 · 책갈피를 합쳐 달라'): 진행기는 그대로 · 판 번호만 25 —
+  연결 탭 맨 위 '하루치 한 번에'가 dayall.py (이 진행기 + 이웃 한 번에를 한 책갈피에 · 누른 화면으로 하나만 · 끝나면 '① 통계 보내기 · ② 이웃 추가' 링크) → 다시 깔기 알림.
 v24 (12/27 16:1x·17:00 — 주인 아이패드 v23 '글 차례가 원고와 달라요' 자주): 원래 차례(want)에서 보이는 글 없는 빈 줄 조각을 뺌 (화면에는 안 보여 늘 어긋남 — API_PATCHES) ·
   카드 앞 커서를 끝에 못 두면(1.81.0 focusComponentById 는 화면만 옮김) 마지막 글 줄 끝을 누르고 · 끝내 못 두면 카드를 건너뜀 (글 줄 가운데 카드 → 줄이 끊김) ·
   멈춤 글에 처음 다른 자리 '<몇째>:<화면>/<원고>' (끈 판은 OFF_SHELL 로 옛 줄).
@@ -198,7 +200,7 @@ API_PATCHES: tuple[tuple[str, str], ...] = (
 )
 # 기본 판(에디터 속 길 꺼짐)의 진행기 껍데기는 v19 그대로: 판 번호 19 · 가운데 글 알아보기(MID)는 옛 식 (v20 MID 넓힘은 에디터 속 길 판에만 — 12/26 밤)
 OFF_V = 19
-OFF_SHELL = (("const V = 24;\n", f"const V = {OFF_V};\n"),  # 진행기 판(V)이 바뀌면 여기 24 도 (기본 판을 새로 낼 때는 OFF_V 도)
+OFF_SHELL = (("const V = 25;\n", f"const V = {OFF_V};\n"),  # 진행기 판(V)이 바뀌면 여기 25 도 (기본 판을 새로 낼 때는 OFF_V 도)
              # v24: 차례 다른 자리 알림은 에디터 길 판에만 (기본 판 v19 는 글자 하나 다르지 않게 — 옛 두 줄로 되돌림)
              ("""  const sh = K.shape(), a = sh.split(' '), b = R.want.split(' ');\n  let i = 0;\n  while (a[i] && a[i] == b[i]) i++;\n"""
               """  if (sh !== R.want && !(re && noC(sh) === noC(R.want))) P.push('글 차례가 원고와 달라요 ' + i + ':' + a[i] + '/' + b[i]);\n""",

@@ -392,6 +392,8 @@ LOGINS_JS_MAX += 256
 LOGINS_JS_GZIP_MAX += 128
 ROUTINE_JS_MAX += 512
 ROUTINE_JS_GZIP_MAX += 128
+# 12/28: '하루치 한 번에' 하나로(dayall) 칸 한 줄 + 옛 하루치·이웃 한 번에를 '따로 쓰고 싶을 때' 안으로 (주인 '책갈피를 합쳐 달라')
+LOGINS_JS_MAX += 192
 # 12/04: 이웃 쉼 풀기(seoi.resume) 단추 — 그룹 500명 초과 오분류 등 실수로 걸린 쉼을 대시보드에서 바로 해제 (app.js 무접촉)
 ROUTINE_JS_MAX += 512
 ROUTINE_JS_GZIP_MAX += 192

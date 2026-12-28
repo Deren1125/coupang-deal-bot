@@ -99,7 +99,7 @@ def test_bookmarklet_carries_the_whole_runner_and_fetches_no_code() -> None:
     v = autopub.view(db, "https://dash.example")
     js = unquote(v["code"][len("javascript:"):])
     assert v["code"].startswith("javascript:") and v["len"] == len(v["code"]) <= autopub.LEN_MAX == 50500 and v["steps"] == list(autopub.STEPS)
-    assert v["version"] == autopub.OFF_V == 19 and autopub.version() == 24 and "지금 판 v19" in v["note"]  # 12/26 밤: 기본 판은 v19 그대로
+    assert v["version"] == autopub.OFF_V == 19 and autopub.version() == 25 and "지금 판 v19" in v["note"]  # 12/26 밤: 기본 판은 v19 그대로
     assert "#" not in v["code"] and v["code"] == "javascript:" + kkumi.encode_short(js)
     assert "u:'https://dash.example/dashboard/api/autopub_act'" in js and f"k:'{autopub.key(db)}'" in js and "@@" not in js
     # v16: 책갈피 = 이름 줄이기(jsmangle) 한 것 — 줄이기 전 코드(_plain)에 꾸미기 코드가 통째로 (한글 글만 글자 표로 다시 쌈 · test_dash_jsmangle 이 줄인 것과 같은 코드임을 봄)
@@ -386,7 +386,7 @@ async def test_api_code_needs_login_and_act_takes_key_only(bot: DealBot, tmp_pat
 
 async def test_connect_tab_entry_and_todo_card_progress_line(bot: DealBot, tmp_path: Path) -> None:
     js = (STATIC / "logins.js").read_text(encoding="utf-8")
-    assert "{api: 'autopub', a: 1, t: '하루치 한 번에 (발행까지) 버튼 설치 — 글 여러 개 넣고 예약 발행까지'}" in js.split("const BM = [", 1)[1].split("];", 1)[0]
+    assert "{api: 'autopub', a: 1, old: 1, t: '하루치 한 번에 (발행만 · 옛) 버튼 설치'}" in js.split("const BM = [", 1)[1].split("];", 1)[0]  # 12/28: 맨 위는 하나로(dayall) · 옛 하루치는 '따로 쓰고 싶을 때' 안
     assert "b.d.version ? ` (v${b.d.version})` : ''" in js and "data.autopub !== false" in js
     rt = (STATIC / "routine.js").read_text(encoding="utf-8")
     assert "data.autopub[k]" in rt and "'data-id': 'autopub:' + k" in rt

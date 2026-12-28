@@ -234,7 +234,7 @@ def test_off_switch_two_tap_build_is_byte_identical_to_the_155cecb_build_and_def
     assert all(autopub.SRC.read_text(encoding="utf-8").count(o) == 1 for o, _ in autopub.OFF_SHELL)
     assert hashlib.sha256(autopub._code(False).encode()).hexdigest() == DEFAULT_SHA
     off, on = autopub.runner(False), autopub.runner(True)
-    assert "const V = 24;" in on and "const V = 19;" in off
+    assert "const V = 25;" in on and "const V = 19;" in off
     assert '/<p style="text-align:center">(?!<img)/g' in off and '/<p style="text-align:center">(?!<img)/g' not in on and "/center/.test(x)" in on
     url = "https://dash-abcdefghij.example-domain.co.kr"
     db = k20.KV({autopub.KV_SECRET: "ab" * 32, "kkumi_api": "0"})
@@ -243,5 +243,5 @@ def test_off_switch_two_tap_build_is_byte_identical_to_the_155cecb_build_and_def
     assert "appendComponentsCommand" not in unquote(v0["code"])
     del db.v["kkumi_api"]
     v = autopub.view(db, url)
-    assert v["version"] == 24 and v["code"] == autopub.bookmarklet(url + autopub.PATH, autopub.key(db), True)
+    assert v["version"] == 25 and v["code"] == autopub.bookmarklet(url + autopub.PATH, autopub.key(db), True)
     assert "appendComponentsCommand" in unquote(v["code"]) and v["len"] <= autopub.LEN_MAX - 150, v["len"]

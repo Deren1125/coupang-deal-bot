@@ -45,6 +45,7 @@
   GET  /dashboard/api/writebm           '글쓰기 한 번에' 책갈피 {code, len, steps, note?} (writebm.view — 열쇠가 든 진행기 통째 · 연결 탭 설치 칸을 펼칠 때만 · 주인 11/16)
                                         주인 11/16 14시 접음: 설정 dashboard.write_bm 이 false(기본)면 이것·write_act 둘 다 403 off '이제 안 써요 — 꾸미기 책갈피를 쓰세요'
   GET  /dashboard/api/autopub           '하루치 한 번에 (발행까지)' 책갈피 {code, len, steps, version, note} (autopub.view — 열쇠가 든 진행기 통째 · 주인 11/23 · 설정 dashboard.auto_pub 을 끄면 403 off)
+  GET  /dashboard/api/dayall            '하루치 한 번에' 하나로 {code, len, steps, version, note} (dayall.view — 하루치 진행기 + 이웃 한 번에를 한 책갈피에 · 누른 화면으로 하나만 · 주인 12/28 · auto_pub 을 끄면 403 off)
   POST /dashboard/api/autopub_act       그 책갈피가 묻는 곳 (로그인 없이 — 열쇠 k · 폼 · CORS 는 https://*.blog.naver.com 만) → autopub.act (데이터만): a=next 다음에 올릴 준비된 글·예약 시각·쉴 초 ·
                                         a=done 결과 (hold·ok·unsure·stop·fail·wall — ok 면 할 일 줄 체크 · wall 이면 그 블로그 24시간 쉼) · 서버는 네이버를 열지 않음
   POST /dashboard/api/write_act         그 책갈피가 묻는 곳 (로그인 없이 — 열쇠 k · 폼 · 교차 사이트 허용 · CORS 는 https://*.blog.naver.com 만)
@@ -322,6 +323,7 @@ class DashApi:
         web.route(f"{API}/writebm", self.writebm)
         web.route_post(f"{API}/write_act", self.write_act, max_body=4000, with_headers=True, cross_site=True)
         web.route(f"{API}/autopub", self.autopub)
+        web.route(f"{API}/dayall", self.dayall)
         web.route_post(f"{API}/autopub_act", self.autopub_act, max_body=24000, with_headers=True, cross_site=True)
         web.route(f"{API}/deal/hot", self.deal_hot)
         web.route(f"{API}/deal/find", self.deal_find)
@@ -1018,6 +1020,20 @@ class DashApi:
             return err(403, "off", autopub.OFF_TEXT)
         try:
             return jresp(200, autopub.view(self.bot.db, self.bot.settings.dashboard.public_url, tz=ZoneInfo(self.bot.settings.app.timezone)),
+                         {"Cache-Control": "no-store"})
+        except ValueError:
+            return err(503, "failed", "대시보드 공개 주소가 이상해요")
+
+    async def dayall(self, query: dict[str, str]) -> Any:
+        """'하루치 한 번에' 하나로 (주인 12/28 — 발행 + 이웃 추가 + 통계 보내기를 책갈피 하나에 · 열쇠 넷이 들어 있어 로그인 아래에서만 · 캐시 안 함)."""
+        from zoneinfo import ZoneInfo
+
+        from dealbot.dashboard import autopub, dayall
+
+        if not self.bot.settings.dashboard.auto_pub:
+            return err(403, "off", autopub.OFF_TEXT)
+        try:
+            return jresp(200, dayall.view(self.bot.db, self.bot.settings.dashboard.public_url, tz=ZoneInfo(self.bot.settings.app.timezone)),
                          {"Cache-Control": "no-store"})
         except ValueError:
             return err(503, "failed", "대시보드 공개 주소가 이상해요")
