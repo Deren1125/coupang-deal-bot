@@ -11,6 +11,9 @@
 - 하루 5개 (주인 10/25 — "키자드는 블로그 아이디마다 하루 5개만 · 5개 넘게 올린 블로그는 가장 중요한·핫한 글 5개만 띄워 · 맨날 놓쳐"):
   블로그마다 오늘 '등록함' 누른 수를 빼고 남은 몫만큼, 최근 FRESH_DAYS 일 안의 아직 안 한 글 중 점수(Blog-Auto recent[].score —
   인기 예상) 높은 순 → 새 글 순으로 골라 보여 준다. 고르지 않은 글은 숨긴다 (센 수에서도 빠짐). 할 일 줄은 맨 위 쪽.
+- 꺼짐 (주인 12/28 10:3x — "키자드 이제 안할거야 꺼"): 딜봇 kv `keyzard_on` 이 켜짐 값('1'·'true'·'on')일 때만 보인다 — 기본 꺼짐.
+  꺼져 있으면 view() 는 빈 목록 (글 모으기·kv 쓰기도 안 함) → 할 일 줄·정리 한 줄·블로그 탭 '구글 검색 등록' 링크가 저절로 사라진다.
+  코드·모아 둔 표는 남김 — 다시 켜려면 kv `keyzard_on` = '1' (Blog-Auto config/owner_todo.yaml `keyzard_on` 도 같이).
 """
 
 from __future__ import annotations
@@ -32,6 +35,22 @@ CHIPS = {"finance": "드라마", "issue": "Pick", "hotdeal": "라커룸"}
 WEEK = "월화수목금토일"
 PER_DAY = 5  # 키자드: 블로그 아이디마다 하루 등록 수
 FRESH_DAYS = 3  # 이 날 수 안에 발행한 글만 (오래된 글은 구글 등록 효과가 적다)
+KV_ON = "keyzard_on"  # 주인 12/28 '키자드 꺼' — 켜짐 값일 때만 체크리스트 (기본 꺼짐)
+ON_VALUES = {"1", "true", "on", "yes"}
+
+
+def keyzard_on(db: Any) -> bool:
+    """키자드 체크리스트를 보일지 — 딜봇 kv keyzard_on 이 켜짐 값일 때만 (없거나 못 읽으면 꺼짐)."""
+    try:
+        v = db.kv_get(KV_ON)
+    except Exception:  # noqa: BLE001 — 못 읽으면 꺼짐
+        return False
+    return isinstance(v, str) and v.strip().lower() in ON_VALUES
+
+
+def off_view() -> dict[str, Any]:
+    """꺼졌을 때 화면 값 — 모양은 같고 비어 있음 (app.js 는 days 가 비면 아무것도 안 그림)."""
+    return {"keyzard": KEYZARD, "left": 0, "days": [], "blogs": [], "per_blog": {}, "per_day": PER_DAY, "off": True}
 
 
 def pc_url(url: str) -> str:
@@ -132,6 +151,8 @@ class SearchReg:
     def view(self, v2: dict[str, Any] | None) -> dict[str, Any]:
         """화면 값: 블로그마다 묶은 글 목록 blogs (화면은 이것) · 날짜마다 days (새 날 먼저, 새 글 먼저) + 아직 등록 안 한 글 수. 블로그마다 오늘 남은 몫(PER_DAY − 오늘 등록함)만큼
         최근 FRESH_DAYS 일 글 중 점수 높은 순으로 골라 보이고, 오늘 등록함 누른 글은 그대로 보인다 (되돌릴 수 있게)."""
+        if not keyzard_on(self.db):
+            return off_view()  # 주인 12/28 '키자드 꺼'
         rows = self.sync(v2)
         tz = ZoneInfo(self.tz)
         now = self.now()

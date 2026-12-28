@@ -183,9 +183,12 @@ function sec(id, label) {
 function fill(s, fn) {
   try { s.replaceChildren(...fn().flat(9).filter(x => x != null && x !== false)); } catch (e) { s.replaceChildren(el('p', {class: 'note'}, '키자드 칸을 그리지 못했어요 — 다시 보기를 눌러 주세요'), old()); }
 }
+// 주인 12/28 '키자드 이제 안할거야 꺼' — 도구 /api/status 가 keyzard_on: false 라고 할 때만 블로그 칸을 통째로 숨김 (못 읽으면 그대로 · 코드는 남김)
+const off = () => !!ST.d && ST.d.keyzard_on === false;
 function draw() {
   const k = blogKey();
-  if (k && BOX.kzb) { BOX.kzb.className = 'kz box'; fill(BOX.kzb, () => blogBox(k)); }
+  if (off()) { if (BOX.kzb && BOX.kzb.parentNode) BOX.kzb.remove(); }
+  else if (k && BOX.kzb) { BOX.kzb.className = 'kz box'; fill(BOX.kzb, () => blogBox(k)); BOX.kzb.hidden = !ST.d && !ST.err; if (!BOX.kzb.parentNode) mount(); }
   if (snsLook() && BOX.kzk) fill(BOX.kzk, lookBox);
 }
 let KEY = null;
@@ -196,9 +199,11 @@ function mount() {
     if (!D.getElementById('kz-css')) D.head.append(el('style', {id: 'kz-css', text: CSS}));
     const k = blogKey(), lk = snsLook();
     for (const [id, want] of [['kzb', k], ['kzk', lk]]) if (!want && BOX[id] && BOX[id].parentNode) BOX[id].remove();
-    if (k) {
+    if (k && off()) { if (BOX.kzb && BOX.kzb.parentNode) BOX.kzb.remove(); status(); }
+    else if (k) {
       const s = sec('kzb', '키자드'), seg = m.querySelector(':scope>.seg');
       if (k !== KEY) { KEY = k; fill(s, () => blogBox(k)); s.className = 'kz box'; }
+      s.hidden = !ST.d && !ST.err;  // 켜졌는지 알기 전에는 안 보임 (꺼졌으면 잠깐 떴다 사라지지 않게)
       if (seg ? seg.nextSibling !== s : m.firstChild !== s) seg ? seg.after(s) : m.prepend(s);
       status();
     }

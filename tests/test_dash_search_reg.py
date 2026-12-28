@@ -38,7 +38,7 @@ def row(pid: int, ts: float, blog: str = "issue", **kw: object) -> dict:
 
 class FakeDB:
     def __init__(self) -> None:
-        self.kv: dict[str, str] = {}
+        self.kv: dict[str, str] = {"keyzard_on": "1"}  # 주인 12/28 '키자드 꺼' 뒤로 기본 꺼짐 — 이 파일은 켠 상태의 동작 (꺼짐은 test_keyzard_off_db_1228)
 
     def kv_get(self, k: str, default: str | None = None) -> str | None:
         return self.kv.get(k, default)
@@ -141,6 +141,7 @@ def recent_now() -> dict:
 
 
 async def test_todo_row_blog_view_check_and_undo(bot: DealBot, settings: Settings, tmp_path: Path) -> None:
+    bot.db.kv_set("keyzard_on", "1")  # 켠 상태 (12/28 부터 기본 꺼짐)
     write_export(tmp_path / "blogauto.json", recent=recent_now())
     blogauto_status(settings)
     bot.router.open({"src": "blogauto", "key": "draft:issue:31", "kind": "draft_ready", "iid": "post-issue-31",  # type: ignore[union-attr]
@@ -190,6 +191,7 @@ async def test_digest_gets_one_search_line(bot: DealBot, settings: Settings, tmp
 def test_digest_build_has_the_search_line(tmp_path: Path) -> None:
     env = Env(tmp_path)
     try:
+        env.db.kv_set("keyzard_on", "1")  # 켠 상태 (12/28 부터 기본 꺼짐)
         todo = [{"kind": "link_request", "title": "무선청소기"}, {"kind": "search_reg", "title": "구글 검색 등록 2개", "n": 2}]
         dg = Digests(env.db, env.router, tz="Asia/Seoul", rng=random.Random(5), todo=lambda: todo)
         d = dg.build(datetime(2026, 10, 18).date(), "pm", env.clock())

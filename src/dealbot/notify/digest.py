@@ -21,6 +21,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from dealbot.bridge.kakao_out import fit
+from dealbot.dashboard.searchreg import keyzard_on
 from dealbot.notify import iid as iidmod
 from dealbot.notify.router import NotifyRouter
 from dealbot.utils.text import truncate
@@ -188,7 +189,10 @@ class Digests:
         v2 = getattr(export, "v2", None) or {}
         dig = v2.get("digest") if isinstance(v2.get("digest"), dict) else {}
         # 1) 기다리는 일
-        wait = waiting_sentences(self.todo() if self.todo is not None else [])
+        todo = self.todo() if self.todo is not None else []
+        if not keyzard_on(self.db):  # 주인 12/28 '키자드 꺼' — '키자드에 등록할 글 N개' 줄 빼기
+            todo = [it for it in todo if it.get("kind") != SEARCH_KIND]
+        wait = waiting_sentences(todo)
         wait += system_sentences(dig.get("waiting", []))
         if wait:
             sections.append({"label": "기다리는 일", "sentences": wait})
