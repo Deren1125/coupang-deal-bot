@@ -1,0 +1,300 @@
+"""딜 릴스 상품 고르는 새 기준 + 주인 OK 문 (주인 12/25 14:2x — 보드 '쇼핑 릴스 상품 기준 다시 바뀜').
+
+① 짜증 하나 ② 후기 수백~수천·평점 높음 ③ 3초 안에 '오' ④ 믿을 만한 이름·판매처, 1~7만 원 ⑤ 조잡·장난감·과장 제외
+⑥ 깨끗한 공식·사용 영상(앞단 낱말 거르기) · 주 2~3개(한 주 OK 3개까지) · 후보 표를 주인에게 먼저 — OK 전에는 릴스 안 만듦.
+모두 가짜 (쿠팡·유튜브·인스타·쇼츠 서버 실제 요청 0)."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from dash_helpers import get_json, post_json, push_settings, session_headers
+from dealbot.app import DealBot
+from dealbot.config import Settings
+from dealbot.dashboard import reel_copy, reel_finder, reel_pick
+from dealbot.dashboard.webapp import STATIC_DIR
+
+pytestmark = pytest.mark.pick_gate
+
+API = "/dashboard/api/dealreel"
+SEEN = (datetime.now(UTC) - timedelta(hours=2)).isoformat(timespec="seconds")
+
+
+def _deal(n: int, title: str, price: int, **over: Any) -> dict[str, Any]:
+    base = {
+        "deal_id": f"cp_p{n}", "product_id": f"coupang:p{n}", "title": title, "price": price, "regular_price": price,
+        "mall": "쿠팡", "shop": "coupang", "link_url": f"https://link.coupang.com/a/bPick{n}", "price_checked_at": SEEN,
+        "is_rocket": True, "rating": 4.7, "review_count": 1800,
+    }
+    base.update(over)
+    return base
+
+
+def _cand(n: int, title: str = "필립스 전동 청소솔 욕실 물때 제거", price: int = 29900, *,
+          video_title: str = "Electric spin scrubber demo - bathroom mold before and after",
+          deal_over: dict[str, Any] | None = None, **over: Any) -> dict[str, Any]:
+    base = {
+        "id": f"rc_p{n}", "video_id": f"ytPick0000{n}", "platform": "youtube", "title": video_title,
+        "description": "Official demo", "channel_title": f"Brand{n}", "channel_id": f"UCpick{n}", "source_credit": f"@brand{n}",
+        "source_url": f"https://www.youtube.com/shorts/ytPick0000{n}", "score": 70.0, "has_referral": True,
+        "status": "pending", "note": "", "keyword": "전동 청소솔", "video_category": "cleaning", "created_at": SEEN,
+        "deal": _deal(n, title, price),
+    }
+    base["deal"].update(deal_over or {})
+    base.update(over)
+    return base
+
+
+@pytest.fixture
+def bot(settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):  # type: ignore[no-untyped-def]
+    monkeypatch.setenv("SHORTS_SERVER_URL", "https://shorts.example.test")
+    monkeypatch.setenv("DEAL_REEL_API_TOKEN", "tok-1228")
+    monkeypatch.delenv("KAKAO_REST_API_KEY", raising=False)
+    settings.dashboard.blogauto_metrics_path = str(tmp_path / "blogauto.json")
+    b = DealBot(push_settings(settings))
+    yield b
+    b.db.close()
+
+
+def _shorts(calls: list[dict[str, Any]]):  # type: ignore[no-untyped-def]
+    def fake(_base: str, _token: str, payload: dict[str, Any], _vp: Path | None) -> dict[str, Any]:
+        calls.append(payload)
+        return {"ok": True, "mp4_url": f"/o-demo/deal_reels/{payload['deal_id']}.mp4", "duration_sec": 18.0,
+                "rendered_price": f"{payload['price']:,}원", "reel_format": payload.get("reel_format", ""),
+                "comment_keyword": payload.get("comment_keyword", ""),
+                "qc": {"ok": True, "probe": {"width": 1080, "height": 1920, "duration_sec": 18.0}}}
+
+    return fake
+
+
+# ---------------------------------------------------------------- 기준 (순수 함수)
+def test_good_candidate_passes_all_six_checks() -> None:
+    pk = reel_pick.evaluate(_cand(1))
+    assert pk["ok"] is True and pk["excluded"] == [] and pk["score"] >= reel_pick.MIN_TABLE_SCORE
+    ch = pk["checks"]
+    assert ch["problem"]["ok"] is True and "물때" in ch["problem"]["text"]
+    assert ch["wow"]["ok"] is True and ch["price"]["ok"] is True and "29,900원" in ch["price"]["text"]
+    assert ch["verified"]["ok"] is True and "후기 1,800개" in ch["verified"]["text"] and "평점 4.7" in ch["verified"]["text"]
+    assert ch["trust"]["ok"] is True and "로켓배송" in ch["trust"]["text"]
+    assert ch["video"]["ok"] is True
+
+
+@pytest.mark.parametrize(("over", "why"), [
+    ({"title": "피젯 스피너 장난감 세트"}, "조잡·장난감"),
+    ({"title": "기적의 얼룩 제거 스프레이"}, "과장 광고"),
+    ({"title": "역대 최저가 욕실 청소솔"}, "과장 광고"),
+    ({"price": 8900}, "1~7만 원대 밖"),
+    ({"price": 89000}, "1~7만 원대 밖"),
+    ({"review_count": 40}, "후기 적음"),
+    ({"review_count": 600}, "후기 적음"),                       # 벤치마크 기본 1,000개 이상
+    ({"title": "3in1 전동 청소솔 다기능"}, "한 물건 여러 기능"),
+    ({"title": "올인원 욕실 청소솔", "is_rocket": False}, "한 물건 여러 기능"),
+    ({"title": "욕실 물때 청소솔", "is_rocket": False}, "브랜드·판매처 확인 안 됨"),
+    ({"rating": 4.1}, "평점 낮음"),
+    ({"link_url": "https://www.daisomall.co.kr/pd/pdr/SCR_PDR_0001?pdNo=1"}, "주인 레퍼럴 링크 없음"),
+])
+def test_hard_excludes(over: dict[str, Any], why: str) -> None:
+    pk = reel_pick.evaluate(_cand(1, deal_over=over))
+    assert pk["ok"] is False and any(why in x for x in pk["excluded"]), pk["excluded"]
+
+
+def test_video_and_category_excludes() -> None:
+    loud = reel_pick.evaluate(_cand(1, video_title="Funny prank with spin scrubber"))
+    assert loud["ok"] is False and any("요란한 영상" in x or "조잡" in x for x in loud["excluded"])
+    meme = reel_pick.evaluate(_cand(1, video_title="TikTok made me buy this scrubber"))
+    assert meme["ok"] is False and meme["checks"]["video"]["ok"] is False
+    food = reel_pick.evaluate(_cand(1, title="닭가슴살 스테이크 30팩", video_category="food"))
+    assert food["ok"] is False and any("먹거리" in x for x in food["excluded"])
+    fashion = reel_pick.evaluate(_cand(1, title="기모 후드티", video_category="fashion"))
+    assert fashion["ok"] is False and any("옷" in x for x in fashion["excluded"])
+
+
+def test_unknown_reviews_need_owner_check_and_mainstream_flag() -> None:
+    pk = reel_pick.evaluate(_cand(1, deal_over={"rating": None, "review_count": None}))
+    assert pk["ok"] is True and pk["checks"]["verified"]["ok"] is None
+    assert "확인 필요" in pk["checks"]["verified"]["text"]
+    big = reel_pick.evaluate(_cand(1, deal_over={"review_count": 85000}))
+    assert "이미 다 아는 물건일 수 있음" in big["flags"]
+    plain = reel_pick.evaluate(_cand(1, title="스테인리스 컵", video_title="cup", deal_over={"is_rocket": False, "rating": None,
+                                                                                         "review_count": None},
+                                     description="", keyword="컵", video_category="kitchen", score=10))
+    assert plain["ok"] is False and any("브랜드·판매처" in x for x in plain["excluded"])
+    plain2 = reel_pick.evaluate(plain_c := _cand(1, title="스테인리스 컵", video_title="cup", description="", keyword="컵",
+                                                 video_category="kitchen", score=10,
+                                                 deal_over={"rating": None, "review_count": None}))
+    assert plain2["ok"] is False and any("기준 점수 낮음" in x for x in plain2["excluded"]), plain_c
+
+
+def test_annotate_keeps_owner_decisions_and_gate() -> None:
+    cs = [_cand(1), _cand(2, deal_over={"price": 5000}), _cand(3, pick_state="approved"), _cand(4, status="waiting")]
+    assert reel_pick.annotate(cs) is True
+    assert [c.get("pick_state") for c in cs] == ["table", "excluded", "approved", None]
+    assert reel_pick.annotate(cs) is False                      # 두 번째는 바뀐 것 없음
+    assert [reel_pick.gate_ok(c) for c in cs[:3]] == [False, False, True]
+    # 리스트 계획도 OK 한 후보만 쓴다
+    assert reel_copy.plan_list(cs)["available"] == 1
+
+
+def test_week_key_and_cap_text() -> None:
+    mon = datetime(2026, 12, 27, 15, 30, tzinfo=UTC)   # KST 12/28(월) 00:30
+    sun = datetime(2026, 12, 27, 14, 30, tzinfo=UTC)   # KST 12/27(일) 23:30
+    assert reel_pick.week_key(mon) != reel_pick.week_key(sun)
+    assert reel_pick.week_range_text(mon) == "12/28~1/3"
+    assert "3개까지" in reel_pick.CAP_NOTE and "2~3" in reel_pick.CAP_NOTE
+
+
+def test_share_target_only_links_to_approved_candidates(bot: DealBot) -> None:
+    reel_finder.save_candidates(bot.db, [_cand(1, pick_state="table"), _cand(2, pick_state="excluded")])
+    assert reel_finder.match_shared_to_candidate(bot.db, candidate_id="rc_p1") is None
+    reel_finder.save_candidates(bot.db, [_cand(1, pick_state="table"), _cand(2, pick_state="approved")])
+    hit = reel_finder.match_shared_to_candidate(bot.db, candidate_id="rc_p1")
+    assert hit is not None and hit["id"] == "rc_p2"
+
+
+# ---------------------------------------------------------------- 대시보드: 후보 표 → OK → 그 뒤에만 릴스
+async def test_table_first_then_owner_ok_then_reel(bot: DealBot) -> None:
+    desk = bot.dashboard.api.dealreel  # type: ignore[union-attr]
+    h = session_headers(bot)
+    calls: list[dict[str, Any]] = []
+    desk.shorts_call_fn = _shorts(calls)
+    reel_finder.save_candidates(bot.db, [
+        _cand(1),
+        _cand(2, title="자석 양념통 선반 조셉조셉", keyword="양념통 선반", video_category="kitchen",
+              video_title="Magnetic spice rack how to use - no more clutter", channel_id="UCpick2"),
+        _cand(3, title="코멧 무선 센서등 3개", keyword="센서등", video_category="lighting",
+              video_title="Motion sensor light demo - instantly lights up dark closet"),
+        _cand(4, title="어린이 슬라임 장난감", price=12000),
+        _cand(5, title="보풀제거기 탐사", keyword="보풀 제거기", video_title="lint remover before and after demo", price=19900),
+    ])
+
+    st, state, _ = await get_json(bot, f"{API}/state", h)
+    assert st == 200
+    pt = state["pick_table"]
+    ids = [r["id"] for r in pt["rows"]]
+    assert "rc_p4" not in ids and set(ids) == {"rc_p1", "rc_p2", "rc_p3", "rc_p5"}
+    assert pt["approved_week"] == 0 and pt["cap"] == 3 and pt["target"] == "2~3" and pt["excluded_n"] >= 1
+    assert "조잡·장난감" in pt["excluded_text"] and len(pt["criteria"]) == 6
+    assert all(set(r["checks"]) == {"problem", "verified", "wow", "trust", "price", "video", "fresh"} for r in pt["rows"])
+    assert all(r["checks"]["fresh"]["ok"] is None for r in pt["rows"])     # 큰 계정이 최근 다뤘는지는 모름
+    r1 = next(r for r in pt["rows"] if r["id"] == "rc_p1")
+    assert r1["facts"] == {"review_count": 1800, "rating": 4.7, "brand": "필립스", "is_rocket": True}
+    assert "후기 1,000개 이상" in pt["criteria"][1] and "10,000~70,000원" in pt["criteria"][3]
+    assert "최저가" not in str(pt)
+    by_id = {c["id"]: c for c in state["candidates"]}
+    assert by_id["rc_p1"]["pick_state"] == "table" and by_id["rc_p4"]["pick_state"] == "excluded"
+
+    # OK 전: 받기·올리기·리스트 모두 거절 (후보를 '실패'로 적지 않음 · 쇼츠 서버 요청 0)
+    st, d, _ = await post_json(bot, f"{API}/candidate_fetch", {"candidate_id": "rc_p1"}, h)
+    assert st == 409 and d["code"] == "pick_not_approved" and calls == []
+    st, d, _ = await post_json(bot, f"{API}/candidate_upload", {"candidate_id": "rc_p1", "upload_id": "dr_abcdefabcdef"}, h)
+    assert st == 409 and d["code"] == "pick_not_approved"
+    st, d, _ = await post_json(bot, f"{API}/list_make", {"candidate_ids": ["rc_p1", "rc_p2", "rc_p3"]}, h)
+    assert st == 409 and d["code"] == "pick_not_approved"
+    c1 = next(c for c in reel_finder.load_candidates(bot.db) if c["id"] == "rc_p1")
+    assert c1["status"] == "pending" and c1["pick_state"] == "table"
+
+    # 기준 밖 후보는 OK 도 안 됨
+    st, d, _ = await post_json(bot, f"{API}/pick_approve", {"candidate_id": "rc_p4"}, h)
+    assert st == 409 and d["code"] == "pick_not_in_table" and "조잡" in d["text"]
+
+    # 주인 OK → 그 뒤에 받기 → 미리보기 (발행은 여전히 주인이 누름)
+    st, d, _ = await post_json(bot, f"{API}/pick_approve", {"candidate_id": "rc_p1"}, h)
+    assert st == 200 and d["pick_state"] == "approved" and d["approved_week"] == 1
+    st, d, _ = await post_json(bot, f"{API}/candidate_fetch", {"candidate_id": "rc_p1"}, h)
+    assert st == 200 and d["preview"] is True and len(calls) == 1
+    cap = d["reel"]["caption"]
+    assert cap.splitlines()[0] == "광고 · 제휴 링크로 수수료를 받습니다" and "최저가" not in cap
+
+    # 한 주 OK 3개까지 (주 2~3개)
+    for cid in ("rc_p2", "rc_p3"):
+        st, d, _ = await post_json(bot, f"{API}/pick_approve", {"candidate_id": cid}, h)
+        assert st == 200
+    st, d, _ = await post_json(bot, f"{API}/pick_approve", {"candidate_id": "rc_p5"}, h)
+    assert st == 429 and d["code"] == "pick_week_cap" and "3개까지" in d["text"]
+    st, state, _ = await get_json(bot, f"{API}/state", h)
+    assert state["pick_table"]["cap_full"] is True and state["pick_table"]["approved_week"] == 3
+
+    # 빼기 → 표에서 내려감
+    st, d, _ = await post_json(bot, f"{API}/pick_skip", {"candidate_id": "rc_p5"}, h)
+    assert st == 200 and d["pick_state"] == "skipped"
+    st, state, _ = await get_json(bot, f"{API}/state", h)
+    assert "rc_p5" not in [r["id"] for r in state["pick_table"]["rows"]]
+
+
+async def test_share_match_refuses_unapproved_after_annotate(bot: DealBot) -> None:
+    desk = bot.dashboard.api.dealreel  # type: ignore[union-attr]
+    calls: list[dict[str, Any]] = []
+    desk.shorts_call_fn = _shorts(calls)
+    reel_finder.save_candidates(bot.db, [_cand(1)])
+    reel_pick.annotate(cands := reel_finder.load_candidates(bot.db))
+    reel_finder.save_candidates(bot.db, cands)
+    cand = reel_finder.match_shared_to_candidate(bot.db, candidate_id="rc_p1")
+    assert cand is None and calls == []
+
+
+async def test_refresh_marks_new_finds_for_table(bot: DealBot) -> None:
+    async def fake_yt() -> list[dict[str, Any]]:
+        return [{
+            "video_id": "ytFind00001", "platform": "youtube", "title": "Electric spin scrubber demo - mold before and after",
+            "description": "official demo", "channel_title": "BrandX", "source_credit": "@brandx",
+            "source_url": "https://www.youtube.com/shorts/ytFind00001", "views": 300_000, "likes": 9000, "comments": 200,
+            "days_old": 4.0, "duration_sec": 15.0, "region": "global", "score": 80.0,
+        }]
+
+    async def fake_match(_bot: Any, kw: str, **_kw: Any) -> tuple[dict[str, Any], str]:
+        return _deal(9, "필립스 전동 청소솔 욕실", 29900), ""
+
+    res = await reel_finder.refresh_candidates(bot, youtube_fetch_fn=fake_yt, match_fn=fake_match)
+    assert res["added"] == 1 and "새 기준 표 1개" in res["summary_text"]
+    c = reel_finder.load_candidates(bot.db)[0]
+    assert c["pick_state"] == "table" and c["pick"]["ok"] is True and c["description"] == "official demo"
+    assert reel_pick.gate_ok(c) is False
+
+
+def test_dashboard_js_shows_table_and_hides_unapproved_cards() -> None:
+    js = (STATIC_DIR / "dealreel.js").read_text(encoding="utf-8")
+    assert "renderPickTable" in js and "pick_approve" in js and "pick_skip" in js
+    assert "c.pick_state == null || c.pick_state === 'approved'" in js
+    assert "OK (릴스 만들기 허락)" in js and "최저가" not in js.split("renderPickTable")[1][:4000]
+
+
+def test_queries_point_to_clean_demo_videos() -> None:
+    qs = (*reel_finder.GLOBAL_VIRAL_QUERIES, *reel_finder.KR_VIRAL_QUERIES)
+    assert sum(1 for q in qs if any(w in q.lower() for w in ("demo", "how to use", "before and after", "사용법", "전후", "설치"))) == len(qs)
+    for q in qs:
+        assert reel_finder.is_compilation_video(q) is False
+
+
+def test_numbers_come_from_config(bot: DealBot) -> None:
+    """기준 숫자는 설정 deal_reel.pick (기본값 = 12/28 벤치마크 · 주인 확정 전)."""
+    cfg = reel_pick.cfg_from(bot)
+    assert cfg["min_reviews"] == 1000 and cfg["min_rating"] == 4.5 and (cfg["price_min"], cfg["price_max"]) == (10000, 70000)
+    assert cfg["weekly_cap"] == 3 and cfg["weekly_target"] == "2~3" and cfg["require_brand_seller"] and cfg["one_function"]
+    c = _cand(1, deal_over={"review_count": 600})
+    assert reel_pick.evaluate(c, cfg)["ok"] is False
+    bot.settings.deal_reel.pick.min_reviews = 500
+    cfg2 = reel_pick.cfg_from(bot)
+    assert reel_pick.evaluate(c, cfg2)["ok"] is True
+    cs = [c]
+    reel_pick.annotate(cs, cfg)
+    assert cs[0]["pick_state"] == "excluded"
+    assert reel_pick.annotate(cs, cfg2) is True and cs[0]["pick_state"] == "table"   # 설정이 바뀌면 다시 매김
+    bot.settings.deal_reel.pick.price_max = 20000
+    assert any("1~2만 원대 밖" in x for x in reel_pick.evaluate(c, reel_pick.cfg_from(bot))["excluded"])
+    assert "2개까지" in reel_pick.cap_note({"weekly_cap": 2})
+
+
+async def test_weekly_cap_from_config(bot: DealBot) -> None:
+    bot.settings.deal_reel.pick.weekly_cap = 1
+    h = session_headers(bot)
+    reel_finder.save_candidates(bot.db, [_cand(1), _cand(2, channel_id="UCx2")])
+    st, state, _ = await get_json(bot, f"{API}/state", h)
+    assert state["pick_table"]["cap"] == 1
+    st, d, _ = await post_json(bot, f"{API}/pick_approve", {"candidate_id": "rc_p1"}, h)
+    assert st == 200 and d["cap"] == 1
+    st, d, _ = await post_json(bot, f"{API}/pick_approve", {"candidate_id": "rc_p2"}, h)
+    assert st == 429 and "1개까지" in d["text"]

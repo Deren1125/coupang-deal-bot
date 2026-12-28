@@ -8,6 +8,9 @@
      · 한 번 실패한 유튜브 후보도 '서버로 다시 받기' (인스타 받기 실패만 '폰에서 저장')
    - 12/24 주인 결정: 두 형식(한 상품 15~25초 · 3가지 리스트 40~60초) · 오늘 계획 한 줄 · '리스트 릴스 만들기'(뒤에서 돎)
      · 미리보기에 형식·댓글 낱말·가격 확인 시각 (가격 띠 첫 3초·광고 고지 시작·끝은 쇼츠 서버가 그림)
+   - 12/25 주인 결정(상품 고르는 새 기준): '새 기준 후보 표'를 먼저 보여 주고 주인이 'OK' 한 후보만 릴스로 만듦
+     · 표 = 짜증 하나·후기·3초 효과·판매처·1~7만 원·영상 깨끗함 6칸 (✓ 맞음 · ✗ 아님 · ? 확인) · 이번 주 OK n/3
+     · OK 전·기준 밖 후보는 아래 후보 카드에 안 나옴 (서버도 OK 없이는 받기·올리기·공유·리스트를 거절)
    - 글은 textContent 로만 · 바깥 주소 없음 · 입력 16px 이상(iOS 확대 방지). */
 'use strict';
 (() => {
@@ -59,7 +62,11 @@ const CSS =
   '#drp .dr-pc{padding:10px 12px;border-radius:10px;border:1px solid var(--line);display:grid;gap:2px;font-size:13px}' +
   '#drp .dr-pc b{font-size:20px}' +
   '#drp .dr-alarm{padding:12px;border-radius:12px;background:#dc2626;color:#fff;font-size:14px;font-weight:700;line-height:1.5;display:grid;gap:8px}' +
-  '#drp .dr-alarm .dr-btn{background:#fff;color:#b91c1c;border-color:transparent}';
+  '#drp .dr-alarm .dr-btn{background:#fff;color:#b91c1c;border-color:transparent}' +
+  '#drp .dr-pick{border:2px solid #15803d;border-radius:12px;padding:12px;display:grid;gap:10px}' +
+  '#drp .dr-prow{border-top:1px solid var(--line);padding-top:10px;display:grid;gap:6px}' +
+  '#drp .dr-pchk{display:grid;grid-template-columns:1fr 1fr;gap:2px 10px;font-size:12px;line-height:1.4}' +
+  '#drp .dr-pchk .y{color:#15803d}#drp .dr-pchk .n{color:#b91c1c}#drp .dr-pchk .q{color:var(--sub)}';
 
 let box = null, data = null, at = 0, busy = false, tt = null;
 let openMaker = true;
@@ -73,6 +80,7 @@ let sourceCredit = '';
 let highlightsText = '';
 let uploading = false, making = false, finding = false, autoRunning = false, publishingId = '', candBusyId = '', discardingId = '';
 let listStarting = false, listTimer = null;
+let pickBusyId = '';
 
 function el(t, a, ...kids) {
   const e = D.createElement(t);
@@ -579,6 +587,69 @@ function renderCandidateCard(c) {
   );
 }
 
+async function pickAct(kind, cid) {
+  if (pickBusyId) return;
+  pickBusyId = cid;
+  draw();
+  try {
+    const {s, d} = await postJson(kind === 'ok' ? 'pick_approve' : 'pick_skip', {candidate_id: cid});
+    toast(s === 200 && d.ok ? (d.text || (kind === 'ok' ? 'OK 했어요' : '표에서 뺐어요')) : (d.text || '바꾸지 못했어요'));
+    await load();
+  } catch (e) {
+    toast('인터넷 연결을 확인해 주세요');
+  }
+  pickBusyId = '';
+  draw();
+}
+
+const PICK_CHECKS = [['problem', '① 짜증 하나'], ['verified', '② 후기·평점'], ['wow', '③ 3초 효과'], ['trust', '④ 판매처'], ['price', '④ 가격'], ['video', '⑥ 영상'], ['fresh', '큰 계정 최근']];
+
+function pickFacts(f) {
+  f = f || {};
+  const rv = f.review_count == null ? '후기 수 모름' : `후기 ${Number(f.review_count).toLocaleString('ko-KR')}개`;
+  const rt = f.rating == null ? '평점 모름' : `평점 ${Number(f.rating).toFixed(1)}`;
+  return [rv, rt, f.brand ? `브랜드 ${f.brand}` : '브랜드 모름', f.is_rocket ? '로켓배송' : ''].filter(Boolean).join(' · ');
+}
+
+function renderPickTable(pt) {
+  if (!pt) return null;
+  const rows = pt.rows || [];
+  const capFull = !!pt.cap_full;
+  return el('div', {class: 'dr-pick'},
+    el('strong', {text: '★ ' + String(pt.text || '새 기준 후보 표')}),
+    el('div', {class: 'dr-meta', text: (pt.criteria || []).join(' · ')}),
+    capFull ? el('div', {class: 'dr-warn', text: `이번 주 OK ${pt.approved_week}/${pt.cap} — 다음 주(월요일)부터 다시 OK 할 수 있어요`}) : null,
+    rows.length ? rows.map(r => {
+      const ok = r.state === 'approved';
+      const chk = r.checks || {};
+      return el('div', {class: 'dr-prow', 'data-pick': r.id},
+        el('div', {class: 'dr-row'},
+          el('span', {class: 'dr-bdg' + (ok ? ' ref' : ''), text: ok ? 'OK ✓' : '주인 OK 전'}),
+          el('span', {class: 'dr-bdg', text: `기준 ${Math.round(r.score || 0)}`}),
+          el('span', {class: 'dr-bdg ' + (r.platform === 'instagram' ? 'ig' : 'yt'), text: r.platform === 'instagram' ? '인스타' : '유튜브'}),
+        ),
+        el('strong', {text: `[${r.mall || ''}] ${r.product || ''} · ${fmtWon(r.price)}`}),
+        el('div', {class: 'dr-meta dr-pfacts', text: pickFacts(r.facts)}),
+        el('div', {class: 'dr-meta', text: `영상: ${r.video_title || ''} · ${r.source_credit || ''}`}),
+        el('div', {class: 'dr-pchk'}, PICK_CHECKS.map(([k, lbl]) => {
+          const c = chk[k] || {};
+          const cls = c.ok === true ? 'y' : (c.ok === false ? 'n' : 'q');
+          const mark = c.ok === true ? '✓' : (c.ok === false ? '✗' : '?');
+          return el('span', {class: cls, text: `${mark} ${lbl}: ${c.text || ''}`});
+        })),
+        (r.flags && r.flags.length) ? el('div', {class: 'dr-meta', text: '참고: ' + r.flags.join(' · ')}) : null,
+        el('div', {class: 'dr-row'},
+          r.source_url ? el('a', {class: 'dr-btn', href: r.source_url, target: '_blank', rel: 'noopener noreferrer'}, '원본 열기') : null,
+          ok ? el('span', {class: 'dr-meta', text: "아래 후보 카드에서 '서버로 받기' 또는 '저장 영상 올리기'"})
+            : el('button', {class: 'dr-btn go', type: 'button', disabled: !!pickBusyId || capFull, onclick: () => pickAct('ok', r.id)}, pickBusyId === r.id ? '바꾸는 중…' : 'OK (릴스 만들기 허락)'),
+          ok ? null : el('button', {class: 'dr-btn', type: 'button', disabled: !!pickBusyId, onclick: () => pickAct('skip', r.id)}, '빼기'),
+        ),
+      );
+    }) : el('p', {class: 'dr-sub', text: '새 기준을 넘은 후보가 아직 없어요 — "후보 새로 찾기"를 눌러 주세요'}),
+    pt.excluded_n ? el('div', {class: 'dr-meta', text: `기준 밖이라 뺀 후보 ${pt.excluded_n}개 (${pt.excluded_text || ''})`}) : null,
+  );
+}
+
 function renderPreviewCard(r) {
   const deal = r.deal || {};
   const isPub = publishingId === r.id;
@@ -668,7 +739,8 @@ function draw() {
   if (!box) return;
   const deals = (data && data.deals) || [];
   const allCands = (data && data.candidates) || [];
-  const candidates = allCands.filter(c => c.status === 'pending' || c.status === 'failed');
+  // 12/25: 주인 OK 한 후보(또는 새 기준을 아직 안 본 옛 후보)만 카드로 — 표에 있는 것·기준 밖은 카드 없음
+  const candidates = allCands.filter(c => (c.status === 'pending' || c.status === 'failed') && (c.pick_state == null || c.pick_state === 'approved'));
   const waitingCands = allCands.filter(c => c.status === 'waiting');
   const visibleCands = candidates.concat(waitingCands);
   const reels = (data && data.reels) || [];
@@ -803,13 +875,14 @@ function draw() {
       // 12/23: 오늘 인스타 받기가 한 번 막힘 → 내일까지 인스타 영상은 서버로 안 받음 (서버 글 그대로 한 줄)
       (data && data.ig_day_stop && data.ig_day_stop.on) ? el('div', {class: 'dr-warn dr-igstop', text: String(data.ig_day_stop.text || '')}) : null,
       previews.map(renderPreviewCard),
+      renderPickTable(data && data.pick_table),
       planEl,
       listJobEl,
       candBar,
       lastFindTxt ? el('div', {class: 'dr-meta dr-find-res', text: lastFindTxt}) : null,
       directPane,
       el('div', {class: 'dr-lbl'}, candHdr),
-      visibleCands.length ? visibleCands.slice(0, 12).map(renderCandidateCard) : el('p', {class: 'dr-sub', text: '대기 중인 후보(유튜브 쇼츠·인스타 공개 릴스)가 없어요 — "후보 새로 찾기"를 눌러 주세요'}),
+      visibleCands.length ? visibleCands.slice(0, 12).map(renderCandidateCard) : el('p', {class: 'dr-sub', text: '주인 OK 한 후보가 없어요 — 위 "새 기준 후보 표"에서 OK 를 누르거나 "후보 새로 찾기"를 눌러 주세요'}),
       el('div', {class: 'dr-lbl'}, '릴스 목록', tabs),
       filtered.length ? filtered.map(renderReelCard) : el('p', {class: 'dr-sub', text: '이 칸에 릴스가 없어요'})
     )

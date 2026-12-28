@@ -73,7 +73,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
-from dealbot.dashboard import reel_copy, reel_finder
+from dealbot.dashboard import reel_copy, reel_finder, reel_pick
 from dealbot.dashboard.login import SESSION_COOKIE, cookie_values
 from dealbot.publisher import ig_dm
 
@@ -1389,6 +1389,8 @@ class DealReelDesk:
             raw_src = str(c.get("source_url") or c.get("video_url") or "").strip()
             if c.get("status") != "pending" or not reel_finder.has_candidate_video(c):
                 return _fail(409, "list_bad_candidate", f"대기 중인 영상 후보만 쓸 수 있어요: {name}")
+            if not reel_pick.gate_ok(c):
+                return _fail(409, "pick_not_approved", f"{name}: {reel_pick.GATE_NOTE}")
             if is_ig_candidate(c) or is_instagram_url(raw_src):
                 return _fail(400, "list_no_instagram", "리스트 릴스에는 인스타 후보를 쓰지 않아요 (한 번 막히면 다시 못 받아서) — 유튜브 후보 3개로 만들어요")
             try:
@@ -2087,6 +2089,10 @@ class DealReelDesk:
         reported = dict(doc.get("reported_sources") or {})
         deals = list_selectable_deals(self.bot, limit=30, only_referral=False)
         raw_candidates = reel_finder.load_candidates(self.bot.db)
+        # 새 기준(주인 12/25): 옛 후보도 여기서 한 번 매긴다 → 기준 통과는 '후보 표', 주인 OK 뒤에만 릴스
+        pick_cfg = reel_pick.cfg_from(self.bot)
+        if reel_pick.annotate(raw_candidates, pick_cfg):
+            reel_finder.save_candidates(self.bot.db, raw_candidates)
         candidates: list[dict[str, Any]] = []
         for c in raw_candidates:
             if not reel_finder.has_candidate_video(c):
@@ -2142,6 +2148,8 @@ class DealReelDesk:
             "ig_day_stop": {"on": True, "text": IG_DAY_STOP_NOTE} if self._ig_stopped_today() else {"on": False, "text": ""},
             "daily_cap": {"cap": self._daily_cap(), "used": self._published_today(doc)},
             "format_plan": self._format_plan(doc, raw_candidates),
+            "pick_table": reel_pick.build_table(raw_candidates, self.bot.db, tz_name=self._tz_name(), cfg=pick_cfg),
+            "pick_gate_note": reel_pick.GATE_NOTE,
             "list_job": dict(self._list_job),
             "stock_auto": bool(STOCK_AUTO_ENABLED),
             "counts": counts,
@@ -2196,6 +2204,62 @@ class DealReelDesk:
         self._mark_candidate_status(cid, "skipped", "건너뜀")
         return _jresp(200, {"ok": True, "candidate_id": cid})
 
+    async def api_pick_approve(self, body: dict[str, Any], headers: dict[str, str]) -> Any:
+        """새 기준 후보 표에서 주인 'OK' (주인 12/25) — 이 뒤에만 그 후보로 릴스를 만든다. 한 주 OK 3개까지."""
+        g = self.api.guard(headers)
+        if len(g) == 4:
+            return g
+        cid = str(body.get("candidate_id") or "").strip()
+        if not cid:
+            return _err(400, "bad_id", "후보 번호가 비어 있어요")
+        cands = reel_finder.load_candidates(self.bot.db)
+        pick_cfg = reel_pick.cfg_from(self.bot)
+        cap = int(pick_cfg["weekly_cap"])
+        reel_pick.annotate(cands, pick_cfg)
+        cand = next((c for c in cands if c.get("id") == cid), None)
+        if cand is None:
+            return _err(404, "not_found", "후보를 찾을 수 없어요")
+        if cand.get("pick_state") == reel_pick.STATE_APPROVED:
+            return _jresp(200, {"ok": True, "candidate_id": cid, "pick_state": reel_pick.STATE_APPROVED, "text": "이미 OK 한 후보예요"})
+        if cand.get("pick_state") != reel_pick.STATE_TABLE:
+            why = " · ".join((cand.get("pick") or {}).get("excluded") or []) or "후보 표에 없는 후보"
+            return _err(409, "pick_not_in_table", f"새 기준에 안 맞아 OK 할 수 없어요: {why}"[:200])
+        if cand.get("status") not in ("pending", "failed"):
+            return _err(409, "pick_bad_status", "대기 중인 후보만 OK 할 수 있어요")
+        tz = self._tz_name()
+        if len(reel_pick.approvals_this_week(self.bot.db, tz_name=tz)) >= cap:
+            return _err(429, "pick_week_cap", reel_pick.cap_note(pick_cfg))
+        cand["pick_state"] = reel_pick.STATE_APPROVED
+        cand["pick_approved_at"] = datetime.now(UTC).isoformat(timespec="seconds")
+        reel_finder.save_candidates(self.bot.db, cands)
+        reel_pick.record_approval(self.bot.db, cand, tz_name=tz)
+        used = len(reel_pick.approvals_this_week(self.bot.db, tz_name=tz))
+        return _jresp(200, {
+            "ok": True, "candidate_id": cid, "pick_state": reel_pick.STATE_APPROVED,
+            "approved_week": used, "cap": cap,
+            "text": f"OK — 이제 이 후보로 릴스를 만들 수 있어요 (이번 주 {used}/{cap})",
+        })
+
+    async def api_pick_skip(self, body: dict[str, Any], headers: dict[str, str]) -> Any:
+        """후보 표에서 '빼기' — 그 후보는 표·후보 목록에서 내려간다."""
+        g = self.api.guard(headers)
+        if len(g) == 4:
+            return g
+        cid = str(body.get("candidate_id") or "").strip()
+        if not cid:
+            return _err(400, "bad_id", "후보 번호가 비어 있어요")
+        cands = reel_finder.load_candidates(self.bot.db)
+        cand = next((c for c in cands if c.get("id") == cid), None)
+        if cand is None:
+            return _err(404, "not_found", "후보를 찾을 수 없어요")
+        if cand.get("status") == "preview":
+            return _err(409, "in_preview", "이미 미리보기에 있어요 — 미리보기에서 버려 주세요")
+        cand["pick_state"] = reel_pick.STATE_SKIPPED
+        cand["status"] = "skipped"
+        cand["note"] = "후보 표에서 뺌"
+        reel_finder.save_candidates(self.bot.db, cands)
+        return _jresp(200, {"ok": True, "candidate_id": cid, "pick_state": reel_pick.STATE_SKIPPED})
+
     async def api_candidate_fetch(self, body: dict[str, Any], headers: dict[str, str]) -> Any:
         """후보의 영상 주소(유튜브 shorts·인스타 공개 릴스)를 쇼츠 서버로 보내 받아서 편집한다 → 미리보기 (주인 12/23).
         실패한 유튜브 후보는 다시 눌러 받을 수 있다. 인스타 받기 실패는 다시 받지 않는다(폰에서 저장해 직접 올리기)."""
@@ -2210,6 +2274,8 @@ class DealReelDesk:
             return _err(400, "video_required", "영상이 없는 후보는 릴스로 만들 수 없어요")
         if cand.get("status") == "preview":
             return _err(409, "in_preview", "이미 미리보기에 있어요 — 발행하거나 버려 주세요")
+        if not reel_pick.gate_ok(cand):  # 주인 12/25: 후보 표를 먼저 보여 주고 OK 한 것만 — 거절은 후보를 실패로 적지 않는다
+            return _err(409, "pick_not_approved", reel_pick.GATE_NOTE)
 
         raw_src = str(cand.get("source_url") or cand.get("video_url") or "").strip()
         is_ig = is_ig_candidate(cand) or is_instagram_url(raw_src)
@@ -2311,6 +2377,8 @@ class DealReelDesk:
         raw_ids = body.get("candidate_ids")
         ids = [str(x) for x in raw_ids][:8] if isinstance(raw_ids, list) and raw_ids else list(plan["candidate_ids"])
         cands = [c for cid in ids for c in all_cands if c.get("id") == cid]
+        if any(not reel_pick.gate_ok(c) for c in cands):
+            return _err(409, "pick_not_approved", "리스트 릴스도 " + reel_pick.GATE_NOTE)
         if len(ids) != reel_copy.LIST_ITEMS or len(cands) != reel_copy.LIST_ITEMS or len(set(ids)) != reel_copy.LIST_ITEMS:
             return _err(400, "list_need_three", f"리스트 릴스는 영상 있는 유튜브 후보가 딱 {reel_copy.LIST_ITEMS}개 있어야 해요 (지금 쓸 수 있는 후보 {plan['available']}개)")
         same_as_plan = ids == list(plan["candidate_ids"])
@@ -2365,6 +2433,8 @@ class DealReelDesk:
             return _err(404, "not_found", "후보를 찾을 수 없어요")
         if cand.get("status") == "preview":
             return _err(409, "in_preview", "이미 미리보기에 있어요 — 발행하거나 버려 주세요")
+        if not reel_pick.gate_ok(cand):
+            return _err(409, "pick_not_approved", reel_pick.GATE_NOTE)
         video_file = self._find_upload(upload_id)
         if video_file is None:
             return _err(400, "no_upload", "올린 영상 파일을 찾을 수 없어요")
@@ -2431,6 +2501,10 @@ class DealReelDesk:
             if cand is None:
                 video_file.unlink(missing_ok=True)
                 self._note_share("연결할 대기 후보가 없어요 — 먼저 '후보 새로 찾기'를 눌러 주세요")
+                return 303, "/dashboard/#/deal", None, {"Cache-Control": "no-store"}
+            if not reel_pick.gate_ok(cand):
+                video_file.unlink(missing_ok=True)
+                self._note_share("공유 영상을 안 만들었어요 — " + reel_pick.GATE_NOTE)
                 return 303, "/dashboard/#/deal", None, {"Cache-Control": "no-store"}
 
             # 2) 쇼츠 서버 재편집 → 7항목 자동 검사 → 바로 발행 + 댓글→DM
@@ -2995,4 +3069,6 @@ def register(
     web.route_json(f"{API_PREFIX}/discard", desk.api_discard, max_body=4 * 1024)
     web.route_json(f"{API_PREFIX}/takedown_done", desk.api_takedown_done, max_body=4 * 1024)
     web.route_json(f"{API_PREFIX}/list_make", desk.api_list_make, max_body=8 * 1024)
+    web.route_json(f"{API_PREFIX}/pick_approve", desk.api_pick_approve, max_body=4 * 1024)
+    web.route_json(f"{API_PREFIX}/pick_skip", desk.api_pick_skip, max_body=4 * 1024)
     return desk

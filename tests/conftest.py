@@ -97,6 +97,17 @@ def _no_food_rule(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatc
     monkeypatch.setattr(DealEvaluator, "is_food", lambda self, product: False)
 
 
+@pytest.fixture(autouse=True)
+def _no_reel_pick_gate(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """딜 릴스 새 기준 후보 표·주인 OK 문(주인 12/25)은 옛 릴스 흐름 테스트(후보를 바로 받기·올리기)에서는 끈다.
+    문을 보는 테스트는 @pytest.mark.pick_gate 로 켠다 (tests/test_deal_reel_pick_1228.py)."""
+    if request.node.get_closest_marker("pick_gate"):
+        return
+    from dealbot.dashboard import reel_pick
+
+    monkeypatch.setattr(reel_pick, "GATE_ENABLED", False)
+
+
 @pytest.fixture
 def settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Settings:
     monkeypatch.setenv("DEALBOT_DATA_DIR", str(tmp_path / "data"))

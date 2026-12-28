@@ -592,6 +592,21 @@ class InstagramReelsConfig(BaseModel):
         return _window(v)
 
 
+class DealReelPickConfig(BaseModel):
+    """딜 릴스 상품 고르는 기준 (주인 12/25 14:2x · 기본값은 12/28 벤치마크 ops-board ig_shopping_reels_bench_1228.md —
+    주인 확정 전이라 설정으로 둠). 후보 표를 주인에게 먼저 보여 주고 OK 한 것만 만드는 문은 설정으로 못 끔(reel_pick.GATE_ENABLED)."""
+
+    min_reviews: int = Field(1000, ge=0)          # 후기 수가 알려졌고 이보다 적으면 뺌 (모르면 표에 '확인 필요')
+    min_rating: float = Field(4.5, ge=0, le=5)    # 평점이 알려졌고 이보다 낮으면 뺌
+    mainstream_reviews: int = Field(20000, ge=0)  # 이보다 많으면 '이미 다 아는 물건일 수 있음' 감점 (0 = 안 봄)
+    price_min: int = Field(10000, ge=0)
+    price_max: int = Field(70000, ge=0)
+    require_brand_seller: bool = True             # 로켓배송·알려진 브랜드·[브랜드] 표기 중 하나도 없으면 뺌
+    one_function: bool = True                     # 한 물건 = 한 기능 ('N in 1'·올인원·다기능·만능·겸용이면 뺌)
+    weekly_cap: int = Field(3, ge=0, le=7)        # 한 주(월~일) OK 상한 — 주 2~3개
+    weekly_target: str = "2~3"
+
+
 class DealReelConfig(BaseModel):
     """딜 릴스(@oneul_hot_deal · 대시보드 딜 탭) 주인 결정 12/23 스위치. 모두 기본 켬."""
 
@@ -607,6 +622,8 @@ class DealReelConfig(BaseModel):
     card_bg_dim: float = Field(0.55, ge=0.3, le=0.9)  # 0.3 아래로는 못 내림 (글자가 읽혀야 함)
     # 하루 발행 상한 (주인 12/23 — 2주 시험 하루 최대 2편). 코드 상수 dealreel.DAILY_PUBLISH_CAP(2)보다 올릴 수 없고 낮추기만 (0 = 발행 멈춤)
     daily_publish_cap: int = Field(2, ge=0, le=2)
+    # 상품 고르는 새 기준·주 상한 (주인 12/25 — 기본값은 12/28 벤치마크)
+    pick: DealReelPickConfig = Field(default_factory=DealReelPickConfig)
     # 스톡(Pexels·Pixabay)·공식 영상 '완전 자동' 갈래는 설정이 없다 — 코드 상수 dealreel.STOCK_AUTO_ENABLED=False 로 잠김 (주인 12/15·12/23)
 
 

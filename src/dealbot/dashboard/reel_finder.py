@@ -149,21 +149,22 @@ MIN_DURATION_SEC = 7.0
 MAX_DURATION_SEC = 30.0
 
 # 해외 바이럴 우선 + 국내 실용/신박템 단일 상품 검색어 (YouTube Data API v3 공식 검색만 · 모음 영상 키워드 제외)
+# 주인 12/25 14:2x: 짜증 하나를 푸는 물건 · 3초 안에 보이는 효과 · 깨끗한 공식·사용 영상 쪽으로 (demo·how to use·사용법)
 GLOBAL_VIRAL_QUERIES: tuple[str, ...] = (
-    "kitchen gadget review",
-    "this kitchen gadget is genius",
-    "electric spin scrubber shorts",
-    "vegetable chopper shorts",
-    "mini thermal printer review",
-    "soap dispenser review shorts",
-    "this cleaning gadget is genius",
+    "electric spin scrubber demo",
+    "lint remover before and after",
+    "vegetable chopper how to use",
+    "oil sprayer how to use",
+    "cable organizer how to use",
+    "motion sensor light demo",
+    "label maker how to use",
 )
 KR_VIRAL_QUERIES: tuple[str, ...] = (
-    "전동 청소솔 리뷰",
-    "주방 신박템 리뷰",
-    "야채 다지기 쇼츠",
-    "살림템 언박싱 리뷰",
-    "미니 청소기 리뷰",
+    "전동 청소솔 사용법",
+    "보풀제거기 전후",
+    "야채 다지기 사용법",
+    "무선 센서등 설치",
+    "선정리 홀더 사용법",
 )
 
 # 해외 바이럴 영문 구체 상품명 → (한국 쿠팡 검색어, 상품 종류)
@@ -1343,6 +1344,10 @@ async def match_product_and_referral(
                 "link_url": ref_url,
                 "referral_provider": "coupang",
                 "price_checked_at": datetime.now(UTC).isoformat(timespec="seconds"),  # 쿠팡 검색에서 이 가격을 본 때
+                # 새 기준(주인 12/25) 표에 쓰는 값 — API 에 있을 때만 (없으면 표에 '확인 필요')
+                "is_rocket": bool(getattr(p, "is_rocket", False)),
+                "rating": getattr(p, "rating", None),
+                "review_count": getattr(p, "review_count", None),
             }
             return (deal_obj, "") if return_detail else deal_obj
 
@@ -1688,7 +1693,10 @@ def match_shared_to_candidate(
     url: str = "",
 ) -> dict[str, Any] | None:
     """PWA Web Share Target 으로 영상이 들어왔을 때 가장 잘 맞는 대기 후보에 자동 연결한다."""
-    cands = [c for c in load_candidates(db) if c.get("status") in ("pending", "failed")]
+    from dealbot.dashboard import reel_pick
+
+    # 주인 12/25: 새 기준 후보 표에서 OK 한 후보에만 잇는다 (OK 전 후보에 영상이 붙지 않게)
+    cands = [c for c in load_candidates(db) if c.get("status") in ("pending", "failed") and reel_pick.gate_ok(c)]
     if not cands:
         return None
     if candidate_id:
@@ -2062,6 +2070,7 @@ async def refresh_candidates(
             "video_id": vid,
             "platform": str(v.get("platform") or "youtube"),
             "title": title_s[:100],
+            "description": desc_s[:300],
             "channel_title": str(v.get("channel_title") or "")[:60],
             "channel_id": str(v.get("channel_id") or "")[:64],
             "source_credit": str(v.get("source_credit") or v.get("channel_title") or "")[:40],
@@ -2088,12 +2097,18 @@ async def refresh_candidates(
     merged = added + kept_existing + still_waiting
     _status_ord = {"pending": 0, "waiting": 1, "failed": 2}
     merged.sort(key=lambda c: (_status_ord.get(str(c.get("status") or ""), 3), -rank_score(c)))
+    from dealbot.dashboard import reel_pick
+
+    reel_pick.annotate(merged, reel_pick.cfg_from(bot))  # 새 기준(주인 12/25) — 통과한 것만 '후보 표', 주인 OK 뒤에만 릴스
+    pick_table_n = sum(1 for c in added if c.get("pick_state") == reel_pick.STATE_TABLE)
     save_candidates(bot.db, merged)
 
     reason_summary = format_drop_reasons(drop_reasons)
     daily_used_now = _daily_search_used(bot.db, tz_name=tz_name, now=now_dt)
     dropped_total = sum(v for k, v in drop_reasons.items() if k != "budget")
     summary_parts = [f"추가 {len(added)}개"]
+    if added:
+        summary_parts.append(f"새 기준 표 {pick_table_n}개")
     if still_waiting:
         summary_parts.append(f"대기 {len(still_waiting)}개")
     if dropped_no_video:
@@ -2398,6 +2413,9 @@ async def refresh_instagram_candidates(
         merged = load_candidates(bot.db) + added
         _status_ord = {"pending": 0, "waiting": 1, "failed": 2}
         merged.sort(key=lambda c: (_status_ord.get(str(c.get("status") or ""), 3), -rank_score(c)))
+        from dealbot.dashboard import reel_pick
+
+        reel_pick.annotate(merged, reel_pick.cfg_from(bot))  # 새 기준(주인 12/25) — 인스타 후보도 같은 표·같은 OK 문
         save_candidates(bot.db, merged)
     return {"ok": True, "ig_added": len(added), "ig_searched": searched, "ig_dropped_reported": dropped_reported}
 

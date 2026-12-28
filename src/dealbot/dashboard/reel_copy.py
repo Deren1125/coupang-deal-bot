@@ -18,6 +18,8 @@ from datetime import datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from dealbot.dashboard import reel_pick
+
 AD_LINE = "광고 · 제휴 링크로 수수료를 받습니다"
 PRICE_NOTE = "가격·재고는 변동될 수 있어요"
 BASIS_LABEL = "최근 30일 평균가"   # 값이 우리 가격 기록의 30일 평균이라 '확인가'가 아니라 '평균가'로 적는다 (12/24 검수)
@@ -321,6 +323,8 @@ def plan_list(cands: list[dict[str, Any]], *, now: datetime | None = None) -> di
         deal = c.get("deal") or {}
         src = str(c.get("source_url") or "")
         if c.get("status") != "pending" or not c.get("has_referral") or c.get("manual_upload_needed"):
+            continue
+        if not reel_pick.gate_ok(c):  # 주인 12/25: 새 기준 후보 표에서 OK 한 후보만
             continue
         if str(c.get("platform") or "youtube") != "youtube" or "instagram.com" in src.lower() or not str(c.get("video_id") or ""):
             continue
