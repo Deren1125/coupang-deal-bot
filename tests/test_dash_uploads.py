@@ -902,7 +902,7 @@ async def test_shorts_only_related_video_todo_excluded_from_todo_and_push_keeps_
 
 
 def test_comment_pin_auto_check_four_states_in_todo_and_shorts_tabs(bot: DealBot) -> None:
-    """12/11 Deren님 '첫 댓글 고정' 자동 확인 4가지 상태: 할 일 탭·숏폼 탭 동일 판정."""
+    """12/11 Deren님 '첫 댓글 고정' 자동 확인 4가지 상태 → 주인 12/28: 할 일 탭·숏폼 탭엔 고정 카드 0, 알림은 공개 24시간 안 한 번만."""
     tz = ZoneInfo(bot.settings.app.timezone)
     now_dt = datetime(2031, 3, 6, 14, 0, tzinfo=tz)
     now = now_dt.timestamp()
@@ -920,12 +920,12 @@ def test_comment_pin_auto_check_four_states_in_todo_and_shorts_tabs(bot: DealBot
          "status": "공개", "platform_id": "PinWith0002", "title": "4시간 전 미고정 영상",
          "comment": "댓글", "comment_posted": True, "comment_pinned": False,
          "upload_note": "첫 댓글 달림"},
-        # 3) 공개 후 24시간 경과 미고정 → 할 일 탭 + 숏폼 탭 모두 표시
+        # 3) 공개 후 24시간 경과 미고정 → (12/28) 할 일·알림 모두 0
         {"id": "pin-overdue", "when": pub_26h, "public_at": pub_26h, "platform": "youtube_shorts", "channel": "politics",
          "status": "공개", "platform_id": "PinOver0003", "title": "하루 지난 미고정 영상",
          "comment": "댓글", "comment_posted": True, "comment_pinned": False,
          "upload_note": "첫 댓글 달림"},
-        # 4) 확인 실패(comment_pin_check_error) → 24시간 안이어도 숨기지 않고 표시!
+        # 4) 확인 실패(comment_pin_check_error) → (12/28) 할 일 0 · 24시간 안이면 공개 직후 알림 한 번
         {"id": "pin-failed", "when": pub_4h, "public_at": pub_4h, "platform": "youtube_shorts", "channel": "kculture",
          "status": "공개", "platform_id": "PinFail0004", "title": "확인 실패 영상",
          "comment": "댓글", "comment_posted": True, "comment_pinned": False,
@@ -937,9 +937,9 @@ def test_comment_pin_auto_check_four_states_in_todo_and_shorts_tabs(bot: DealBot
     todo_ids = {x["id"] for x in v["todo_items"]}
     sns_owner_ids = {x["id"] for x in v["sns_view"]["owner_cards"]}
 
-    assert todo_ids == {"pin-overdue", "pin-failed"}
-    assert sns_owner_ids == {"pin-overdue", "pin-failed"}
-    assert v["todo"] == 2
+    assert todo_ids == set()
+    assert sns_owner_ids == set()
+    assert v["todo"] == 0
     assert "pin-done" not in todo_ids and "pin-done" not in sns_owner_ids
     assert "pin-within" not in todo_ids and "pin-within" not in sns_owner_ids
 
@@ -947,7 +947,9 @@ def test_comment_pin_auto_check_four_states_in_todo_and_shorts_tabs(bot: DealBot
     push_acts = uploadplan.owner_actions(uploadplan.cache(bot.db)["items"], set(), now, tz, include_notify_only=True)
     push_ids = {a["id"] for a in push_acts}
     assert "pin-done" not in push_ids
-    assert {"pin-overdue", "pin-failed"} <= push_ids
+    assert "pin-overdue" not in push_ids  # 12/28: 24시간 경과 미고정 매일 알림 없앰
+    assert {"pin-within", "pin-failed"} <= push_ids
+    assert {a["kind"] for a in push_acts if a["id"].startswith("pin-")} == {"pin_comment"}
 
 
 

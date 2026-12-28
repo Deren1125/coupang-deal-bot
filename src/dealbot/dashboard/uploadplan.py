@@ -666,6 +666,17 @@ def _pin_todo_state(x: dict[str, Any], now: float, tz: ZoneInfo) -> dict[str, An
     return {"needs_todo": True, "needs_alert": True, "state": "overdue_unknown_age"}
 
 
+def _pin_within_hours(x: dict[str, Any], now: float) -> bool:
+    """공개(public_at → 없으면 when) 후 PIN_OVERDUE_HOURS 안인지. 시각을 모르면 False (알림 안 보냄)."""
+    pub_ts = x.get("public_at") or x.get("when")
+    if pub_ts is None:
+        return False
+    try:
+        return 0 <= (now - float(pub_ts)) / 3600.0 < PIN_OVERDUE_HOURS
+    except (TypeError, ValueError):
+        return False
+
+
 def item_owner_actions(
     x: dict[str, Any],
     now: float,
@@ -676,8 +687,9 @@ def item_owner_actions(
 ) -> list[dict[str, Any]]:
     """항목 1개에서 주인 손이 필요한 일 목록.
 
-    - 기본(include_notify_only=False): 할일 탭·SNS 숏폼 탭 공통 (확인·결정 / 오류·인증 / 저작권 / 관련 동영상 / 앱 직접 올리기 / 24시간 지난 미고정·확인 실패 댓글 고정).
-    - include_notify_only=True(푸시 발송용): 공개 24시간 안 첫 댓글 고정 즉시 알림(`pin_comment`) 포함 — 단 `comment_pinned=True` 면 알림도 0.
+    - 기본(include_notify_only=False): 할일 탭·SNS 숏폼 탭 공통 (확인·결정 / 오류·인증 / 저작권 / 관련 동영상 / 앱 직접 올리기).
+      첫 댓글 고정은 할 일에 넣지 않음 (주인 12/28 — 24시간 경과·확인 실패 카드 없앰).
+    - include_notify_only=True(푸시 발송용): 공개 24시간 안 첫 댓글 고정 알림(`pin_comment`) 영상당 한 번 — 단 `comment_pinned=True` 면 알림도 0.
     """
     rid = str(x.get("id") or "")
     if not rid or rid in done:
@@ -711,38 +723,14 @@ def item_owner_actions(
             })
         return acts
 
-    # 2) 유튜브 공개 완료 + 첫 댓글 고정 자동 확인 판정 (Deren님 12/11)
-    #    - 고정 완료(comment_pinned=True) → 할 일·알림 0
-    #    - 확인 실패(comment_pin_check_error) → 숨기지 않고 할 일에 표시
-    #    - 공개 후 24시간 경과 미고정 → 할 일 + 하루 1번 폰 알림
-    #    - 공개 후 24시간 안 미고정 → 할 일 숨김 (푸시 발송용 include_notify_only=True 에서만 즉시 알림)
-    if plat.startswith("youtube") and st == "공개" and _recent_enough(x, now, tz):
+    # 2) 유튜브 공개 완료 → 첫 댓글 고정 알림은 공개 직후 한 번만 (주인 12/28 10:12 '이런 알림 자꾸 오던데 이유가 뭐야')
+    #    - 로그아웃 쇼츠 서버엔 유튜브가 댓글을 안 보여 줘 comment_pin 확인이 모든 영상을 no_comments(미고정)로 읽음
+    #      → 예전 '24시간 경과 미고정'(pin_overdue)·'자동 확인 실패'(pin_check_failed) 매일 알림·할 일은 거짓 → 둘 다 없앰
+    #    - 고정 완료(comment_pinned=True) → 알림 0
+    #    - 공개 후 24시간 안 · 미고정 → 푸시 발송용(include_notify_only=True)에서만 영상당 한 번(fp 고정) 알림, 할 일 목록엔 안 넣음
+    if include_notify_only and plat.startswith("youtube") and st == "공개" and _recent_enough(x, now, tz):
         pst = _pin_todo_state(x, now, tz)
-        today_str = datetime.fromtimestamp(now, tz).strftime("%Y-%m-%d")
-        if pst["state"] == "check_failed":
-            perr = str(x.get("comment_pin_check_error") or "확인 실패")[:60]
-            acts.append({
-                "kind": "pin_comment_check_failed",
-                "fp": f"{rid}:pin_check_failed:{today_str}",
-                "id": rid,
-                "badge": "📌 댓글 고정 확인 필요",
-                "push_title": "📌 댓글 고정 확인 필요",
-                "push_body": f"{title[:40]} — 자동 확인 실패({perr[:35]}), 직접 확인해 주세요",
-                "hint": f"자동 확인 실패({perr}) — 유튜브 앱에서 첫 댓글 '고정' 확인",
-                "url": wurl,
-            })
-        elif pst["needs_todo"]:
-            acts.append({
-                "kind": "pin_comment_overdue",
-                "fp": f"{rid}:pin_overdue:{today_str}",
-                "id": rid,
-                "badge": "📌 고정 댓글 필요 (24h 경과)",
-                "push_title": "📌 첫 댓글 고정 필요 (24시간 경과)",
-                "push_body": f"{title[:42]} — 공개 후 하루가 지나도 첫 댓글이 아직 미고정이에요",
-                "hint": "공개 후 24시간 경과 — 유튜브 앱에서 첫 댓글 '고정' 눌러 주세요",
-                "url": wurl,
-            })
-        elif include_notify_only and pst["state"] == "within_24h":
+        if pst["state"] not in ("pinned", "no_comment") and _pin_within_hours(x, now):
             acts.append({
                 "kind": "pin_comment",
                 "fp": f"{rid}:pin_comment:{x.get('platform_id') or ''}:{int(x.get('public_at') or 0)}",
