@@ -180,10 +180,13 @@ async def test_table_first_then_owner_ok_then_reel(bot: DealBot) -> None:
     assert "rc_p4" not in ids and set(ids) == {"rc_p1", "rc_p2", "rc_p3", "rc_p5"}
     assert pt["approved_week"] == 0 and pt["cap"] == 3 and pt["target"] == "2~3" and pt["excluded_n"] >= 1
     assert "조잡·장난감" in pt["excluded_text"] and len(pt["criteria"]) == 6
-    assert all(set(r["checks"]) == {"problem", "verified", "wow", "trust", "price", "video", "fresh"} for r in pt["rows"])
+    assert all(set(r["checks"]) == {"problem", "verified", "wow", "trust", "price", "video", "source", "fresh"}
+               for r in pt["rows"])
     assert all(r["checks"]["fresh"]["ok"] is None for r in pt["rows"])     # 큰 계정이 최근 다뤘는지는 모름
     r1 = next(r for r in pt["rows"] if r["id"] == "rc_p1")
-    assert r1["facts"] == {"review_count": 1800, "rating": 4.7, "brand": "필립스", "is_rocket": True}
+    assert r1["facts"] == {"review_count": 1800, "rating": 4.7, "brand": "필립스", "is_rocket": True,
+                           "channel_country": "", "channel_subs": None}
+    assert r1["checks"]["source"]["ok"] is None and r1["channel_text"] == "채널 국가 모름 · 구독자 모름"
     assert "후기 1,000개 이상" in pt["criteria"][1] and "10,000~70,000원" in pt["criteria"][3]
     assert "최저가" not in str(pt)
     by_id = {c["id"]: c for c in state["candidates"]}
@@ -367,3 +370,221 @@ def test_table_orders_by_checks_and_reasons_sum_to_total(bot: DealBot) -> None:
     # ✓ 적은 후보는 표에서 ✓ 많은 후보 뒤
     small = reel_pick.build_table([unknown, good], bot.db)
     assert [r["id"] for r in small["rows"]] == ["rc_p1", "rc_p2"]
+
+
+# ---------------------------------------------------------------- 12/28 22:4x 출처 채널 · 영상·상품 물건 종류
+# 주인: "왜 자꾸 인도 영상만 떠 · 신빙성이 없는데" + 핸드 청소기 상품 ↔ 'Mini floor scrubbing machine' 영상 짝.
+ROMIN = "2세대 ROMIN 무선 미니 청소기 에어건 진공 핸드청소기 소형 저렴한 원룸 머리카락 핸디, [2세대] RO"
+
+
+def test_owner_pair_hand_vacuum_vs_floor_scrubber_is_rejected() -> None:
+    c = _cand(1, title=ROMIN, price=33450, video_title="Mini floor scrubbing machine #shorts", description="",
+              keyword="미니 바닥 청소기", channel_title="Amit K Solution", source_credit="@amitksolution",
+              deal_over={"rating": None, "review_count": None, "is_rocket": False})
+    pk = reel_pick.evaluate(c)
+    assert pk["ok"] is False
+    assert any("영상·상품 물건 다름" in x and "물걸레" in x for x in pk["excluded"]), pk["excluded"]
+    assert any("출처 채널 신뢰 낮음" in x for x in pk["excluded"]), pk["excluded"]
+    assert pk["checks"]["source"]["ok"] is False
+    # 출처가 괜찮아도 물건이 다르면 뺀다
+    c2 = {**c, "channel_title": "Clean Lab", "source_credit": "@cleanlab", "channel_country": "US", "channel_subs": 250000}
+    pk2 = reel_pick.evaluate(c2)
+    assert pk2["ok"] is False and pk2["excluded"][0].startswith("영상·상품 물건 다름")
+    # 찾기 단계(쿠팡 검색 결과 거르기)에서도 같은 짝은 불일치
+    assert reel_finder.categories_compatible("cleaning", ROMIN, video_kw="미니 바닥 청소기",
+                                             video_title="Mini floor scrubbing machine #shorts") is False
+    assert reel_finder.categories_compatible("cleaning", ROMIN, video_kw="핸디 청소기",
+                                             video_title="Cordless handheld vacuum demo - pet hair in seconds") is True
+    # 같은 물건이면 통과
+    ok = reel_pick.evaluate({**c2, "title": "Cordless handheld vacuum demo - pet hair in seconds"})
+    assert not any("물건 다름" in x for x in ok["excluded"])
+
+
+@pytest.mark.parametrize(("video", "product", "same"), [
+    ("Mini floor scrubbing machine #shorts", ROMIN, False),
+    ("Wet dry vacuum mop demo", "무선 핸디청소기 미니", False),
+    ("Robot vacuum before and after", "무선 핸디청소기 미니", False),
+    ("Lint remover before and after demo", "무선 핸디청소기", False),
+    ("Humidifier how to use", "미니 제습기 원룸", False),
+    ("Vegetable chopper demo", "스텐 채칼 슬라이서", False),
+    ("Electric spin scrubber demo - bathroom mold", "필립스 전동 청소솔 욕실", True),
+    ("Cordless handheld vacuum demo", "무선 미니 청소기 핸디", True),
+    ("Spin mop demo - no more back pain", "회전 물걸레 청소기 밀대", True),
+    ("Motion sensor light demo", "무선 센서등", True),          # 종류를 못 잡으면 막지 않음 (원래 갈래 검사가 맡음)
+])
+def test_product_type_pairs(video: str, product: str, same: bool) -> None:
+    assert (reel_pick.types_mismatch(video, product) is None) is same, (reel_pick.product_types(video),
+                                                                     reel_pick.product_types(product))
+
+
+def test_longer_cue_masks_generic_one() -> None:
+    assert reel_pick.product_types("물걸레 청소기 회전") == {"mop_scrubber"}
+    assert reel_pick.product_types("로봇청소기 물걸레") == {"robot_vacuum", "mop_scrubber"}
+    assert reel_pick.product_types("Electric spin scrubber") == {"cleaning_brush"}
+    assert reel_pick.product_types(ROMIN) == {"vacuum", "air_duster"}
+
+
+def test_source_channel_country_and_trust() -> None:
+    base = _cand(1, channel_title="Home Lab", source_credit="@homelab", score=0, deal_over={"is_rocket": False})
+    us = reel_pick.evaluate({**base, "channel_country": "US", "channel_subs": 150000})
+    none = reel_pick.evaluate(base)
+    assert us["ok"] is True and us["checks"]["source"]["ok"] is True and "채널 국가 US" in us["checks"]["source"]["text"]
+    assert "구독자 15만" in us["checks"]["source"]["text"] and us["score"] > none["score"]
+    assert none["checks"]["source"]["ok"] is None and none["ok"] is True       # 모르면 '?' (빼지 않음)
+    kr = reel_pick.evaluate({**base, "channel_country": "kr", "channel_subs": 3000})
+    assert kr["checks"]["source"]["ok"] is True
+    out = reel_pick.evaluate({**base, "channel_country": "IN", "channel_subs": 900000})
+    assert out["ok"] is False and any("국가 설정 밖(IN" in x for x in out["excluded"])
+    assert "공식·신뢰 채널 우선" in out["excluded"][-1]
+    soft = reel_pick.evaluate({**base, "channel_country": "IN", "channel_subs": 900000}, {"source_country_strict": False})
+    assert soft["ok"] is True and soft["checks"]["source"]["ok"] is False      # strict 끄면 ✗ 표시만
+    tiny = reel_pick.evaluate({**base, "channel_subs": 800})
+    assert tiny["ok"] is False and any("출처 채널 정보 부족" in x for x in tiny["excluded"])
+    # 공식 브랜드 채널은 국가 설정 밖이어도 통과 (필립스 상품 ↔ Philips 채널)
+    off = reel_pick.evaluate({**base, "channel_title": "Philips", "source_credit": "@philips", "channel_country": "CN",
+                              "channel_subs": 40000})
+    assert off["ok"] is True and "공식 채널 같음" in off["checks"]["source"]["text"]
+    ig = reel_pick.evaluate({**base, "platform": "instagram", "channel_country": "IN"})
+    assert ig["checks"]["source"]["ok"] is None
+
+
+@pytest.mark.parametrize("name", ["@amitksolution", "Gadget Store India", "Viral Gadgets Hub", "ReUpload Daily",
+                                  "Smart Gadgets", "Kitchen Mart", "Home Finds"])
+def test_low_trust_channel_names(name: str) -> None:
+    why = reel_pick.source_drop_reason({"platform": "youtube", "channel_title": name, "source_credit": name})
+    assert "출처 채널 신뢰 낮음" in why
+
+
+@pytest.mark.parametrize("name", ["Walmart", "Home Lab", "Joseph Joseph", "Philips Korea", "Clean with Becky"])
+def test_ok_channel_names(name: str) -> None:
+    assert reel_pick.source_drop_reason({"platform": "youtube", "channel_title": name, "channel_country": "US"}) == ""
+
+
+def test_source_countries_from_config(bot: DealBot) -> None:
+    bot.settings.deal_reel.pick.source_countries = ["US"]
+    cfg = reel_pick.cfg_from(bot)
+    assert cfg["source_countries"] == ["US"]
+    gb = reel_pick.evaluate({**_cand(1, channel_title="Home Lab"), "channel_country": "GB", "channel_subs": 50000}, cfg)
+    assert gb["ok"] is False and any("국가 설정 밖(GB" in x for x in gb["excluded"])
+    assert "US" in reel_pick.DEFAULTS["source_countries"] and "KR" in reel_pick.DEFAULTS["source_countries"]
+
+
+def test_old_pick_rescored_and_channel_fill_rescores() -> None:
+    assert reel_pick.PICK_VER >= 4
+    c = _cand(1, channel_title="Home Lab")
+    c["pick"] = {**reel_pick.evaluate(c), "ver": 3}
+    c["pick_state"] = "table"
+    assert reel_pick.annotate([c]) is True and c["pick"]["ver"] == reel_pick.PICK_VER and "source" in c["pick"]["checks"]
+    assert reel_pick.annotate([c]) is False
+    c["channel_country"], c["channel_subs"] = "IN", 120000      # 다음 찾기 때 채널 정보가 채워짐
+    assert reel_pick.annotate([c]) is True and c["pick_state"] == "excluded"
+
+
+# ---------------------------------------------------------------- 가짜 유튜브 API (실제 요청 0)
+def _yt_transport(calls: list[tuple[str, dict[str, str]]], channels: dict[str, dict[str, Any]]):  # type: ignore[no-untyped-def]
+    import httpx
+
+    videos = [
+        ("vidUS000001", "UCus", "Cordless handheld vacuum demo - pet hair in seconds", "Home Lab"),
+        ("vidIN000001", "UCin", "Mini floor scrubbing machine demo", "Amit K Solution"),
+        ("vidIN000002", "UCin2", "Spin scrubber demo before and after", "Clean Tips"),
+        ("vidKR000001", "UCkr", "무선 청소기 사용법 전후", "살림연구소"),
+    ]
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        q = dict(req.url.params)
+        calls.append((req.url.path, q))
+        if req.url.path.endswith("/search"):
+            return httpx.Response(200, json={"items": [
+                {"id": {"videoId": v}, "snippet": {"title": t, "description": "official demo", "channelId": ch,
+                                                   "channelTitle": n, "publishedAt": "2026-12-20T00:00:00Z"}}
+                for v, ch, t, n in videos]})
+        if req.url.path.endswith("/videos"):
+            return httpx.Response(200, json={"items": [
+                {"id": v, "statistics": {"viewCount": "900000", "likeCount": "40000", "commentCount": "900"},
+                 "contentDetails": {"duration": "PT20S"}} for v, *_ in videos]})
+        if req.url.path.endswith("/channels"):
+            ids = q["id"].split(",")
+            return httpx.Response(200, json={"items": [
+                {"id": i, "snippet": {"title": channels[i]["title"], **({"country": channels[i]["country"]} if channels[i]["country"] else {})},
+                 "statistics": {"subscriberCount": str(channels[i]["subs"])}} for i in ids if i in channels]})
+        return httpx.Response(404)
+
+    return httpx.MockTransport(handler)
+
+
+CHANNELS = {
+    "UCus": {"title": "Home Lab", "country": "US", "subs": 210000},
+    "UCin": {"title": "Amit K Solution", "country": "IN", "subs": 50000},
+    "UCin2": {"title": "Clean Tips", "country": "IN", "subs": 400000},
+    "UCkr": {"title": "살림연구소", "country": "KR", "subs": 30000},
+}
+
+
+async def test_youtube_fetch_attaches_channel_country_and_drops_low_trust(bot: DealBot) -> None:
+    import httpx
+
+    calls: list[tuple[str, dict[str, str]]] = []
+    now = datetime(2026, 12, 28, 13, 0, tzinfo=UTC)
+    async with httpx.AsyncClient(transport=_yt_transport(calls, CHANNELS)) as http:
+        res = await reel_finder.fetch_youtube_viral_shorts(
+            api_key="k-test", queries=[("handheld vacuum demo", "global"), ("청소기 사용법", "kr")], http=http, now=now,
+            db=bot.db, source_cfg=reel_pick.cfg_from(bot))
+        ids = {r["video_id"] for r in res}
+        assert ids == {"vidUS000001", "vidKR000001"}, res       # '…Solution' 이름 · 설정 밖 국가는 앞단에서 빠짐
+        us = next(r for r in res if r["video_id"] == "vidUS000001")
+        assert us["channel_country"] == "US" and us["channel_subs"] == 210000
+        searches = [q for p, q in calls if p.endswith("/search")]
+        assert searches[0]["regionCode"] == "US" and searches[0]["relevanceLanguage"] == "en"
+        assert searches[1]["regionCode"] == "KR" and searches[1]["relevanceLanguage"] == "ko"
+        ch_calls = [q for p, q in calls if p.endswith("/channels")]
+        assert len(ch_calls) == 1 and len(ch_calls[0]["id"].split(",")) == 4    # 한 번에 묶어서 (1 unit)
+        # 두 번째 찾기 — 채널 정보는 kv 캐시 (channels.list 다시 안 부름)
+        calls.clear()
+        await reel_finder.fetch_youtube_viral_shorts(
+            api_key="k-test", queries=[("handheld vacuum demo", "global")], http=http, now=now, db=bot.db)
+        assert not [p for p, _ in calls if p.endswith("/channels")]
+        # 옛 후보에도 채널 정보 채우기 — 캐시에 있으면 요청 0, 없는 채널만 한 번
+        old = [{"platform": "youtube", "channel_id": "UCin"}, {"platform": "youtube", "channel_id": "UCnew"},
+               {"platform": "instagram", "channel_id": "x"}, {"platform": "youtube", "channel_id": "UCus", "channel_country": "US"}]
+        calls.clear()
+        n = await reel_finder.enrich_channel_info(bot.db, old, api_key="k-test", http=http, now=now)
+        assert n == 2 and old[0]["channel_country"] == "IN" and old[1]["channel_country"] == "" and old[1]["channel_subs"] is None
+        assert "channel_country" not in old[2]
+        assert [q["id"] for p, q in calls if p.endswith("/channels")] == ["UCnew"]
+    # 키가 없으면 아무것도 안 함
+    assert await reel_finder.enrich_channel_info(bot.db, [{"platform": "youtube", "channel_id": "UCzz"}], api_key="") == 0
+
+
+async def test_refresh_drops_low_trust_source_before_coupang_search(bot: DealBot) -> None:
+    matched: list[str] = []
+
+    async def fake_yt() -> list[dict[str, Any]]:
+        return [{
+            "video_id": "ytSrc000001", "platform": "youtube", "title": "Mini floor scrubbing machine #shorts",
+            "description": "", "channel_title": "Mini floor scrubbing", "source_credit": "@amitksolution",
+            "source_url": "https://www.youtube.com/shorts/ytSrc000001", "views": 300_000, "score": 80.0,
+            "channel_country": "", "channel_subs": None,
+        }, {
+            "video_id": "ytSrc000002", "platform": "youtube", "title": "Electric spin scrubber demo - mold before and after",
+            "description": "official demo", "channel_title": "Home Lab", "source_credit": "@homelab",
+            "source_url": "https://www.youtube.com/shorts/ytSrc000002", "views": 300_000, "score": 80.0,
+            "channel_country": "US", "channel_subs": 120000,
+        }]
+
+    async def fake_match(_bot: Any, kw: str, **_kw: Any) -> tuple[dict[str, Any], str]:
+        matched.append(kw)
+        return _deal(9, "필립스 전동 청소솔 욕실", 29900), ""
+
+    res = await reel_finder.refresh_candidates(bot, youtube_fetch_fn=fake_yt, match_fn=fake_match)
+    assert res["drop_reasons"]["source"] == 1 and "출처 채널 1" in res["summary_text"]
+    assert res["added"] == 1 and len(matched) == 1
+    c = reel_finder.load_candidates(bot.db)[0]
+    assert c["channel_country"] == "US" and c["channel_subs"] == 120000 and c["pick"]["checks"]["source"]["ok"] is True
+    pt = reel_pick.build_table([c], bot.db)
+    assert pt["rows"][0]["channel_text"] == "채널 국가 US · 구독자 12만"
+
+
+def test_dashboard_js_shows_channel_country() -> None:
+    js = (STATIC_DIR / "dealreel.js").read_text(encoding="utf-8")
+    assert "['source', '⑥ 출처 채널']" in js and "r.channel_text" in js

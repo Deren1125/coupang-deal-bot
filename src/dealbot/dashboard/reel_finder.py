@@ -43,6 +43,7 @@ import httpx
 
 from dealbot import api_credit
 from dealbot.coupang.client import CoupangRateLimited, parse_api_product
+from dealbot.dashboard import reel_pick as _reel_pick
 from dealbot.llm_json import JsonAsker, LLMError
 from dealbot.models import Product
 from dealbot.publisher import ig_dm
@@ -60,6 +61,10 @@ KV_REEL_SEARCH_DAILY = "dealreel:search_daily"
 KV_REEL_SEARCH_CACHE = "dealreel:search_cache"
 KV_REEL_KW_CACHE = "dealreel:kw_cache"
 KV_LAST_FIND_SUMMARY = "dealreel:last_find_summary"
+KV_CHANNEL_INFO = "dealreel:channel_info"  # 유튜브 채널 국가·구독자 (channels.list 1회 = 1 unit · 14일 캐시)
+CHANNEL_INFO_TTL_SEC = 14 * 86400
+CHANNEL_INFO_MAX = 800
+YT_GLOBAL_REGION = "US"  # 영어 검색은 미국 기준 결과로 (regionCode — 채널 국가 거르기는 reel_pick.source_check)
 
 REEL_SEARCH_KIND = "reel"
 REEL_SEARCH_DAILY_CAP = 8
@@ -86,9 +91,10 @@ HOUSEHOLD_CATEGORIES: frozenset[str] = frozenset({
     "car",
 })
 
-DROP_REASON_ORDER: tuple[str, ...] = ("compilation", "budget", "zero", "price", "referral", "mismatch")
+DROP_REASON_ORDER: tuple[str, ...] = ("compilation", "source", "budget", "zero", "price", "referral", "mismatch")
 DROP_REASON_LABELS: dict[str, str] = {
     "compilation": "모음 영상",
+    "source": "출처 채널",
     "budget": "예산",
     "zero": "0건",
     "price": "가격",
@@ -565,9 +571,13 @@ def categories_compatible(
     product_category: str = "",
     *,
     video_kw: str = "",
+    video_title: str = "",
 ) -> bool:
-    """영상 상품의 종류와 연결 상품의 종류가 맞는지 검사 (영상 종류가 other 이거나 다르면 False → 불일치 제외)."""
+    """영상 상품의 종류와 연결 상품의 종류가 맞는지 검사 (영상 종류가 other 이거나 다르면 False → 불일치 제외).
+    12/28 22:4x: 같은 갈래여도 물건 종류(핸드 청소기 ↔ 바닥 물걸레 기계 등)가 둘 다 잡혔는데 안 겹치면 False."""
     if is_book_product(product_name, product_category):
+        return False
+    if _reel_pick.types_mismatch(video_title, product_name, "", video_kw):
         return False
     v_cat = str(video_category or "").strip().lower()
     if v_cat not in PRODUCT_CATEGORIES:
@@ -834,6 +844,127 @@ async def extract_product_query_and_category(
     return extract_product_info_rule(t, d)
 
 
+# ------------------------------------------------------------------ 유튜브 채널 정보 (국가·구독자) — 주인 12/28 22:4x
+def _load_channel_cache(db: Any) -> dict[str, dict[str, Any]]:
+    if db is None:
+        return {}
+    try:
+        raw = json.loads(db.kv_get(KV_CHANNEL_INFO) or "{}")
+    except (TypeError, ValueError):
+        return {}
+    return {str(k): v for k, v in raw.items() if isinstance(v, dict)} if isinstance(raw, dict) else {}
+
+
+def _save_channel_cache(db: Any, cache: dict[str, dict[str, Any]], now_ts: float) -> None:
+    if db is None:
+        return
+    fresh = {k: v for k, v in cache.items() if now_ts - float(v.get("at") or 0) < CHANNEL_INFO_TTL_SEC}
+    if len(fresh) > CHANNEL_INFO_MAX:
+        fresh = dict(sorted(fresh.items(), key=lambda kv: -float(kv[1].get("at") or 0))[:CHANNEL_INFO_MAX])
+    db.kv_set(KV_CHANNEL_INFO, json.dumps(fresh, ensure_ascii=False))
+
+
+async def fetch_channel_info(
+    channel_ids: list[str],
+    *,
+    api_key: str,
+    client: httpx.AsyncClient,
+    db: Any = None,
+    now: datetime | None = None,
+) -> dict[str, dict[str, Any]]:
+    """채널 id → {country, subs(None=숨김·모름), title, handle}. kv 캐시(14일)에 없는 것만 channels.list 한 번(50개씩, 1 unit)."""
+    now_ts = (now or datetime.now(UTC)).timestamp()
+    cache = _load_channel_cache(db)
+    out: dict[str, dict[str, Any]] = {}
+    missing: list[str] = []
+    for cid in dict.fromkeys(str(c or "").strip() for c in channel_ids):
+        if not cid:
+            continue
+        hit = cache.get(cid)
+        if hit and now_ts - float(hit.get("at") or 0) < CHANNEL_INFO_TTL_SEC:
+            out[cid] = hit
+        else:
+            missing.append(cid)
+    changed = False
+    for i in range(0, len(missing), 50):
+        batch = missing[i:i + 50]
+        try:
+            cr = await client.get(
+                "https://www.googleapis.com/youtube/v3/channels",
+                params={"part": "statistics,snippet", "id": ",".join(batch), "key": api_key},
+            )
+        except httpx.HTTPError as exc:
+            log.warning("reel_finder: youtube channels failed: %s", exc)
+            break
+        if cr.status_code != 200:
+            log.warning("reel_finder: youtube channels HTTP %s", cr.status_code)
+            break
+        got: set[str] = set()
+        for item in (cr.json() or {}).get("items") or []:
+            cid = str(item.get("id") or "")
+            st = item.get("statistics") or {}
+            sn = item.get("snippet") or {}
+            subs: int | None
+            if st.get("hiddenSubscriberCount") or st.get("subscriberCount") in (None, ""):
+                subs = None
+            else:
+                try:
+                    subs = int(st.get("subscriberCount"))
+                except (TypeError, ValueError):
+                    subs = None
+            out[cid] = cache[cid] = {
+                "country": str(sn.get("country") or "").strip().upper()[:2],
+                "subs": subs,
+                "title": str(sn.get("title") or "").strip()[:60],
+                "handle": str(sn.get("customUrl") or "").strip()[:60],
+                "at": now_ts,
+            }
+            got.add(cid)
+            changed = True
+        for cid in batch:
+            if cid not in got:  # 지워진·숨은 채널 — 다시 묻지 않게 '모름'으로 적어 둠
+                out[cid] = cache[cid] = {"country": "", "subs": None, "title": "", "handle": "", "at": now_ts}
+                changed = True
+    if changed:
+        _save_channel_cache(db, cache, now_ts)
+    return out
+
+
+async def enrich_channel_info(
+    db: Any,
+    items: list[dict[str, Any]],
+    *,
+    api_key: str | None = None,
+    http: httpx.AsyncClient | None = None,
+    now: datetime | None = None,
+) -> int:
+    """채널 국가·구독자가 아직 없는 유튜브 후보(옛 후보 포함)에 채워 넣는다. 키가 없으면 아무것도 안 함. 채운 수."""
+    key = (api_key if api_key is not None else os.environ.get("YOUTUBE_API_KEY") or "").strip()
+    todo = [
+        c for c in items
+        if isinstance(c, dict) and str(c.get("platform") or "youtube") == "youtube"
+        and str(c.get("channel_id") or "").strip() and "channel_country" not in c
+    ]
+    if not key or not todo:
+        return 0
+    owns = http is None
+    client = http or httpx.AsyncClient(timeout=15.0)
+    try:
+        info = await fetch_channel_info([str(c["channel_id"]) for c in todo], api_key=key, client=client, db=db, now=now)
+    finally:
+        if owns:
+            await client.aclose()
+    n = 0
+    for c in todo:
+        ci = info.get(str(c["channel_id"]).strip())
+        if ci is None:
+            continue
+        c["channel_country"] = str(ci.get("country") or "")
+        c["channel_subs"] = ci.get("subs")
+        n += 1
+    return n
+
+
 # ------------------------------------------------------------------ 1) 유튜브 공식 Data API 후보 찾기
 async def fetch_youtube_viral_shorts(
     *,
@@ -842,8 +973,12 @@ async def fetch_youtube_viral_shorts(
     per_query: int = 6,
     http: httpx.AsyncClient | None = None,
     now: datetime | None = None,
+    db: Any = None,
+    source_cfg: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
-    """YouTube Data API v3 공식 검색으로 바이럴 제품 쇼츠 후보를 수집한다(로그인/우회 0)."""
+    """YouTube Data API v3 공식 검색으로 바이럴 제품 쇼츠 후보를 수집한다(로그인/우회 0).
+    12/28 22:4x: 채널 국가·구독자(channels.list — kv 14일 캐시)를 붙이고, 믿기 어려운 출처(되파는 가게·다시 올림·
+    국가 설정 밖)는 여기서 빼서 쿠팡 검색 몫을 안 씀 · 국가 설정 안 채널은 순위 가점 (reel_pick.source_check)."""
     key = (api_key if api_key is not None else os.environ.get("YOUTUBE_API_KEY") or "").strip()
     if not key:
         return []
@@ -878,6 +1013,7 @@ async def fetch_youtube_viral_shorts(
                 params["regionCode"] = "KR"
             else:
                 params["relevanceLanguage"] = "en"
+                params["regionCode"] = YT_GLOBAL_REGION
             r = await client.get("https://www.googleapis.com/youtube/v3/search", params=params)
             if r.status_code != 200:
                 log.warning("reel_finder: youtube search HTTP %s for %s", r.status_code, q_text)
@@ -924,22 +1060,9 @@ async def fetch_youtube_viral_shorts(
                     "contentDetails": item.get("contentDetails") or {},
                 }
 
-        # channels.list (구독자 규모)
+        # channels.list (구독자 규모·국가) — kv 캐시에 없는 채널만 한 번 (1 unit)
         cids = list({m["channel_id"] for m in video_meta.values() if m.get("channel_id")})[:50]
-        ch_subs: dict[str, int] = {}
-        ch_handle: dict[str, str] = {}
-        if cids:
-            cr = await client.get(
-                "https://www.googleapis.com/youtube/v3/channels",
-                params={"part": "statistics,snippet", "id": ",".join(cids), "key": key},
-            )
-            if cr.status_code == 200:
-                for item in (cr.json() or {}).get("items") or []:
-                    cid = str(item.get("id") or "")
-                    st = item.get("statistics") or {}
-                    sn = item.get("snippet") or {}
-                    ch_subs[cid] = int(st.get("subscriberCount") or 0)
-                    ch_handle[cid] = str(sn.get("customUrl") or sn.get("title") or "").strip()
+        ch_info = await fetch_channel_info(cids, api_key=key, client=client, db=db, now=now_dt) if cids else {}
 
         results: list[dict[str, Any]] = []
         for vid, meta in video_meta.items():
@@ -956,8 +1079,10 @@ async def fetch_youtube_viral_shorts(
                 days_old = max(0.1, (now_dt - pub_dt).total_seconds() / 86400.0)
             except ValueError:
                 days_old = 14.0
-            subs = ch_subs.get(meta["channel_id"], 10_000)
-            handle = ch_handle.get(meta["channel_id"]) or meta["channel_title"]
+            ci = ch_info.get(meta["channel_id"]) or {}
+            ch_subs_known = ci.get("subs") if ci else None
+            subs = int(ch_subs_known) if ch_subs_known is not None else 10_000
+            handle = str(ci.get("handle") or ci.get("title") or "") or meta["channel_title"]
             if handle and not handle.startswith("@") and re.fullmatch(r"[A-Za-z0-9._-]+", handle):
                 handle = f"@{handle}"
             sc = score_candidate(
@@ -971,6 +1096,15 @@ async def fetch_youtube_viral_shorts(
             )
             if sc < MIN_CANDIDATE_SCORE:
                 continue
+            src_probe = {
+                "platform": "youtube", "channel_title": meta["channel_title"], "source_credit": handle,
+                "channel_country": str(ci.get("country") or ""), "channel_subs": ch_subs_known,
+            }
+            if _reel_pick.source_drop_reason(src_probe, source_cfg):
+                continue
+            s_ok, _s_txt, _s_why, s_bonus = _reel_pick.source_check(src_probe, source_cfg)
+            if s_ok:
+                sc = round(min(100.0, sc + min(6.0, s_bonus)), 1)
             results.append(
                 {
                     "video_id": vid,
@@ -986,6 +1120,8 @@ async def fetch_youtube_viral_shorts(
                     "likes": likes,
                     "comments": comments,
                     "subscribers": subs,
+                    "channel_country": str(ci.get("country") or ""),
+                    "channel_subs": ch_subs_known,
                     "days_old": round(days_old, 1),
                     "duration_sec": dur or 15.0,
                     "region": meta["region"],
@@ -1300,7 +1436,7 @@ async def match_product_and_referral(
             if not getattr(p, "price", 0) or int(p.price) <= 0 or is_price_unreasonable(eff_cat, int(p.price), p_cat_str):
                 saw_price = True
                 continue
-            if not categories_compatible(eff_cat, p.name, p_cat_str, video_kw=kw):
+            if not categories_compatible(eff_cat, p.name, p_cat_str, video_kw=kw, video_title=video_title):
                 saw_mismatch = True
                 continue
             if not await _passes_item_name(p.name, p_cat_str):
@@ -1378,7 +1514,7 @@ async def match_product_and_referral(
         if d_price <= 0 or is_price_unreasonable(eff_cat, d_price, d_cat):
             saw_price = True
             continue
-        if not categories_compatible(eff_cat, title, d_cat, video_kw=kw):
+        if not categories_compatible(eff_cat, title, d_cat, video_kw=kw, video_title=video_title):
             saw_mismatch = True
             continue
         link_url = str(d.get("link_url") or "").strip()
@@ -1786,6 +1922,18 @@ def _has_search_budget_left(
     return True
 
 
+def _channel_fields(v: dict[str, Any]) -> dict[str, Any]:
+    """채널 국가·구독자 — 알려졌을 때만 칸을 둔다 (칸이 없으면 다음 찾기 때 채널 정보를 채움)."""
+    if "channel_country" not in v:
+        return {}
+    subs = v.get("channel_subs")
+    try:
+        subs = int(subs) if subs is not None else None
+    except (TypeError, ValueError):
+        subs = None
+    return {"channel_country": str(v.get("channel_country") or "").upper()[:2], "channel_subs": subs}
+
+
 def _waiting_candidate_entry(
     v: dict[str, Any],
     *,
@@ -1805,6 +1953,7 @@ def _waiting_candidate_entry(
         "channel_title": str(v.get("channel_title") or "")[:60],
         "channel_id": str(v.get("channel_id") or "")[:64],
         "source_credit": str(v.get("source_credit") or v.get("channel_title") or "")[:40],
+        **_channel_fields(v),
         "thumbnail_url": youtube_thumbnail_url(vid, str(v.get("thumbnail_url") or "")),
         "source_url": str(v.get("source_url") or ""),
         "views": int(v.get("views") or 0),
@@ -1890,7 +2039,13 @@ async def refresh_candidates(
 
     fetcher = youtube_fetch_fn or fetch_youtube_viral_shorts
     matcher = match_fn or match_product_and_referral
-    raw_videos = [] if retry_only else await fetcher()
+    pick_cfg = _reel_pick.cfg_from(bot)
+    fetch_kw: dict[str, Any] = {}
+    if _search_accepts_kw(fetcher, "db"):
+        fetch_kw["db"] = bot.db
+    if _search_accepts_kw(fetcher, "source_cfg"):
+        fetch_kw["source_cfg"] = pick_cfg
+    raw_videos = [] if retry_only else await fetcher(**fetch_kw)
 
     existing_all = load_candidates(bot.db)
     waiting_prev = [c for c in existing_all if c.get("status") == "waiting"]
@@ -1952,6 +2107,11 @@ async def refresh_candidates(
         # 여러 물건 모음 영상(finds/buys/haul/모음/꿀템 N가지/products 등)은 수집 단계에서 즉시 제외
         if is_compilation_video(title_s, desc_s):
             drop_reasons["compilation"] += 1
+            dropped_no_ref += 1
+            continue
+        # 믿기 어려운 출처 채널(되파는 가게·다시 올림·국가 설정 밖)은 쿠팡 검색·LLM 을 쓰기 전에 뺀다 (주인 12/28 22:4x)
+        if _reel_pick.source_drop_reason(v, pick_cfg):
+            drop_reasons["source"] += 1
             dropped_no_ref += 1
             continue
 
@@ -2074,6 +2234,7 @@ async def refresh_candidates(
             "channel_title": str(v.get("channel_title") or "")[:60],
             "channel_id": str(v.get("channel_id") or "")[:64],
             "source_credit": str(v.get("source_credit") or v.get("channel_title") or "")[:40],
+            **_channel_fields(v),
             "thumbnail_url": youtube_thumbnail_url(vid, str(v.get("thumbnail_url") or "")),
             "source_url": str(v.get("source_url") or ""),
             "views": int(v.get("views") or 0),
@@ -2099,7 +2260,11 @@ async def refresh_candidates(
     merged.sort(key=lambda c: (_status_ord.get(str(c.get("status") or ""), 3), -rank_score(c)))
     from dealbot.dashboard import reel_pick
 
-    reel_pick.annotate(merged, reel_pick.cfg_from(bot))  # 새 기준(주인 12/25) — 통과한 것만 '후보 표', 주인 OK 뒤에만 릴스
+    try:  # 옛 후보에도 채널 국가·구독자 (kv 캐시 · 없을 때만 channels.list 1회)
+        await enrich_channel_info(bot.db, [c for c in merged if c.get("status") != "waiting"], now=now_dt)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("reel_finder: channel info enrich failed: %s", exc)
+    reel_pick.annotate(merged, pick_cfg)  # 새 기준(주인 12/25) — 통과한 것만 '후보 표', 주인 OK 뒤에만 릴스
     pick_table_n = sum(1 for c in added if c.get("pick_state") == reel_pick.STATE_TABLE)
     save_candidates(bot.db, merged)
 

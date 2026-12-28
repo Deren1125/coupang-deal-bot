@@ -602,7 +602,7 @@ async function pickAct(kind, cid) {
   draw();
 }
 
-const PICK_CHECKS = [['problem', '① 짜증 하나'], ['verified', '② 후기·평점'], ['wow', '③ 3초 효과'], ['trust', '④ 판매처'], ['price', '④ 가격'], ['video', '⑥ 영상'], ['fresh', '큰 계정 최근']];
+const PICK_CHECKS = [['problem', '① 짜증 하나'], ['verified', '② 후기·평점'], ['wow', '③ 3초 효과'], ['trust', '④ 판매처'], ['price', '④ 가격'], ['video', '⑥ 영상'], ['source', '⑥ 출처 채널'], ['fresh', '큰 계정 최근']];
 
 function pickFacts(f) {
   f = f || {};
@@ -630,7 +630,7 @@ function renderPickTable(pt) {
         ),
         el('strong', {text: `[${r.mall || ''}] ${r.product || ''} · ${fmtWon(r.price)}`}),
         el('div', {class: 'dr-meta dr-pfacts', text: pickFacts(r.facts)}),
-        el('div', {class: 'dr-meta', text: `영상: ${r.video_title || ''} · ${r.source_credit || ''}`}),
+        el('div', {class: 'dr-meta', text: `영상: ${r.video_title || ''} · ${r.source_credit || ''}${r.channel_text ? ` (${r.channel_text})` : ''}`}),
         el('div', {class: 'dr-pchk'}, PICK_CHECKS.map(([k, lbl]) => {
           const c = chk[k] || {};
           const cls = c.ok === true ? 'y' : (c.ok === false ? 'n' : 'q');

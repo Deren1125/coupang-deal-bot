@@ -440,6 +440,7 @@ async def test_dashboard_find_reports_all_five_drop_reasons_and_logs_warning(
         assert res_f["waiting"] == 1
         assert res_f["drop_reasons"] == {
             "compilation": 1,
+            "source": 0,
             "budget": 1,
             "zero": 1,
             "price": 1,

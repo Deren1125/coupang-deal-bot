@@ -605,6 +605,13 @@ class DealReelPickConfig(BaseModel):
     one_function: bool = True                     # 한 물건 = 한 기능 ('N in 1'·올인원·다기능·만능·겸용이면 뺌)
     weekly_cap: int = Field(3, ge=0, le=7)        # 한 주(월~일) OK 상한 — 주 2~3개
     weekly_target: str = "2~3"
+    # 출처 채널 (주인 12/28 22:4x — '신빙성 있는 채널') · 공식·신뢰 채널 우선 (국가 설정)
+    # 유튜브 채널 국가(channels.list snippet.country)가 알려졌고 이 목록 밖이면 뺌(공식 브랜드 채널은 예외) — strict 끄면 ✗ 표시만
+    source_countries: list[str] = Field(default_factory=lambda: [
+        "US", "GB", "CA", "AU", "NZ", "IE", "DE", "FR", "NL", "BE", "LU", "SE", "NO", "DK", "FI",
+        "CH", "AT", "ES", "IT", "PT", "KR", "JP", "TW", "SG"])
+    source_country_strict: bool = True
+    source_min_subs: int = Field(10000, ge=0)     # 채널 국가를 모르고 구독자가 이보다 적으면 뺌 (구독자도 모르면 '?')
 
 
 class DealReelConfig(BaseModel):

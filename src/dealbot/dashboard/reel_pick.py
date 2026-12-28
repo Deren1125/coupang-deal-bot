@@ -35,7 +35,8 @@ from zoneinfo import ZoneInfo
 
 from dealbot.publisher import ig_dm
 
-PICK_VER = 3  # 3: 12/28 — 브랜드·판매처 '모름'은 빼지 않고 ④ '?' (나쁜 신호가 보일 때만 뺌)
+PICK_VER = 4  # 3: 12/28 — 브랜드·판매처 '모름'은 빼지 않고 ④ '?' (나쁜 신호가 보일 때만 뺌)
+#               4: 12/28 22:4x — 출처 채널(공식·신뢰 채널 우선, 국가 설정) + 영상·상품 물건 종류가 같아야 함
 GATE_ENABLED = True  # 코드 상수 — 서버에서는 늘 켬 (옛 흐름 테스트만 conftest 가 끔) · 설정으로 못 끔
 PRICE_SWEET = (15_000, 50_000)
 # 설정이 없을 때의 기본값 (config.DealReelPickConfig 와 같음 — 12/28 벤치마크)
@@ -49,6 +50,11 @@ DEFAULTS: dict[str, Any] = {
     "one_function": True,
     "weekly_cap": 3,
     "weekly_target": "2~3",
+    # 출처 채널 (주인 12/28 22:4x '신빙성 있는 채널') — 공식·신뢰 채널 우선 (국가 설정)
+    "source_countries": ["US", "GB", "CA", "AU", "NZ", "IE", "DE", "FR", "NL", "BE", "LU", "SE", "NO", "DK", "FI",
+                         "CH", "AT", "ES", "IT", "PT", "KR", "JP", "TW", "SG"],
+    "source_country_strict": True,   # 채널 국가가 알려졌고 설정 밖이면 뺌 (공식 브랜드 채널은 예외) · 끄면 ✗ 표시만
+    "source_min_subs": 10000,        # 채널 국가를 모르고 구독자가 이보다 적으면 뺌 (구독자도 모르면 '?')
 }
 TABLE_SIZE = 6
 MIN_TABLE_SCORE = 45.0
@@ -80,7 +86,14 @@ def _cfg(cfg: dict[str, Any] | None) -> dict[str, Any]:
 
 
 def _cfg_sig(c: dict[str, Any]) -> str:
-    return json.dumps([c[k] for k in sorted(DEFAULTS)], ensure_ascii=False)
+    return json.dumps([c[k] for k in sorted(DEFAULTS)], ensure_ascii=False, default=list)
+
+
+def _countries(c: dict[str, Any]) -> frozenset[str]:
+    raw = c.get("source_countries")
+    if isinstance(raw, str):
+        raw = re.split(r"[\s,]+", raw)
+    return frozenset(str(x).strip().upper() for x in (raw or []) if str(x).strip())
 
 
 def cap_note(cfg: dict[str, Any] | None = None) -> str:
@@ -154,6 +167,197 @@ _BAD_SELLER_RE = re.compile(
     r"\b(?:no[\s-]?brand|unbranded|generic\s+brand|oem\s+bulk|wholesale|refurbished|aliexpress|temu|wish\.com)\b",
     re.IGNORECASE,
 )
+
+
+# ---------------------------------------------------------------- 물건 종류 (주인 12/28 22:4x)
+# 같은 갈래(cleaning)여도 물건이 다르면 안 됨 — 예: 핸드 청소기 상품 ↔ 바닥 물걸레 기계(floor scrubber) 영상.
+# 긴 낱말부터 찾고 찾은 자리는 지워서('물걸레 청소기' 안의 '청소기'를 다시 세지 않게) 물건 종류 묶음을 만든다.
+# 영상·상품 둘 다 종류가 잡혔는데 겹치는 게 하나도 없으면 '영상·상품 물건 다름'.
+PRODUCT_TYPE_CUES: dict[str, tuple[str, ...]] = {
+    "robot_vacuum": ("로봇청소기", "로봇 청소기", "robot vacuum", "robovac", "robot mop", "로봇 물걸레"),
+    "mop_scrubber": ("물걸레청소기", "물걸레 청소기", "습식청소기", "습식 청소기", "바닥세정기", "바닥 세정기", "스크러버",
+                     "물걸레", "밀대", "걸레", "floor scrubber", "floor scrubbing", "scrubbing machine", "scrubber machine",
+                     "floor washer", "floor cleaning machine", "wet dry vacuum", "wet and dry vacuum", "wet-dry vacuum",
+                     "spin mop", "steam mop", "mop", "mopping"),
+    "cleaning_brush": ("전동 청소솔", "전동청소솔", "청소솔", "청소 브러시", "청소브러시", "세척솔", "전동 브러시", "전동브러시",
+                       "spin scrubber", "electric scrubber", "power scrubber", "scrub brush", "cleaning brush", "spin brush"),
+    "vacuum": ("진공청소기", "진공 청소기", "핸디청소기", "핸디 청소기", "핸드청소기", "핸드 청소기", "무선청소기", "무선 청소기",
+               "미니청소기", "미니 청소기", "차량용 청소기", "차량용청소기", "스틱청소기", "스틱 청소기", "청소기",
+               "handheld vacuum", "hand vacuum", "cordless vacuum", "mini vacuum", "car vacuum", "stick vacuum",
+               "dustbuster", "vacuum cleaner", "vacuum"),
+    "air_duster": ("에어건", "에어 건", "에어더스터", "에어 더스터", "에어블로워", "에어 블로워", "air duster", "air blower",
+                   "electric duster", "compressed air"),
+    "lint_remover": ("보풀제거기", "보풀 제거기", "보풀", "lint remover", "fabric shaver", "sweater shaver", "lint shaver"),
+    "lint_roller": ("돌돌이", "테이프클리너", "테이프 클리너", "lint roller", "pet hair roller"),
+    "steamer": ("스팀다리미", "스팀 다리미", "핸디 스티머", "garment steamer", "clothes steamer", "steam iron"),
+    "window_cleaner": ("창문닦이", "창문 닦이", "유리창 청소", "window cleaner", "window robot", "window vacuum", "squeegee", "스퀴지"),
+    "humidifier": ("가습기", "humidifier"),
+    "dehumidifier": ("제습기", "dehumidifier"),
+    "fan": ("선풍기", "서큘레이터", "넥밴드 선풍기", "neck fan", "desk fan", "circulator", "mini fan", "fan"),
+    "heater": ("히터", "온풍기", "전기난로", "heater"),
+    "chopper": ("다지기", "야채 다지기", "chopper", "food processor", "garlic press", "마늘 다지기"),
+    "slicer": ("채칼", "슬라이서", "mandoline", "slicer", "peeler", "필러"),
+    "blender": ("블렌더", "믹서기", "blender"),
+    "label_printer": ("라벨프린터", "라벨 프린터", "라벨기", "label printer", "label maker"),
+    "photo_printer": ("포토프린터", "포토 프린터", "photo printer"),
+}
+# 겹치지 않아도 같은 물건으로 보는 짝 (없으면 비움 — 늘릴 때만)
+COMPATIBLE_TYPE_PAIRS: frozenset[frozenset[str]] = frozenset({
+    frozenset({"chopper", "blender"}),
+})
+_TYPE_CUES_SORTED: tuple[tuple[str, str, bool], ...] = tuple(sorted(
+    ((cue.lower(), t, bool(re.fullmatch(r"[a-z0-9 \-]+", cue.lower()))) for t, cues in PRODUCT_TYPE_CUES.items() for cue in cues),
+    key=lambda x: -len(x[0].replace(" ", "")),
+))
+TYPE_LABELS: dict[str, str] = {
+    "robot_vacuum": "로봇청소기", "mop_scrubber": "물걸레·바닥 세정기", "cleaning_brush": "청소솔", "vacuum": "청소기(진공)",
+    "air_duster": "에어건", "lint_remover": "보풀제거기", "lint_roller": "돌돌이", "steamer": "스팀다리미",
+    "window_cleaner": "창문닦이", "humidifier": "가습기", "dehumidifier": "제습기", "fan": "선풍기", "heater": "히터",
+    "chopper": "다지기", "slicer": "채칼", "blender": "블렌더", "label_printer": "라벨프린터", "photo_printer": "포토프린터",
+}
+
+
+def product_types(text: Any) -> frozenset[str]:
+    """글에서 물건 종류 묶음을 뽑는다 (긴 낱말 먼저 · 찾은 자리는 지움). 영어는 낱말 경계로, 한글은 띄어쓰기 무시."""
+    low = re.sub(r"\s+", " ", str(text or "")).lower()
+    if not low.strip():
+        return frozenset()
+    eng = f" {low} "
+    kor = low.replace(" ", "")
+    found: set[str] = set()
+    for cue, t, is_eng in _TYPE_CUES_SORTED:
+        if is_eng:
+            pat = re.compile(r"(?<![a-z0-9])" + r"[\s\-]*".join(re.escape(w) for w in re.split(r"[\s\-]+", cue)) + r"(?:s|es|ers?|ing)?(?![a-z0-9])")
+            if pat.search(eng):
+                found.add(t)
+                eng = pat.sub(" ", eng)
+        else:
+            c = cue.replace(" ", "")
+            if c in kor:
+                found.add(t)
+                kor = kor.replace(c, "|")
+    return frozenset(found)
+
+
+def video_types(video_title: Any, video_desc: Any = "", video_kw: Any = "") -> frozenset[str]:
+    """영상의 물건 종류 — 제목 먼저 (설명은 해시태그가 섞여 제목에서 못 잡을 때만, 그다음 검색어)."""
+    return product_types(video_title) or product_types(video_desc) or product_types(video_kw)
+
+
+def types_mismatch(video_title: Any, product_text: Any, video_desc: Any = "", video_kw: Any = "") -> tuple[str, str] | None:
+    """영상·상품 둘 다 물건 종류가 잡혔는데 하나도 안 겹치면 (영상 종류, 상품 종류) 이름 — 아니면 None (모르면 막지 않음)."""
+    vt, pt = video_types(video_title, video_desc, video_kw), product_types(product_text)
+    if not vt or not pt or vt & pt:
+        return None
+    if any(frozenset({a, b}) in COMPATIBLE_TYPE_PAIRS for a in vt for b in pt):
+        return None
+    name = lambda ts: "·".join(TYPE_LABELS.get(t, t) for t in sorted(ts))  # noqa: E731
+    return name(vt), name(pt)
+
+
+# ---------------------------------------------------------------- 출처 채널 (주인 12/28 22:4x)
+# 남의 영상 다시 올림·모음·되파는 가게(…solution·…mart·gadget store) 같은 채널 이름이면 뺀다 (공식 브랜드 채널은 예외).
+LOW_TRUST_CHANNEL_RE = re.compile(
+    r"solutions?|(?<![a-z])mart(?![a-z])|gadgets?\s*(?:store|shop|world|zone|hub|point|bazaar|corner|house)|"
+    r"(?<![a-z])(?:store|shop|shopping|kart|bazaar|mall|traders?|enterprises?|wholesale|deals?)(?![a-z])|"
+    r"re[\s-]?uploads?|compilations?|viral\s*(?:videos?|clips?|products?|gadgets?)|trending|"
+    r"(?:amazing|smart|cool|useful|top|best|new)\s*(?:gadgets?|products?|items?)|(?<![a-z])finds(?![a-z])|"
+    r"(?<![a-z])hacks?(?![a-z])|life\s*hacks?|도매|땡처리|구매대행|해외직구|모음",
+    re.IGNORECASE,
+)
+_CHANNEL_GENERIC_WORDS = frozenset({
+    "official", "officials", "channel", "global", "korea", "korean", "japan", "store", "shop", "tv", "the", "and", "home",
+    "life", "living", "kitchen", "clean", "cleaning", "studio", "media", "daily", "review", "reviews", "shorts", "video",
+    "videos", "world", "brand", "inc", "ltd", "co", "kr", "us", "uk", "공식", "채널", "스토어",
+})
+
+
+def _fmt_subs(n: int | None) -> str:
+    if n is None:
+        return "구독자 모름"
+    if n >= 10_000:
+        return f"구독자 {n / 10_000:.1f}만".replace(".0만", "만")
+    return f"구독자 {n:,}"
+
+
+# 알려진 브랜드의 한글·영문 이름 (채널은 영문, 쿠팡 상품명은 한글인 때가 많음)
+_BRAND_ALIASES: dict[str, str] = {
+    "philips": "필립스", "dyson": "다이슨", "xiaomi": "샤오미", "braun": "브라운", "tefal": "테팔", "oxo": "옥소",
+    "brita": "브리타", "anker": "앤커", "belkin": "벨킨", "ugreen": "유그린", "logitech": "로지텍", "muji": "무인양품",
+    "ikea": "이케아", "samsung": "삼성", "bosch": "보쉬", "karcher": "카처", "stanley": "스탠리", "thermos": "써모스",
+    "ninja": "닌자", "cuisinart": "쿠진아트", "hario": "하리오", "electrolux": "일렉트로룩스", "roborock": "로보락",
+    "dreame": "드리미", "josephjoseph": "조셉조셉", "lenox": "레녹스", "lg": "엘지", "tineco": "티네코", "bissell": "비셀",
+    "shark": "샤크", "eufy": "유피", "lockandlock": "락앤락", "locknlock": "락앤락",
+}
+
+
+def channel_is_official(channel_name: str, product_title: str = "", brand: str = "") -> str:
+    """채널 이름이 상품 브랜드와 맞으면 그 브랜드 이름 ('' = 모름). 알려진 브랜드 표기가 채널 이름에 있어도 맞음으로 봄."""
+    ch = re.sub(r"\s+", " ", str(channel_name or "")).strip().lower()
+    if not ch:
+        return ""
+    ch_comp = re.sub(r"[^0-9a-z가-힣]", "", ch)
+    if brand:
+        b = re.sub(r"[^0-9a-z가-힣]", "", str(brand).lower())
+        if len(b) >= 2 and b in ch_comp:
+            return str(brand)
+    p_comp = re.sub(r"[^0-9a-z가-힣]", "", str(product_title or "").lower())
+    for tok in re.findall(r"[a-z][a-z0-9]{2,}|[가-힣]{2,}", ch):
+        if tok in _CHANNEL_GENERIC_WORDS:
+            continue
+        if p_comp and tok in p_comp:
+            return tok
+    for en, ko in _BRAND_ALIASES.items():
+        if len(en) >= 3 and en in ch_comp and (not p_comp or ko in p_comp or en in p_comp):
+            return en
+    m = _KNOWN_BRANDS_RE.search(ch)
+    if m and (not p_comp or re.sub(r"[^0-9a-z가-힣]", "", m.group(0).lower()) in p_comp):
+        return m.group(0).strip()
+    return ""
+
+
+def source_check(cand: dict[str, Any], cfg: dict[str, Any] | None = None, *, product_title: str = "",
+                 brand: str = "") -> tuple[bool | None, str, str, float]:
+    """출처 채널 → (ok, 표 글, 뺄 까닭 또는 '', 가점). ok: True(공식·설정 국가) · False(신뢰 낮음·설정 밖) · None(모름)."""
+    c = _cfg(cfg)
+    if str(cand.get("platform") or "youtube") == "instagram":
+        return None, "인스타 공개 릴스 — 원본 열어 출처 확인", "", 0.0
+    name = _txt(cand.get("channel_title"), cand.get("source_credit")).strip()
+    country = str(cand.get("channel_country") or "").strip().upper()
+    subs = _int_or_none(cand.get("channel_subs"))
+    official = channel_is_official(name, product_title, brand)
+    where = " · ".join(x for x in (f"채널 국가 {country}" if country else "채널 국가 모름", _fmt_subs(subs)) if x)
+    if official:
+        return True, f"공식 채널 같음(브랜드 {official}) · {where}", "", 10.0
+    m = LOW_TRUST_CHANNEL_RE.search(name)
+    if m:
+        bad = m.group(0).strip()
+        return False, f"믿기 어려운 채널 이름('{bad}') · {where}", f"출처 채널 신뢰 낮음('{bad}' — 공식·신뢰 채널만)", 0.0
+    allow = _countries(c)
+    if country:
+        if not allow or country in allow:
+            bonus = 8.0 + (2.0 if (subs or 0) >= 100_000 else 0.0)
+            return True, f"{where} (공식·신뢰 채널 우선 — 국가 설정 안)", "", bonus
+        why = f"출처 채널 국가 설정 밖({country} — 공식·신뢰 채널 우선)" if c.get("source_country_strict", True) else ""
+        return False, f"{where} (국가 설정 밖)", why, 0.0
+    min_subs = int(c.get("source_min_subs") or 0)
+    if subs is not None and min_subs and subs < min_subs:
+        return False, f"{where} — 작은 채널", f"출처 채널 정보 부족(국가 모름 · {_fmt_subs(subs)})", 0.0
+    return None, f"{where} — 원본 열어 출처 확인", "", 0.0
+
+
+def channel_text(cand: dict[str, Any]) -> str:
+    """후보 표 한 줄 — '채널 국가 US · 구독자 12.3만' (인스타는 '')."""
+    if str(cand.get("platform") or "youtube") == "instagram":
+        return ""
+    country = str(cand.get("channel_country") or "").strip().upper()
+    return f"{'채널 국가 ' + country if country else '채널 국가 모름'} · {_fmt_subs(_int_or_none(cand.get('channel_subs')))}"
+
+
+def source_drop_reason(video: dict[str, Any], cfg: dict[str, Any] | None = None) -> str:
+    """후보 찾기 앞단 — 쿠팡 검색·LLM 을 쓰기 전에 믿기 어려운 출처 영상은 뺀다 (상품을 모르니 공식 판정은 알려진 브랜드만)."""
+    ok, _text, why, _bonus = source_check(video, cfg)
+    return why if ok is False else ""
 
 
 def _txt(*parts: Any) -> str:
@@ -335,6 +539,18 @@ def evaluate(cand: dict[str, Any], cfg: dict[str, Any] | None = None) -> dict[st
     else:
         c_trust = _check(None, "브랜드·판매처 모름 — 쿠팡 화면에서 확인 필요 (OK 전에 주인이 봄)")
 
+    # 영상·상품 물건 종류 (주인 12/28 22:4x — 핸드 청소기 상품 ↔ 바닥 물걸레 기계 영상)
+    mm = types_mismatch(vtitle, title, vdesc, kw)
+    if mm:
+        excluded.insert(0, f"영상·상품 물건 다름(영상 {mm[0]} ↔ 상품 {mm[1]})")
+
+    # 출처 채널 — 공식·신뢰 채널 우선 (국가 설정)
+    s_ok, s_text, s_why, s_bonus = source_check(cand, c, product_title=title, brand=brand)
+    if s_why:
+        excluded.append(s_why)
+    score += s_bonus
+    c_source = _check(s_ok, s_text)
+
     # 종류 가점 (전후가 보이는 생활 갈래)
     if cat in GOOD_CATEGORIES:
         score += 5.0
@@ -350,7 +566,9 @@ def evaluate(cand: dict[str, Any], cfg: dict[str, Any] | None = None) -> dict[st
         "ver": PICK_VER,
         "cfg": _cfg_sig(c),
         "score": score,
-        "facts": {"review_count": rv, "rating": rt, "brand": brand, "is_rocket": bool(deal.get("is_rocket"))},
+        "facts": {"review_count": rv, "rating": rt, "brand": brand, "is_rocket": bool(deal.get("is_rocket")),
+                  "channel_country": str(cand.get("channel_country") or "").upper(),
+                  "channel_subs": _int_or_none(cand.get("channel_subs"))},
         "ok": ok,
         "excluded": excluded,
         "flags": flags,
@@ -361,10 +579,18 @@ def evaluate(cand: dict[str, Any], cfg: dict[str, Any] | None = None) -> dict[st
             "trust": c_trust,
             "price": c_price,
             "video": c_video,
+            "source": c_source,
             # 다른 큰 계정이 최근 다뤘는지 — 알 길이 없음 (벤치마크 12/28: 모르면 건너뜀 → 표에 '모름')
             "fresh": _check(None, "다른 큰 계정이 최근 다뤘는지는 못 봄 — 원본 열어 확인"),
         },
     }
+
+
+def _channel_changed(c: dict[str, Any], pk: dict[str, Any]) -> bool:
+    """채널 국가·구독자가 나중에 채워졌으면(옛 후보) 다시 매긴다."""
+    f = pk.get("facts") if isinstance(pk.get("facts"), dict) else {}
+    return (str(c.get("channel_country") or "").upper() != str(f.get("channel_country") or "")
+            or _int_or_none(c.get("channel_subs")) != f.get("channel_subs"))
 
 
 def annotate(cands: list[dict[str, Any]], cfg: dict[str, Any] | None = None) -> bool:
@@ -378,7 +604,7 @@ def annotate(cands: list[dict[str, Any]], cfg: dict[str, Any] | None = None) -> 
         if not isinstance(c, dict) or c.get("status") == "waiting":
             continue
         pk = c.get("pick")
-        if not isinstance(pk, dict) or int(pk.get("ver") or 0) != PICK_VER or pk.get("cfg") != sig:
+        if not isinstance(pk, dict) or int(pk.get("ver") or 0) != PICK_VER or pk.get("cfg") != sig or _channel_changed(c, pk):
             c["pick"] = evaluate(c, cfg)
             changed = True
         st = c.get("pick_state")
@@ -482,6 +708,9 @@ def build_table(cands: list[dict[str, Any]], db: Any, *, now: datetime | None = 
             "price": int(deal.get("price") or 0),
             "video_title": str(c.get("title") or "")[:70],
             "source_credit": str(c.get("source_credit") or c.get("channel_title") or "")[:40],
+            "channel_country": str(c.get("channel_country") or "").upper(),
+            "channel_subs": _int_or_none(c.get("channel_subs")),
+            "channel_text": channel_text(c),
             "source_url": str(c.get("source_url") or ""),
             "platform": str(c.get("platform") or "youtube"),
             "checks": pk.get("checks") or {},
@@ -523,6 +752,6 @@ def build_table(cands: list[dict[str, Any]], db: Any, *, now: datetime | None = 
             "③ 화면으로 3초 안에 '오' 하는 효과",
             f"④ 이름·판매처 믿을 만함 · {int(c['price_min']):,}~{int(c['price_max']):,}원",
             "⑤ 조잡·장난감·과장 광고 제외",
-            "⑥ 깨끗한 공식·사용 영상 (효과음·남의 자막 많으면 탈락)",
+            "⑥ 깨끗한 공식·사용 영상 (효과음·남의 자막 많으면 탈락) · 공식·신뢰 채널 우선 (국가 설정) · 영상 속 물건 = 쿠팡 상품",
         ],
     }
