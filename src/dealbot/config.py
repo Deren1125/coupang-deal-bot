@@ -601,7 +601,7 @@ class DealReelPickConfig(BaseModel):
     mainstream_reviews: int = Field(20000, ge=0)  # 이보다 많으면 '이미 다 아는 물건일 수 있음' 감점 (0 = 안 봄)
     price_min: int = Field(10000, ge=0)
     price_max: int = Field(70000, ge=0)
-    require_brand_seller: bool = True             # 로켓배송·알려진 브랜드·[브랜드] 표기 중 하나도 없으면 뺌
+    require_brand_seller: bool = True             # 12/28: 무명·벌크·가품·병행수입 같은 나쁜 신호가 보일 때만 뺌 (모르면 표에 ④ '?' — 주인이 OK 때 확인)
     one_function: bool = True                     # 한 물건 = 한 기능 ('N in 1'·올인원·다기능·만능·겸용이면 뺌)
     weekly_cap: int = Field(3, ge=0, le=7)        # 한 주(월~일) OK 상한 — 주 2~3개
     weekly_target: str = "2~3"

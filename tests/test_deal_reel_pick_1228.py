@@ -93,7 +93,8 @@ def test_good_candidate_passes_all_six_checks() -> None:
     ({"review_count": 600}, "후기 적음"),                       # 벤치마크 기본 1,000개 이상
     ({"title": "3in1 전동 청소솔 다기능"}, "한 물건 여러 기능"),
     ({"title": "올인원 욕실 청소솔", "is_rocket": False}, "한 물건 여러 기능"),
-    ({"title": "욕실 물때 청소솔", "is_rocket": False}, "브랜드·판매처 확인 안 됨"),
+    ({"title": "무브랜드 욕실 물때 청소솔 벌크", "is_rocket": False}, "브랜드·판매처 못 믿음"),
+    ({"title": "병행수입 욕실 물때 청소솔"}, "브랜드·판매처 못 믿음"),
     ({"rating": 4.1}, "평점 낮음"),
     ({"link_url": "https://www.daisomall.co.kr/pd/pdr/SCR_PDR_0001?pdNo=1"}, "주인 레퍼럴 링크 없음"),
 ])
@@ -122,7 +123,8 @@ def test_unknown_reviews_need_owner_check_and_mainstream_flag() -> None:
     plain = reel_pick.evaluate(_cand(1, title="스테인리스 컵", video_title="cup", deal_over={"is_rocket": False, "rating": None,
                                                                                          "review_count": None},
                                      description="", keyword="컵", video_category="kitchen", score=10))
-    assert plain["ok"] is False and any("브랜드·판매처" in x for x in plain["excluded"])
+    assert plain["ok"] is False and not any("브랜드·판매처" in x for x in plain["excluded"])   # 12/28: 모름은 안 뺌
+    assert plain["checks"]["trust"]["ok"] is None and any("기준 점수 낮음" in x for x in plain["excluded"])
     plain2 = reel_pick.evaluate(plain_c := _cand(1, title="스테인리스 컵", video_title="cup", description="", keyword="컵",
                                                  video_category="kitchen", score=10,
                                                  deal_over={"rating": None, "review_count": None}))
@@ -298,3 +300,70 @@ async def test_weekly_cap_from_config(bot: DealBot) -> None:
     assert st == 200 and d["cap"] == 1
     st, d, _ = await post_json(bot, f"{API}/pick_approve", {"candidate_id": "rc_p2"}, h)
     assert st == 429 and "1개까지" in d["text"]
+
+
+# ---------------------------------------------------------------- 12/28 주인 '후보 0개 · 브랜드·판매처 확인 안 됨 25'
+def test_unknown_brand_goes_to_table_with_question_mark() -> None:
+    """쿠팡 검색 API 엔 브랜드가 거의 없다 — 모르면 빼지 않고 ④ '?' (OK 때 주인이 봄)."""
+    c = _cand(1, title="욕실 물때 청소솔 전동", deal_over={"is_rocket": False})
+    pk = reel_pick.evaluate(c)
+    assert pk["ok"] is True and pk["excluded"] == [], pk
+    assert pk["checks"]["trust"]["ok"] is None and "확인 필요" in pk["checks"]["trust"]["text"]
+    cs = [c]
+    reel_pick.annotate(cs)
+    assert cs[0]["pick_state"] == "table" and reel_pick.gate_ok(cs[0]) is False   # OK 문은 그대로
+
+
+def test_old_brand_exclusion_is_reevaluated() -> None:
+    """옛 판(ver 2)에서 '브랜드·판매처 확인 안 됨'으로 빠진 후보도 다시 매겨 표로."""
+    c = _cand(1, title="욕실 물때 청소솔 전동", deal_over={"is_rocket": False}, pick_state="excluded",
+              pick={"ver": 2, "ok": False, "excluded": ["브랜드·판매처 확인 안 됨"]})
+    assert reel_pick.annotate([c]) is True and c["pick_state"] == "table" and c["pick"]["ver"] == reel_pick.PICK_VER
+
+
+@pytest.mark.parametrize("title", ["무브랜드 욕실 청소솔 물때", "리퍼 상품 전동 청소솔 물때", "중국 직배송 물때 청소솔", "generic brand spin scrubber 물때"])
+def test_explicit_bad_seller_signal_excludes(title: str) -> None:
+    pk = reel_pick.evaluate(_cand(1, title=title))
+    assert pk["ok"] is False and any(x.startswith("브랜드·판매처 못 믿음") for x in pk["excluded"]), pk["excluded"]
+    assert pk["checks"]["trust"]["ok"] is False
+    # 설정으로 끄면 표시만 (✗) 하고 빼지 않음
+    pk2 = reel_pick.evaluate(_cand(1, title=title), {"require_brand_seller": False})
+    assert not any("브랜드·판매처" in x for x in pk2["excluded"]) and pk2["checks"]["trust"]["ok"] is False
+
+
+def test_unknown_reviews_and_rating_stay_in_table() -> None:
+    pk = reel_pick.evaluate(_cand(1, title="욕실 물때 청소솔 전동", deal_over={"is_rocket": False, "rating": None, "review_count": None}))
+    assert pk["ok"] is True and pk["checks"]["verified"]["ok"] is None and pk["checks"]["trust"]["ok"] is None
+
+
+def test_table_orders_by_checks_and_reasons_sum_to_total(bot: DealBot) -> None:
+    good = _cand(1)                                                             # ✓ 많음
+    unknown = _cand(2, title="욕실 물때 청소솔 전동", deal_over={"is_rocket": False, "rating": None, "review_count": None},
+                    score=100.0)                                                # ✓ 적음 (② ④ '?')
+    cands = [unknown, good]
+    # 뺀 후보: 까닭 8종류 이상 → 6개 + '그 밖'
+    bad_overs: list[dict[str, Any]] = [
+        {"deal_over": {"price": 100000}}, {"deal_over": {"price": 99800}}, {"deal_over": {"price": 5000}},
+        {"deal_over": {"review_count": 300}}, {"deal_over": {"rating": 3.9}}, {"title": "피젯 장난감 청소솔"},
+        {"title": "기적의 물때 제거"}, {"title": "3in1 물때 청소솔"}, {"video_title": "funny prank scrubber"},
+        {"video_category": "other"}, {"title": "무브랜드 물때 청소솔"},
+        {"deal_over": {"link_url": "https://www.daisomall.co.kr/pd/pdr/SCR_PDR_0001?pdNo=1"}},
+    ]
+    for i, ov in enumerate(bad_overs, start=10):
+        cands.append(_cand(i, **ov))
+    for i in range(20, 27):                                                     # 표 6줄 상한 확인용
+        cands.append(_cand(i))
+    reel_pick.annotate(cands)
+    pt = reel_pick.build_table(cands, bot.db)
+    assert len(pt["rows"]) == reel_pick.TABLE_SIZE
+    oks = [r["ok_n"] for r in pt["rows"]]
+    assert oks == sorted(oks, reverse=True)
+    assert pt["excluded_n"] == len(bad_overs) == sum(pt["excluded_counts"].values())
+    assert pt["excluded_counts"]["가격 1~7만 원대 밖"] == 3                       # 가격마다 따로 세지 않음
+    assert "그 밖" in pt["excluded_text"]
+    import re as _re
+    total = sum(int(n) for n in _re.findall(r"(\d+)(?=\(|\s*·|$)", _re.sub(r"\(.*?\)", "", pt["excluded_text"])))
+    assert total == pt["excluded_n"], pt["excluded_text"]
+    # ✓ 적은 후보는 표에서 ✓ 많은 후보 뒤
+    small = reel_pick.build_table([unknown, good], bot.db)
+    assert [r["id"] for r in small["rows"]] == ["rc_p1", "rc_p2"]

@@ -9,7 +9,10 @@
                                               → 후기 1,000개 아래·평점 4.5 아래면 뺌, 2만 개 넘으면 '이미 다 아는 물건' 감점,
                                                 모르면 '확인 필요'(표에서 주인이 봄)
   ③ 화면으로 3초 안에 "오" 하는 효과            → 전후·한 번에·instantly·satisfying …
-  ④ 이름·판매처 믿을 만함, 1~7만 원대           → 로켓배송·알려진 브랜드·[브랜드] 표기 / 10,000~70,000원 밖이면 뺌
+  ④ 이름·판매처 믿을 만함, 1~7만 원대           → 로켓배송·알려진 브랜드·[브랜드] 표기면 ✓ / 10,000~70,000원 밖이면 뺌
+                                                (12/28 주인 '후보 0개' — 쿠팡 검색 API 엔 브랜드가 거의 없어서
+                                                 '모름'은 빼지 않고 표에 ④ '?'(확인 필요) · 무명·벌크·가품·병행수입 같은
+                                                 나쁜 신호가 글에 보일 때만 뺌 — require_brand_seller)
   ⑤ 조잡·장난감·과장 광고 제외                  → 낱말로 뺌 (상품명·영상 제목)
   ⑥ 깨끗한 공식·사용 영상                       → 값싼 앞단 거르기만(밈·리액션·효과음·틱톡 메이드 미 바이 등은 뺌,
                                                 공식·사용법·demo 는 가점). 영상 깨끗함 본 검사는 쇼츠 총괄(Shorts-Auto) 몫.
@@ -32,7 +35,7 @@ from zoneinfo import ZoneInfo
 
 from dealbot.publisher import ig_dm
 
-PICK_VER = 2
+PICK_VER = 3  # 3: 12/28 — 브랜드·판매처 '모름'은 빼지 않고 ④ '?' (나쁜 신호가 보일 때만 뺌)
 GATE_ENABLED = True  # 코드 상수 — 서버에서는 늘 켬 (옛 흐름 테스트만 conftest 가 끔) · 설정으로 못 끔
 PRICE_SWEET = (15_000, 50_000)
 # 설정이 없을 때의 기본값 (config.DealReelPickConfig 와 같음 — 12/28 벤치마크)
@@ -142,6 +145,15 @@ _3M_RE = re.compile(r"(?<![0-9.])3M(?![A-Za-z0-9])")  # 대문자만 — '3m'(3�
 # 한 물건 = 한 기능 (벤치마크 12/28)
 _MULTI_FUNC_RE = re.compile(r"\d\s*in\s*1|\d\s*[인]\s*1|올인원|all[\s-]?in[\s-]?one|다기능|멀티\s*기능|만능|겸용", re.IGNORECASE)
 _BRACKET_BRAND_RE = re.compile(r"^\s*[\[【(]\s*([^\]】)]{2,20})\s*[\]】)]")
+# ④ 판매처·브랜드 나쁜 신호 (12/28) — 이게 보일 때만 '브랜드·판매처 못 믿음'으로 뺀다. 모르는 것은 '?'.
+# (짝퉁·레플리카 같은 가품 낱말은 ⑤ 조잡에서 이미 뺌)
+_BAD_SELLER_RE = re.compile(
+    r"무브랜드|브랜드\s*없음|무명\s*브랜드|노\s*네임|벌크(?!업)\s*(?:상품|포장)?|도매\s*(?:가|용|상품)|땡처리|재고\s*처분|"
+    r"리퍼(?:\s*상품|\s*제품)?|B\s*급|반품\s*상품|전시\s*상품|병행\s*수입|가품|모조품|정품\s*아님|"
+    r"중국\s*(?:직배송|직구|발송)|해외\s*(?:직배송|직구\s*상품)|배송\s*(?:2|3|4)\s*주|"
+    r"\b(?:no[\s-]?brand|unbranded|generic\s+brand|oem\s+bulk|wholesale|refurbished|aliexpress|temu|wish\.com)\b",
+    re.IGNORECASE,
+)
 
 
 def _txt(*parts: Any) -> str:
@@ -308,9 +320,20 @@ def evaluate(cand: dict[str, Any], cfg: dict[str, Any] | None = None) -> dict[st
             brand = mbr.group(1).strip()
             tbits.append(f"브랜드 표기 [{brand}]")
     score += min(15.0, trust)
-    if not tbits and c["require_brand_seller"]:
-        excluded.append("브랜드·판매처 확인 안 됨")
-    c_trust = _check(True if trust >= 7 else (False if not tbits else None), " · ".join(tbits) if tbits else "판매처·브랜드 확인 안 됨")
+    # 12/28: 모르면 빼지 않고 '?' — 나쁜 신호가 보일 때만 뺀다 (require_brand_seller = 나쁜 신호면 뺌)
+    m_bad = _BAD_SELLER_RE.search(_txt(title, deal.get("seller"), deal.get("vendor")))
+    if m_bad:
+        bad = m_bad.group(0).strip()
+        tbits.append(f"나쁜 신호 '{bad}'")
+        if c["require_brand_seller"]:
+            excluded.append(f"브랜드·판매처 못 믿음('{bad}')")
+        c_trust = _check(False, " · ".join(tbits))
+    elif trust >= 7:
+        c_trust = _check(True, " · ".join(tbits))
+    elif tbits:
+        c_trust = _check(None, " · ".join(tbits) + " — 쿠팡 화면에서 판매처 확인")
+    else:
+        c_trust = _check(None, "브랜드·판매처 모름 — 쿠팡 화면에서 확인 필요 (OK 전에 주인이 봄)")
 
     # 종류 가점 (전후가 보이는 생활 갈래)
     if cat in GOOD_CATEGORIES:
@@ -420,20 +443,30 @@ def week_range_text(now: datetime | None = None, tz_name: str = "Asia/Seoul") ->
     return f"{mon.month}/{mon.day}~{sun.month}/{sun.day}"
 
 
+def _reason_key(why: Any) -> str:
+    """까닭 글 → 묶음 이름 ('후기 적음(600개 …)' → '후기 적음', '가격 100,000원 — 1~7만 원대 밖' → '가격 1~7만 원대 밖')."""
+    key = re.sub(r"\(.*", "", str(why)).strip()
+    key = re.sub(r"^가격\s+[\d,]+원\s*—\s*", "가격 ", key)
+    return key or "까닭 기록 없음"
+
+
 def build_table(cands: list[dict[str, Any]], db: Any, *, now: datetime | None = None, tz_name: str = "Asia/Seoul",
                 cfg: dict[str, Any] | None = None) -> dict[str, Any]:
     """주인에게 먼저 보여 줄 '후보 표' — 기준 통과(table)·OK 한 것(approved)을 점수 순으로."""
     rows: list[dict[str, Any]] = []
     excl: dict[str, int] = {}
+    excl_n = 0
     for c in cands:
         if not isinstance(c, dict) or c.get("status") in ("waiting",):
             continue
         st = c.get("pick_state")
         pk = c.get("pick") if isinstance(c.get("pick"), dict) else {}
         if st == STATE_EXCLUDED:
-            for why in pk.get("excluded") or []:
-                key = re.sub(r"\(.*", "", str(why)).strip()
-                excl[key] = excl.get(key, 0) + 1
+            # 후보 하나 = 한 번 (첫 까닭으로) — 까닭별 수를 더하면 '뺀 후보 n개'와 꼭 같게 (12/28: 6개만 보여 41/48)
+            whys = pk.get("excluded") or []
+            key = _reason_key(whys[0]) if whys else "까닭 기록 없음"
+            excl[key] = excl.get(key, 0) + 1
+            excl_n += 1
             continue
         if st not in (STATE_TABLE, STATE_APPROVED):
             continue
@@ -456,13 +489,20 @@ def build_table(cands: list[dict[str, Any]], db: Any, *, now: datetime | None = 
             "flags": list(pk.get("flags") or []),
             "status": str(c.get("status") or ""),
         })
-    rows.sort(key=lambda r: (0 if r["state"] == STATE_APPROVED else 1, -r["score"]))
+        rows[-1]["ok_n"] = sum(1 for v in rows[-1]["checks"].values() if isinstance(v, dict) and v.get("ok") is True)
+    # ✓ 가 많은 후보 먼저 (같으면 점수) — 12/28
+    rows.sort(key=lambda r: (0 if r["state"] == STATE_APPROVED else 1, -r["ok_n"], -r["score"]))
     approved_rows = [r for r in rows if r["state"] == STATE_APPROVED]
     table_rows = [r for r in rows if r["state"] == STATE_TABLE][:TABLE_SIZE]
     used = len(approvals_this_week(db, now=now, tz_name=tz_name))
     c = _cfg(cfg)
     cap, target = int(c["weekly_cap"]), str(c["weekly_target"])
-    excl_txt = " · ".join(f"{k} {v}" for k, v in sorted(excl.items(), key=lambda kv: -kv[1])[:6])
+    ranked = sorted(excl.items(), key=lambda kv: (-kv[1], kv[0]))
+    shown, rest = ranked[:6], ranked[6:]
+    parts = [f"{k} {v}" for k, v in shown]
+    if rest:
+        parts.append(f"그 밖 {sum(v for _, v in rest)}(" + " · ".join(f"{k} {v}" for k, v in rest) + ")")
+    excl_txt = " · ".join(parts)
     return {
         "week": week_range_text(now, tz_name),
         "approved_week": used,
@@ -470,8 +510,9 @@ def build_table(cands: list[dict[str, Any]], db: Any, *, now: datetime | None = 
         "target": target,
         "cap_full": used >= cap,
         "rows": approved_rows + table_rows,
-        "excluded_n": sum(excl.values()),
+        "excluded_n": excl_n,
         "excluded_text": excl_txt,
+        "excluded_counts": dict(ranked),
         "text": (
             f"새 기준 후보 표 ({week_range_text(now, tz_name)}) — 이번 주 OK {used}/{cap} (목표 주 {target}개) · "
             "OK 한 후보만 릴스로 만들어요"
