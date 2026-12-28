@@ -66,7 +66,10 @@ const CSS =
   '#drp .dr-pick{border:2px solid #15803d;border-radius:12px;padding:12px;display:grid;gap:10px}' +
   '#drp .dr-prow{border-top:1px solid var(--line);padding-top:10px;display:grid;gap:6px}' +
   '#drp .dr-pchk{display:grid;grid-template-columns:1fr 1fr;gap:2px 10px;font-size:12px;line-height:1.4}' +
-  '#drp .dr-pchk .y{color:#15803d}#drp .dr-pchk .n{color:#b91c1c}#drp .dr-pchk .q{color:var(--sub)}';
+  '#drp .dr-pchk .y{color:#15803d}#drp .dr-pchk .n{color:#b91c1c}#drp .dr-pchk .q{color:var(--sub)}' +
+  '#drp .dr-plan{border:1px dashed #15803d;border-radius:10px;padding:10px;display:grid;gap:8px}' +
+  '#drp .dr-shots{width:100%;border-collapse:collapse;font-size:12px;line-height:1.4}' +
+  '#drp .dr-shots th,#drp .dr-shots td{border-top:1px solid var(--line);padding:4px;text-align:left;vertical-align:top}';
 
 let box = null, data = null, at = 0, busy = false, tt = null;
 let openMaker = true;
@@ -81,6 +84,7 @@ let highlightsText = '';
 let uploading = false, making = false, finding = false, autoRunning = false, publishingId = '', candBusyId = '', discardingId = '';
 let listStarting = false, listTimer = null;
 let pickBusyId = '';
+let planBusyId = '';
 
 function el(t, a, ...kids) {
   const e = D.createElement(t);
@@ -602,6 +606,60 @@ async function pickAct(kind, cid) {
   draw();
 }
 
+// 12/28 시험안 장면표 (벤치마크 ig_shopping_reels_bench_1228) — OK 한 후보 밑에, 만들기 전에 주인이 먼저 봄
+async function planAct(kind, cid, extra) {
+  if (planBusyId) return;
+  planBusyId = cid;
+  draw();
+  try {
+    const {s, d} = await postJson(kind === 'request' ? 'plan_request' : 'plan_rewrite', Object.assign({candidate_id: cid}, extra || {}));
+    toast(s === 200 && d.ok ? (d.text || '바꿨어요') : (d.text || '바꾸지 못했어요'));
+    await load();
+  } catch (e) {
+    toast('인터넷 연결을 확인해 주세요');
+  }
+  planBusyId = '';
+  draw();
+}
+
+function clipText(c) {
+  if (!c) return '— (우리 카드)';
+  return (c.start == null ? '' : `${c.start}~${c.end}초 · `) + (c.note || '');
+}
+
+function renderPlan(p, cid) {
+  if (!p) return null;
+  const req = p.state === 'requested';
+  const busy = planBusyId === cid;
+  const probs = Array.isArray(p.problems) ? p.problems : [];
+  return el('div', {class: 'dr-plan', 'data-plan': cid},
+    el('div', {class: 'dr-row'},
+      el('span', {class: 'dr-bdg' + (req ? ' ref' : ' wait'), text: req ? '제작 부탁함' : '시험안 장면표'}),
+      el('strong', {text: `${p.format_label || ''} · ${p.duration_sec || 0}초`})),
+    el('div', {class: 'dr-meta', text: `${p.format_why || ''} · 위쪽 '${p.overlay_top || '광고'}' 띠 · ${p.audio || ''}`}),
+    (p.products && p.products.length > 1) ? el('div', {class: 'dr-meta', text: p.products.map((x, i) => `${i + 1}. ${x}`).join(' / ')}) : null,
+    el('table', {class: 'dr-shots'},
+      el('tr', {}, el('th', {text: '시간'}), el('th', {text: '장면 · 원본 구간'}), el('th', {text: '화면 글'})),
+      (p.shots || []).map(sh => el('tr', {},
+        el('td', {text: sh.range || ''}),
+        el('td', {text: `${sh.scene || ''} — ${clipText(sh.clip)}`}),
+        el('td', {text: (sh.text || []).join(' / ')})))),
+    el('div', {class: 'dr-meta', text: `소리: ${p.audio || ''} · ${p.overlay_bottom || ''}`}),
+    (p.sources && p.sources.length) ? el('div', {class: 'dr-meta', text: '원본 채널: ' + p.sources.join(' / ')}) : null,
+    el('div', {class: 'dr-cap', text: (p.caption || []).join('\n')}),
+    el('div', {class: 'dr-cap', text: 'DM 초안 (링크는 보낼 때 자동으로 들어가요)\n' + (p.dm_text || '')}),
+    probs.length ? el('div', {class: 'dr-warn', text: '장면표 검사: ' + probs.join(' · ')}) : null,
+    req && p.board_line ? el('div', {class: 'dr-meta', text: '보드 줄: ' + p.board_line}) : null,
+    el('div', {class: 'dr-meta', text: p.note || ''}),
+    el('div', {class: 'dr-row'},
+      req ? null : el('button', {class: 'dr-btn go', type: 'button', disabled: !!planBusyId, onclick: () => planAct('request', cid)}, busy ? '적는 중…' : '이대로 제작 부탁'),
+      el('button', {class: 'dr-btn', type: 'button', disabled: !!planBusyId, onclick: () => planAct('rewrite', cid)}, busy ? '쓰는 중…' : '다시 쓰기'),
+      p.format === 'pack3' ? el('button', {class: 'dr-btn', type: 'button', disabled: !!planBusyId, onclick: () => planAct('rewrite', cid, {format: 'single'})}, '한 상품 틀로') : null,
+      (p.want === 'single') ? el('button', {class: 'dr-btn', type: 'button', disabled: !!planBusyId, onclick: () => planAct('rewrite', cid, {format: 'auto'})}, '틀 다시 고르기') : null,
+    ),
+  );
+}
+
 const PICK_CHECKS = [['problem', '① 짜증 하나'], ['verified', '② 후기·평점'], ['wow', '③ 3초 효과'], ['trust', '④ 판매처'], ['price', '④ 가격'], ['video', '⑥ 영상'], ['source', '⑥ 출처 채널'], ['fresh', '큰 계정 최근']];
 
 function pickFacts(f) {
@@ -638,6 +696,7 @@ function renderPickTable(pt) {
           return el('span', {class: cls, text: `${mark} ${lbl}: ${c.text || ''}`});
         })),
         (r.flags && r.flags.length) ? el('div', {class: 'dr-meta', text: '참고: ' + r.flags.join(' · ')}) : null,
+        ok ? renderPlan(r.plan, r.id) : null,
         el('div', {class: 'dr-row'},
           r.source_url ? el('a', {class: 'dr-btn', href: r.source_url, target: '_blank', rel: 'noopener noreferrer'}, '원본 열기') : null,
           ok ? el('span', {class: 'dr-meta', text: "아래 후보 카드에서 '서버로 받기' 또는 '저장 영상 올리기'"})

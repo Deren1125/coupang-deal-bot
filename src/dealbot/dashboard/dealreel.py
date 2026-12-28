@@ -52,6 +52,11 @@
   - 가격 확인 시각(price_checked_at)을 영상·캡션·DM 첫 문장에. 확인 시각을 모르는 딜은 옛 틀 그대로(지어내지 않음).
   - 쇼츠 서버가 옛 판이면(답에 reel_format 없음) 옛 틀·'링크' 그대로 적는다. list 는 새 판에서만.
   POST /dashboard/api/dealreel/list_make        — 리스트 릴스(3개) 만들기 시작 (뒤에서 돎 → 미리보기 · state 의 list_job 으로 진행 표시)
+
+주인 12/28 (벤치마크 ig_shopping_reels_bench_1228 — reel_plan.py): OK 한 후보마다 만들기 전 '시험안 장면표'(상품 하나 6~15초 ·
+  모음 3가지 25~30초 — OK 한 셋 모두 깨끗한 영상일 때만)를 후보 표 그 줄 밑에 보여 준다.
+  POST /dashboard/api/dealreel/plan_request     — '이대로 제작 부탁' (kv dealreel:plan_requests + 보드 한 줄 · 받기 때 storyboard 칸으로 감)
+  POST /dashboard/api/dealreel/plan_rewrite     — '다시 쓰기' (다음 변형 · format=single 이면 한 상품 틀)
 """
 
 from __future__ import annotations
@@ -73,7 +78,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
-from dealbot.dashboard import reel_copy, reel_finder, reel_pick
+from dealbot.dashboard import reel_copy, reel_finder, reel_pick, reel_plan
 from dealbot.dashboard.login import SESSION_COOKIE, cookie_values
 from dealbot.publisher import ig_dm
 
@@ -1203,6 +1208,10 @@ class DealReelDesk:
         }
         if video_url:
             payload["video_url"] = video_url
+        # 12/28 시험안 장면표 — 주인이 '이대로 제작 부탁' 한 후보만 같이 보냄 (쇼츠 서버는 모르는 칸을 무시)
+        storyboard = reel_plan.storyboard_for(self.bot.db, candidate_id)
+        if storyboard:
+            payload["storyboard"] = storyboard
         # 12/24 형식(single): 가격 확인 시각을 알 때만 — 모르면 옛 틀 그대로 (확인 시각을 지어내지 않음)
         checked_at = self._price_checked_at(deal, checked_hint)
         if checked_at:
@@ -2148,7 +2157,7 @@ class DealReelDesk:
             "ig_day_stop": {"on": True, "text": IG_DAY_STOP_NOTE} if self._ig_stopped_today() else {"on": False, "text": ""},
             "daily_cap": {"cap": self._daily_cap(), "used": self._published_today(doc)},
             "format_plan": self._format_plan(doc, raw_candidates),
-            "pick_table": reel_pick.build_table(raw_candidates, self.bot.db, tz_name=self._tz_name(), cfg=pick_cfg),
+            "pick_table": self._pick_table_with_plans(raw_candidates, pick_cfg),
             "pick_gate_note": reel_pick.GATE_NOTE,
             "list_job": dict(self._list_job),
             "stock_auto": bool(STOCK_AUTO_ENABLED),
@@ -2161,6 +2170,49 @@ class DealReelDesk:
             "ig_ready": ig_ready,
             "max_video_mb": MAX_VIDEO_BYTES // (1024 * 1024),
         })
+
+    def _pick_table_with_plans(self, raw_candidates: list[dict[str, Any]], pick_cfg: dict[str, Any]) -> dict[str, Any]:
+        """후보 표 + OK 한 후보 밑의 시험안 장면표 (주인 12/28 — 만들기 전에 먼저 보기)."""
+        tz = self._tz_name()
+        table = reel_pick.build_table(raw_candidates, self.bot.db, tz_name=tz, cfg=pick_cfg)
+        try:
+            reel_plan.attach_to_table(table, reel_plan.ensure_plans(self.bot.db, raw_candidates, tz_name=tz))
+        except Exception:  # noqa: BLE001 — 장면표가 망가져도 후보 표·OK 는 그대로
+            log.exception("dealreel: 시험안 장면표 만들기 실패")
+        return table
+
+    async def api_plan_request(self, body: dict[str, Any], headers: dict[str, str]) -> Any:
+        """시험안 장면표 '이대로 제작 부탁' — 쇼츠 총괄이 읽는 줄(dealreel:plan_requests)에 넣고 보드에 붙일 한 줄을 준다."""
+        g = self.api.guard(headers)
+        if len(g) == 4:
+            return g
+        cid = str(body.get("candidate_id") or "").strip()
+        if not cid:
+            return _err(400, "bad_id", "후보 번호가 비어 있어요")
+        cands = reel_finder.load_candidates(self.bot.db)
+        plan = reel_plan.request_production(self.bot.db, cands, cid, tz_name=self._tz_name())
+        if plan is None:
+            return _err(409, "plan_not_approved", f"OK 한 후보만 제작을 부탁할 수 있어요 — {reel_pick.GATE_NOTE}")
+        return _jresp(200, {
+            "ok": True, "candidate_id": cid, "plan": plan, "board_line": plan.get("board_line", ""),
+            "text": "제작 부탁을 적었어요 — 쇼츠 총괄이 이 장면표대로 만들어요 (후보 카드 '서버로 받기' 때 장면표가 같이 가요)",
+        })
+
+    async def api_plan_rewrite(self, body: dict[str, Any], headers: dict[str, str]) -> Any:
+        """시험안 장면표 '다시 쓰기' — 같은 사실로 말만 바꾼 다음 변형 (format=single 이면 한 상품 틀, auto 면 다시 고름)."""
+        g = self.api.guard(headers)
+        if len(g) == 4:
+            return g
+        cid = str(body.get("candidate_id") or "").strip()
+        if not cid:
+            return _err(400, "bad_id", "후보 번호가 비어 있어요")
+        want = str(body.get("format") or "").strip()
+        cands = reel_finder.load_candidates(self.bot.db)
+        plan = reel_plan.rewrite(self.bot.db, cands, cid, want=want, tz_name=self._tz_name())
+        if plan is None:
+            return _err(409, "plan_not_approved", f"OK 한 후보만 장면표가 있어요 — {reel_pick.GATE_NOTE}")
+        return _jresp(200, {"ok": True, "candidate_id": cid, "plan": {**plan, "problems": reel_plan.plan_problems(plan)},
+                            "text": "장면표를 다시 썼어요"})
 
     @staticmethod
     def _reported_list(reported: dict[str, Any]) -> list[dict[str, Any]]:
@@ -2234,6 +2286,10 @@ class DealReelDesk:
         reel_finder.save_candidates(self.bot.db, cands)
         reel_pick.record_approval(self.bot.db, cand, tz_name=tz)
         used = len(reel_pick.approvals_this_week(self.bot.db, tz_name=tz))
+        try:  # 12/28: OK 하면 바로 시험안 장면표 (만들기 전에 주인이 먼저 봄)
+            reel_plan.ensure_plans(self.bot.db, cands, tz_name=tz)
+        except Exception:  # noqa: BLE001
+            log.exception("dealreel: 시험안 장면표 만들기 실패")
         return _jresp(200, {
             "ok": True, "candidate_id": cid, "pick_state": reel_pick.STATE_APPROVED,
             "approved_week": used, "cap": cap,
@@ -3071,4 +3127,6 @@ def register(
     web.route_json(f"{API_PREFIX}/list_make", desk.api_list_make, max_body=8 * 1024)
     web.route_json(f"{API_PREFIX}/pick_approve", desk.api_pick_approve, max_body=4 * 1024)
     web.route_json(f"{API_PREFIX}/pick_skip", desk.api_pick_skip, max_body=4 * 1024)
+    web.route_json(f"{API_PREFIX}/plan_request", desk.api_plan_request, max_body=4 * 1024)
+    web.route_json(f"{API_PREFIX}/plan_rewrite", desk.api_plan_rewrite, max_body=4 * 1024)
     return desk
