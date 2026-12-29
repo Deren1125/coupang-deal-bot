@@ -11,6 +11,8 @@
    - 12/25 주인 결정(상품 고르는 새 기준): '새 기준 후보 표'를 먼저 보여 주고 주인이 'OK' 한 후보만 릴스로 만듦
      · 표 = 짜증 하나·후기·3초 효과·판매처·1~7만 원·영상 깨끗함 6칸 (✓ 맞음 · ✗ 아님 · ? 확인) · 이번 주 OK n/3
      · OK 전·기준 밖 후보는 아래 후보 카드에 안 나옴 (서버도 OK 없이는 받기·올리기·공유·리스트를 거절)
+   - 12/29 주인 결정('나는 풀자동을 원해 발행까지 전부'): 완전 자동 칸 — 켜짐·꺼짐 · 만들기 줄·만드는 중·올리기 기다림·최근 올림 ·
+     '자동 끄기' 단추 하나 · 켜져 있으면 후보 표는 정보로만(OK 단추 없음) · 알림 '내리기' → #/deal/takedown/<id> 한 번 확인 뒤 삭제 처리
    - 글은 textContent 로만 · 바깥 주소 없음 · 입력 16px 이상(iOS 확대 방지). */
 'use strict';
 (() => {
@@ -69,7 +71,10 @@ const CSS =
   '#drp .dr-pchk .y{color:#15803d}#drp .dr-pchk .n{color:#b91c1c}#drp .dr-pchk .q{color:var(--sub)}' +
   '#drp .dr-plan{border:1px dashed #15803d;border-radius:10px;padding:10px;display:grid;gap:8px}' +
   '#drp .dr-shots{width:100%;border-collapse:collapse;font-size:12px;line-height:1.4}' +
-  '#drp .dr-shots th,#drp .dr-shots td{border-top:1px solid var(--line);padding:4px;text-align:left;vertical-align:top}';
+  '#drp .dr-shots th,#drp .dr-shots td{border-top:1px solid var(--line);padding:4px;text-align:left;vertical-align:top}' +
+  '#drp .dr-auto{border:2px solid #7c3aed;border-radius:12px;padding:12px;display:grid;gap:8px}' +
+  '#drp .dr-auto.off{border-color:var(--line);opacity:.95}' +
+  '#drp .dr-auto ul{margin:0;padding-left:18px;font-size:13px;line-height:1.5}';
 
 let box = null, data = null, at = 0, busy = false, tt = null;
 let openMaker = true;
@@ -85,6 +90,8 @@ let uploading = false, making = false, finding = false, autoRunning = false, pub
 let listStarting = false, listTimer = null;
 let pickBusyId = '';
 let planBusyId = '';
+let autoBusy = false;
+let takedownAsked = '';
 
 function el(t, a, ...kids) {
   const e = D.createElement(t);
@@ -192,6 +199,7 @@ async function load() {
     }
   } catch (e) { /* 다음 새로고침 때 다시 */ }
   busy = false;
+  if (data) setTimeout(takedownFromHash, 0);
   // 리스트 릴스를 뒤에서 만드는 동안만 12초마다 다시 읽는다 (끝나면 미리보기에 뜸)
   if (listTimer) { clearTimeout(listTimer); listTimer = null; }
   if (data && data.list_job && data.list_job.state === 'running' && box && box.isConnected) listTimer = setTimeout(load, 12000);
@@ -660,6 +668,77 @@ function renderPlan(p, cid) {
   );
 }
 
+// 12/29 완전 자동 — 끄기 스위치 하나
+async function autoSwitch(turnOn) {
+  if (autoBusy) return;
+  if (!turnOn && !W.confirm('완전 자동을 끌까요? 끄면 미리보기는 다시 "발행"을 눌러야 올라가요')) return;
+  autoBusy = true;
+  draw();
+  try {
+    const {s, d} = await postJson('auto_switch', {on: !!turnOn});
+    toast(s === 200 && d.ok ? (d.text || (turnOn ? '켰어요' : '껐어요')) : (d.text || '바꾸지 못했어요'));
+    await load();
+  } catch (e) {
+    toast('인터넷 연결을 확인해 주세요');
+  }
+  autoBusy = false;
+  draw();
+}
+
+// 알림 '내리기' → #/deal/takedown/<릴스 번호> : 한 번 확인 뒤 기존 '삭제됨' 처리 (댓글DM 끔 · 출처 제외 · 인스타 지우기 시도)
+async function takedownFromHash() {
+  const m = /^#\/deal\/takedown\/(rl_[a-z0-9]{8,32})$/.exec(location.hash || '');
+  if (!m || takedownAsked === m[1]) return;
+  takedownAsked = m[1];
+  const rid = m[1];
+  const reel = ((data && data.reels) || []).find(r => r.id === rid);
+  const title = reel ? ((reel.deal || {}).title || rid) : rid;
+  if (!W.confirm(`이 릴스를 내릴까요?\n${title}\n(댓글DM 끄기 · 이 영상 출처 다시 안 씀 · 인스타에서 지우기 시도)`)) { location.hash = '#/deal'; return; }
+  try {
+    const {s, d} = await postJson('status', {reel_id: rid, status: 'deleted', reason: '주인 내리기 (자동 발행 알림)'});
+    if (s === 200 && d.ok) {
+      const td = d.takedown || null;
+      toast('내렸어요' + (!td ? '' : (td.state === 'api_deleted' ? ' · 인스타에서도 지웠어요' : ' · 인스타에서는 직접 지워 주세요 (위 빨간 알림)')));
+    } else {
+      toast(d.text || '내리지 못했어요');
+    }
+  } catch (e) {
+    toast('인터넷 연결을 확인해 주세요');
+  }
+  location.hash = '#/deal';
+  await load();
+}
+
+function renderAuto(a) {
+  if (!a) return null;
+  const job = a.job || {};
+  const fmtAt = t => String(t || '').slice(5, 16).replace('T', ' ');
+  const lines = [];
+  if (job.text) lines.push(el('div', {class: job.state === 'rendering' || job.state === 'publishing' ? 'dr-ok' : 'dr-meta', text: '지금: ' + job.text}));
+  const q = a.queue || [], rd = a.ready || [], pub = a.published || [];
+  return el('div', {class: 'dr-auto' + (a.on ? '' : ' off'), 'data-auto': a.on ? 'on' : 'off'},
+    el('div', {class: 'dr-row'},
+      el('span', {class: 'dr-bdg' + (a.on ? ' ref' : ' warn'), text: a.on ? '완전 자동 켜짐' : '완전 자동 꺼짐'}),
+      a.on ? el('button', {class: 'dr-btn dn', type: 'button', disabled: autoBusy, onclick: () => autoSwitch(false)}, autoBusy ? '바꾸는 중…' : '자동 끄기')
+        : (a.cfg_enabled ? el('button', {class: 'dr-btn go', type: 'button', disabled: autoBusy, onclick: () => autoSwitch(true)}, autoBusy ? '바꾸는 중…' : '자동 다시 켜기') : null)),
+    el('div', {class: 'dr-meta', text: String(a.text || '')}),
+    lines,
+    a.on ? el('div', {class: 'dr-meta', text: `다음 찾기 ${a.next_find || '-'} · 오늘 자동 OK ${(a.today || {}).approved || 0}/${(a.today || {}).max || 0} · 제작 시도 ${(a.today || {}).attempts || 0}/${(a.today || {}).attempts_max || 0} · 이번 주 ${(a.week || {}).used || 0}/${(a.week || {}).cap || 0} · 유튜브 몫 ${(a.today || {}).yt_units || 0}/${(a.today || {}).yt_cap || 0}`}) : null,
+    q.length ? el('div', {class: 'dr-lbl'}, `만들기 줄 (${q.length})`, el('ul', {}, q.map(x => el('li', {text: `${x.title} · ${fmtWon(x.price)}${x.status === 'preview' ? ' — 만들어짐, 올리기 기다림' : ''}`})))) : null,
+    // 12/29 쇼츠 총괄 6 약속: 쇼츠 판정 auto_publish_ok === true 일 때만 자동 발행 — 칸이 없으면 '쇼츠 약속 기다림'
+    (a.contract && a.contract.state === 'waiting') ? el('div', {class: 'dr-warn dr-wait-contract', text: '⏳ ' + String(a.contract.text || '쇼츠 서버 약속 칸 기다림')})
+      : (a.contract && a.contract.text ? el('div', {class: 'dr-meta', text: String(a.contract.text)}) : null),
+    rd.length ? el('div', {class: 'dr-lbl'}, `올리기 기다림 (${rd.length})`, el('ul', {}, rd.map(x => el('li', {text: `${x.title}${x.wait_contract ? ' — 쇼츠 약속 칸 기다림 (직접 올리려면 "발행")' : ''}${x.blocked ? ' — 자동 발행 막힘: ' + x.blocked : (x.wait_day ? ' — 하루 상한, 내일 올림' : (x.next_at ? ' — 잠시 뒤 다시' : ' — 검사 뒤 곧 올림'))}`})))) : null,
+    pub.length ? el('div', {class: 'dr-lbl'}, '최근 자동으로 올린 것', el('ul', {}, pub.map(x => el('li', {},
+      `${fmtAt(x.published_at)} ${x.title} `,
+      x.permalink ? el('a', {href: x.permalink, target: '_blank', rel: 'noopener noreferrer'}, '보기') : null)))) : null,
+    a.week_line ? el('div', {class: 'dr-meta', text: a.week_line}) : null,
+    (a.score_dist && a.score_dist.text) ? el('div', {class: 'dr-meta', text: a.score_dist.text}) : null,
+    (a.log && a.log.length) ? el('details', {}, el('summary', {class: 'dr-meta', text: '자동 기록'}),
+      el('ul', {}, a.log.map(x => el('li', {text: `${fmtAt(x.at)} ${x.text}`})))) : null,
+  );
+}
+
 const PICK_CHECKS = [['problem', '① 짜증 하나'], ['verified', '② 후기·평점'], ['wow', '③ 3초 효과'], ['trust', '④ 판매처'], ['price', '④ 가격'], ['video', '⑥ 영상'], ['source', '⑥ 출처 채널'], ['fresh', '큰 계정 최근']];
 
 function pickFacts(f) {
@@ -673,6 +752,7 @@ function renderPickTable(pt) {
   if (!pt) return null;
   const rows = pt.rows || [];
   const capFull = !!pt.cap_full;
+  const autoOn = !!pt.auto_on;  // 12/29 완전 자동: 표는 정보로만 (서버가 골라 OK)
   return el('div', {class: 'dr-pick'},
     el('strong', {text: '★ ' + String(pt.text || '새 기준 후보 표')}),
     el('div', {class: 'dr-meta', text: (pt.criteria || []).join(' · ')}),
@@ -699,12 +779,13 @@ function renderPickTable(pt) {
         ok ? renderPlan(r.plan, r.id) : null,
         el('div', {class: 'dr-row'},
           r.source_url ? el('a', {class: 'dr-btn', href: r.source_url, target: '_blank', rel: 'noopener noreferrer'}, '원본 열기') : null,
-          ok ? el('span', {class: 'dr-meta', text: "아래 후보 카드에서 '서버로 받기' 또는 '저장 영상 올리기'"})
+          autoOn ? el('span', {class: 'dr-meta', text: ok ? '완전 자동 OK — 서버가 만들고 검사 뒤 올려요' : '완전 자동 — 정보만 (서버가 기준 통과 후보를 골라요)'})
+          : ok ? el('span', {class: 'dr-meta', text: "아래 후보 카드에서 '서버로 받기' 또는 '저장 영상 올리기'"})
             : el('button', {class: 'dr-btn go', type: 'button', disabled: !!pickBusyId || capFull, onclick: () => pickAct('ok', r.id)}, pickBusyId === r.id ? '바꾸는 중…' : 'OK (릴스 만들기 허락)'),
-          ok ? null : el('button', {class: 'dr-btn', type: 'button', disabled: !!pickBusyId, onclick: () => pickAct('skip', r.id)}, '빼기'),
+          (ok || autoOn) ? null : el('button', {class: 'dr-btn', type: 'button', disabled: !!pickBusyId, onclick: () => pickAct('skip', r.id)}, '빼기'),
         ),
       );
-    }) : el('p', {class: 'dr-sub', text: '새 기준을 넘은 후보가 아직 없어요 — "후보 새로 찾기"를 눌러 주세요'}),
+    }) : el('p', {class: 'dr-sub', text: autoOn ? '새 기준을 넘은 후보가 아직 없어요 — 완전 자동이 정해진 시각에 다시 찾아요' : '새 기준을 넘은 후보가 아직 없어요 — "후보 새로 찾기"를 눌러 주세요'}),
     pt.excluded_n ? el('div', {class: 'dr-meta', text: `기준 밖이라 뺀 후보 ${pt.excluded_n}개 (${pt.excluded_text || ''})`}) : null,
   );
 }
@@ -742,7 +823,7 @@ function renderPreviewCard(r) {
     el('div', {class: 'dr-lbl'}, '캡션', el('div', {class: 'dr-cap', text: r.caption || ''})),
     probs.length
       ? el('div', {class: 'dr-warn', text: '자동 검사에서 걸린 것 (이대로는 발행이 막혀요): ' + probs.slice(0, 4).join(' · ')})
-      : el('div', {class: 'dr-ok', text: '자동 검사 7가지 통과 — "발행"을 누르면 한 번 더 검사하고 올려요'}),
+      : el('div', {class: 'dr-ok', text: (data && data.auto && data.auto.on) ? '완전 자동 — 검사 7가지 통과, 곧 저절로 올라가요 (지금 올리려면 "발행")' : '자동 검사 7가지 통과 — "발행"을 누르면 한 번 더 검사하고 올려요'}),
     el('div', {class: 'dr-row'},
       el('button', {
         class: 'dr-btn go',
@@ -775,7 +856,7 @@ function renderReelCard(r) {
   const stMap = {made: '만듦', published: r.dm_enabled === false ? '올림 · 댓글DM 꺼짐' : '올림 · 댓글DM 켜짐',
     published_unconfirmed: '발행 보냄 · 인스타에서 확인 필요 · 댓글DM 꺼짐', reported: '신고됨', deleted: '삭제됨'};
   const stTxt = stMap[r.status] || r.status;
-  const trackTxt = r.track === 'auto' ? '완전 자동' : '공유·편집';
+  const trackTxt = (r.track === 'auto' || r.track === 'auto_pick') ? '완전 자동' : '공유·편집';
   const creditTxt = r.source_credit ? `영상: ${r.source_credit}` : '';
   return el('div', {class: 'dr-item'},
     el('div', {class: 'dr-row'},
@@ -928,8 +1009,11 @@ function draw() {
       dmPauseEl,
       data && data.last_share_notice ? el('div', {class: 'dr-ok', text: data.last_share_notice}) : null,
       takedowns.map(renderTakedown),
-      el('p', {class: 'dr-sub', text: '영상만 올림 · 레퍼럴 없는 물건 자동 차단 · 받기·편집이 끝나면 미리보기 → "발행"을 눌러야 올라갑니다 · 원본 저장 뒤 "공유 → Deren" 하면 해당 후보에 자동 연결돼요'}),
-      previews.length ? el('div', {class: 'dr-lbl'}, `미리보기 — 확인 뒤 발행 (${previews.length})`) : null,
+      renderAuto(data && data.auto),
+      el('p', {class: 'dr-sub', text: (data && data.auto && data.auto.on)
+        ? '영상만 올림 · 레퍼럴 없는 물건 자동 차단 · 완전 자동: 만들어지면 검사(광고 고지·안 쓰는 말·레퍼럴·7가지) 뒤 저절로 올라가요 · 올릴 때마다 알림("내리기")'
+        : '영상만 올림 · 레퍼럴 없는 물건 자동 차단 · 받기·편집이 끝나면 미리보기 → "발행"을 눌러야 올라갑니다 · 원본 저장 뒤 "공유 → Deren" 하면 해당 후보에 자동 연결돼요'}),
+      previews.length ? el('div', {class: 'dr-lbl'}, (data && data.auto && data.auto.on) ? `미리보기 — 검사 뒤 저절로 올라감 (${previews.length})` : `미리보기 — 확인 뒤 발행 (${previews.length})`) : null,
       capTxt ? el('div', {class: (cap.used >= cap.cap ? 'dr-warn' : 'dr-meta') + ' dr-cap', text: capTxt}) : null,
       // 12/23: 오늘 인스타 받기가 한 번 막힘 → 내일까지 인스타 영상은 서버로 안 받음 (서버 글 그대로 한 줄)
       (data && data.ig_day_stop && data.ig_day_stop.on) ? el('div', {class: 'dr-warn dr-igstop', text: String(data.ig_day_stop.text || '')}) : null,
@@ -958,7 +1042,7 @@ function mount() {
     draw();
   }
   if (m.firstChild !== box) m.prepend(box);
-  if (!data || Date.now() - at > 30000) load();
+  if (!data || Date.now() - at > 30000 || /^#\/deal\/takedown\//.test(location.hash)) load();
 }
 
 function start() {

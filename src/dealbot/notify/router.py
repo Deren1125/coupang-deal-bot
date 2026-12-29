@@ -63,8 +63,9 @@ LOCAL_DIGEST = ("soldout", "publish_failed", "sns_failed")
 # reel_takedown: 신고된 딜 릴스를 인스타 API 로 못 지움 → 주인이 앱에서 바로 지워야 함 (주인 12/23 — dashboard/dealreel.py · 게시물 링크 붙음)
 # reel_unconfirmed: 릴스 발행 뒤 인스타 게시물 번호를 못 받음(올라갔는지 확인 · DM 안 켜짐) — 푸시 + 할 일 줄만 · 카톡 예비 없음
 #   (주인 10/19 '카톡은 진짜 급한 것만' — KAKAO_KINDS 에는 reel_takedown 만)
-LOCAL_URGENT = ("blogauto_down", "x_big", "reel_takedown", "reel_unconfirmed")
-LINK_LABEL_KINDS = ("reel_takedown", "reel_unconfirmed")  # 푸시 버튼 이름을 링크 이름 그대로 ('인스타에서 열기')
+# reel_posted: 딜 릴스를 완전 자동으로 올림 (주인 12/29) — 푸시 버튼 '내리기'(대시보드 #/deal/takedown/<id>) · 카톡 예비 없음
+LOCAL_URGENT = ("blogauto_down", "x_big", "reel_takedown", "reel_unconfirmed", "reel_posted")
+LINK_LABEL_KINDS = ("reel_takedown", "reel_unconfirmed", "reel_posted")  # 푸시 버튼 이름을 링크 이름 그대로 ('인스타에서 열기')
 X_BIG_ROUTE = "/dashboard/#/sns/xt/"  # x_big 알림을 누르면 바로 그 사건 초안 화면 (iid 'x-big-<번호>' 의 번호)
 BLOGAUTO_DOWN_S = 20 * 60  # 생존 신호(60초마다)가 이만큼 없으면 멈춘 것 (자동 업데이트 재시작은 이보다 짧다)
 BLOGAUTO_SEEN_KV = "notify:blogauto_bridge_seen"
@@ -95,7 +96,7 @@ KIND_VERBS = {"link_request": "링크 넣기", "photo_need": "사진", "pick_pho
               "owner_edit": "직접 고친 글", "share_confirm": "보내기", "channel_ask": "채널", "channel_review": "채널",
               "upload_fail": "다시 올리기", "login": "로그인", "sns_auth": "다시 연결", "kakao_expiring": "카톡 연결",
               "neighbors_protect": "서로이웃 확인", "x_big": "X 큰 사건",
-              "reel_takedown": "신고 릴스 지우기", "reel_unconfirmed": "릴스 확인",
+              "reel_takedown": "신고 릴스 지우기", "reel_unconfirmed": "릴스 확인", "reel_posted": "릴스 올림",
               "breaking": "속보", "reader_weekly": "독자 반응"}
 
 # 대시보드에서 주인이 누른 일의 항목 (iid). 그 안에서 같은 항목에 열린 알림만 quiet ("*" = 모두 — 예전 쓰임)

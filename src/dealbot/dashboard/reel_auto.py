@@ -1,0 +1,627 @@
+"""딜 릴스 완전 자동 (주인 12/29 08:2x — "나는 풀자동을 원해 발행까지 전부").
+
+12/23 '받기·편집 뒤 미리보기 → 주인이 발행'·12/25 '후보 표를 주인에게 먼저'를 설정 deal_reel.auto.enabled 가 켜져 있을 때만 바꾼다.
+끄기 스위치 두 개: 설정 enabled=false · 대시보드 딜 탭 '자동 끄기'(kv dealreel:auto_off — 배포해도 그대로, 주인만 다시 켬).
+
+흐름 (reel_finder.tick 1분 주기에서 이 모듈의 tick):
+  ① 후보 찾기 — 하루 find_times(기본 09:10·14:10·20:10)마다 짜증 갈래별 검색어 묶음(영어 regionCode US + 한국어 KR)으로
+     '후보 새로 찾기' 한 번. 유튜브 몫은 kv 로 세어 하루 youtube_units_day 안 (search 100 + videos 1 + channels 1).
+     출처 채널 신뢰·물건 종류 맞춤·새 기준(reel_pick)은 그대로. 매긴 점수 분포를 적어 둔다(기준 45 가 맞는지 볼 자료 — 바꾸지 않음).
+  ② 자동 OK — 새 기준 표에 오른 후보 중 굳은 검사(auto_check)를 모두 넘은 것만, ✓ 많은 것·점수 높은 것 먼저.
+     한 주 weekly_cap(3)·하루 daily_max(1)·하루 제작 시도 attempts_day·하루 발행 상한(2) 안.
+  ③ 장면표(reel_plan, 한 상품 틀) → '제작 부탁' 줄 → 기존 '서버로 받기' 길(storyboard 칸)로 쇼츠 서버 제작 →
+     쇼츠 서버가 영상 깨끗함 결과를 주면 더러우면 버리고 다음 후보 → 7항목 검사·광고 고지·안 쓰는 말·레퍼럴을 다시 보고 자동 발행.
+  ④ 올릴 때마다 주인 알림(릴스 주소 + '내리기' 한 번 — 대시보드 #/deal/takedown/<id> → 기존 신고·삭제 처리) · 일요일 저녁 한 줄.
+
+쇼츠 서버(Shorts-Auto)는 이 저장소에서 못 고친다 — POST /api/deal-reel 이 끝나면(답이 오면) 곧 '만들어짐'이고,
+지금 판은 영상 깨끗함 검사 칸(clean_check)·장면표(storyboard)를 모른다 (모르는 칸 무시). clean_verdict 는 칸이 생기면 바로 쓴다.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from dealbot.dashboard import reel_pick, reel_plan
+
+log = logging.getLogger(__name__)
+
+FORCE_OFF = False  # 시험 전용 — conftest 가 옛 흐름 테스트에서 켠다 (@pytest.mark.reel_auto 테스트만 자동이 돎). 서버에서는 늘 False
+AUTO_TRACK = "auto_pick"
+KV_OFF = "dealreel:auto_off"              # 주인 '자동 끄기' {off, at}
+KV_FIND_SLOTS = "dealreel:auto_find_slots"  # {날짜: [찾은 시각표 칸]}
+KV_YT_UNITS = "dealreel:auto_yt_units"      # {날짜: 쓴 유튜브 몫}
+KV_ATTEMPTS = "dealreel:auto_attempts"      # {날짜: 제작 시도 수}
+KV_LOG = "dealreel:auto_log"                # 최근 일 [{at, kind, text, cid, reel_id}]
+KV_SCORES = "dealreel:auto_score_dist"      # 마지막 찾기 때 점수 분포
+KV_WEEK_SENT = "dealreel:auto_week_summary_sent"
+LOG_KEEP = 40
+YT_SEARCH_UNITS = 100
+YT_EXTRA_UNITS = 2       # videos.list 1 + channels.list 1
+PUB_RETRY_MIN = 30       # 잠깐 실패(인스타 오류 등)한 발행은 30분 뒤 다시 · 3번까지
+PUB_TRIES_MAX = 3
+WEEKLY_SUMMARY_HOUR = 20  # 일요일 20시 이후 한 번
+SCORE_BUCKETS: tuple[tuple[str, float, float], ...] = (
+    ("30 아래", -1.0, 30.0), ("30~44", 30.0, 45.0), ("45~59", 45.0, 60.0), ("60~74", 60.0, 75.0), ("75 이상", 75.0, 101.0))
+
+DEFAULTS: dict[str, Any] = {
+    "enabled": True, "find_times": ["09:10", "14:10", "20:10"], "queries_en": 4, "queries_ko": 2,
+    "youtube_units_day": 3000, "weekly_cap": 3, "daily_max": 1, "attempts_day": 3, "notify": True, "weekly_summary": True,
+}
+
+# ---------------------------------------------------------------- 쇼츠 서버와의 약속 칸 (한 곳 — 쇼츠 총괄 6 답에 맞춰 여기만 고침)
+# 주인 12/29 08:3x: 자연스러운(AI 티 안 나는) 편집은 쇼츠 총괄 6 몫. 보드로 부탁한 것: storyboard 칸 읽기 · 영상 깨끗함 clean: true|false + reason ·
+# 다 만들어졌다는 신호. 칸은 모두 '있으면 쓰고 없으면 모름' — 없다고 실패로 보지 않는다.
+SHORTS_CONTRACT: dict[str, Any] = {
+    # 보내는 칸: 장면표는 '참고' — 쇼츠 서버가 컷 길이·음악·글 모양을 바꿔도 됨
+    "storyboard_field": "storyboard",
+    "storyboard_guide_flag": "guide_only",      # storyboard 안에 True 로 실음
+    # 받는 칸: 영상 깨끗함 (위에서부터 먼저 찾은 것) — bool 또는 {ok|clean: bool, dirty: bool, reason}
+    "clean_fields": ("clean", "clean_check", "clean_video"),          # 답 맨 위
+    "clean_qc_fields": ("clean", "clean_video", "clean_check"),       # 답 qc 안
+    "clean_qc_check_fields": ("clean_video", "clean"),                # 답 qc.checks 안
+    "reason_fields": ("clean_reason", "reason", "dirty_reason"),      # 답 맨 위 까닭 (clean 이 bool 일 때)
+    # 다 만들어짐: 지금은 POST /api/deal-reel 이 끝나 ok + mp4_url 이 오면 곧 다 만들어진 것 (동기).
+    # 쇼츠 서버가 아래 칸에 False 를 주면 아직 — 그 후보를 다시 줄에 두고 다음 바퀴에 같은 요청(쇼츠 서버는 만든 것을 그대로 돌려줌)
+    "render_ready_fields": ("render_ready", "ready"),
+    "storyboard_used_fields": ("storyboard_used", "storyboard_applied"),
+    # 쇼츠 총괄 6 12/29 09:35 미리 정함 (Shorts 가지 chief/deal-reel-auto-1229 — 최종 이름·예시 JSON 오늘 옴):
+    #   clean true/false/null + clean_reasons · 최종 판정 auto_publish_ok + reason → true 일 때만 자동 발행 (null·false·없음 = 안 올림)
+    "clean_reasons_field": "clean_reasons",
+    "verdict_field": "auto_publish_ok",
+    "verdict_reason_fields": ("auto_publish_reason", "reason"),
+    # 보내는 칸: 원본 영상 주소 + 쓸 수 있는 근거 (비면 쇼츠 서버가 auto_publish_ok=false)
+    "source_url_field": "source_url",
+    "source_permission_field": "source_permission",
+    "source_permissions": ("seller_provided", "affiliate_provided", "official_brand_channel", "own", "unknown"),
+}
+WAIT_CONTRACT_TEXT = ("쇼츠 서버 약속 칸(auto_publish_ok) 기다림 — 쇼츠 총괄 6 이 붙이면 저절로 올라가요 · 그동안은 미리보기에서 '발행'으로 직접")
+KV_CLEAN_SEEN = "dealreel:shorts_clean_seen"  # 쇼츠 서버가 깨끗함 칸을 준 적이 있으면 그때 (없으면 '모름' → 공식 채널 출처만 자동)
+
+
+def contract_fields(res: dict[str, Any]) -> dict[str, Any]:
+    """쇼츠 서버 답에서 약속 칸만 뽑아 릴스 기록에 남길 모양으로 (없는 칸은 안 넣음)."""
+    out: dict[str, Any] = {}
+    if not isinstance(res, dict):
+        return out
+    for k in (*SHORTS_CONTRACT["clean_fields"], *SHORTS_CONTRACT["reason_fields"],
+              *SHORTS_CONTRACT["render_ready_fields"], *SHORTS_CONTRACT["storyboard_used_fields"]):
+        v = res.get(k)
+        if isinstance(v, (bool, dict)) or (isinstance(v, str) and k in SHORTS_CONTRACT["reason_fields"]):
+            out[k] = v if not isinstance(v, str) else v[:160]
+    # 최종 판정 — 칸이 있으면 null 도 그대로 (없음 = 옛 판 → '기다림', null = 판정 못 함 → 안 올림)
+    vk = SHORTS_CONTRACT["verdict_field"]
+    if vk in res:
+        v = res.get(vk)
+        out[vk] = v if isinstance(v, bool) else None
+    for k in SHORTS_CONTRACT["verdict_reason_fields"]:
+        if isinstance(res.get(k), str) and res[k].strip():
+            out[k] = res[k].strip()[:160]
+    rk = SHORTS_CONTRACT["clean_reasons_field"]
+    if isinstance(res.get(rk), list):
+        out[rk] = [str(x)[:80] for x in res[rk][:5]]
+    if "clean" in res and res.get("clean") is None:
+        out["clean"] = None
+    return out
+
+
+def contract_verdict(rec: dict[str, Any]) -> tuple[str, str]:
+    """자동 발행 최종 판정 → ('ok'|'no'|'missing', 까닭). auto_publish_ok 가 정확히 true 일 때만 'ok'."""
+    sc = rec.get("shorts_contract") if isinstance(rec.get("shorts_contract"), dict) else {}
+    vk = SHORTS_CONTRACT["verdict_field"]
+    if vk not in sc:
+        return "missing", WAIT_CONTRACT_TEXT
+    why = next((str(sc[k]) for k in SHORTS_CONTRACT["verdict_reason_fields"] if isinstance(sc.get(k), str) and sc[k]), "")
+    if not why and sc.get(SHORTS_CONTRACT["clean_reasons_field"]):
+        why = " · ".join(sc[SHORTS_CONTRACT["clean_reasons_field"]][:3])
+    if sc.get(vk) is True:
+        return "ok", why
+    return "no", f"쇼츠 서버 판정 auto_publish_ok={'false' if sc.get(vk) is False else 'null'}" + (f" — {why}" if why else "")
+
+
+def source_permission(cand: dict[str, Any] | None, *, channel_title: str = "", product_title: str = "") -> str:
+    """원본 영상을 쓸 근거 — 지금 알 수 있는 것은 공식 브랜드 채널뿐 (그 밖은 'unknown' → 쇼츠 서버가 자동 발행 안 함)."""
+    if isinstance(cand, dict) and is_official(cand):
+        return "official_brand_channel"
+    if channel_title and reel_pick.channel_is_official(channel_title, product_title):
+        return "official_brand_channel"
+    return "unknown"
+
+
+def render_ready(res: dict[str, Any]) -> bool:
+    """다 만들어졌나 — 지금 판: ok + mp4_url (동기). 약속 칸이 False 면 아직."""
+    for k in SHORTS_CONTRACT["render_ready_fields"]:
+        if res.get(k) is False:
+            return False
+    return bool(res.get("ok")) and bool(str(res.get("mp4_url") or "").strip())
+
+
+def note_clean_seen(db: Any, rec: dict[str, Any], *, now: datetime | None = None) -> None:
+    if clean_verdict(rec) is not None:
+        try:
+            db.kv_set(KV_CLEAN_SEEN, (now or datetime.now(UTC)).isoformat(timespec="seconds"))
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def clean_supported(db: Any) -> bool:
+    try:
+        return bool(db.kv_get(KV_CLEAN_SEEN))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def is_official(cand: dict[str, Any]) -> bool:
+    """출처가 공식 브랜드 채널 같은가 (reel_pick.channel_is_official — 채널 이름 ↔ 상품 브랜드)."""
+    deal = cand.get("deal") if isinstance(cand.get("deal"), dict) else {}
+    facts = ((cand.get("pick") or {}).get("facts") or {}) if isinstance(cand.get("pick"), dict) else {}
+    name = str(cand.get("channel_title") or cand.get("source_credit") or "")
+    return bool(reel_pick.channel_is_official(name, str(deal.get("title") or ""), str(facts.get("brand") or "")))
+
+
+# 다들 겪는 짜증 하나 × 갈래 (주인 12/25 기준 ① — 한 물건 한 기능 · 사용·전후 영상이 나오게 'demo·how to use·before after')
+CATEGORY_QUERIES: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
+    "kitchen": (("sink drain strainer clog demo", "oil splatter guard how to use", "garlic press easy clean demo",
+                 "jar opener for weak hands demo"),
+                ("싱크대 배수구 거름망 사용법", "기름 튀김 방지망 사용법")),
+    "cleaning": (("electric spin scrubber grout before and after", "window squeegee no streaks demo",
+                  "dust brush for blinds how to use", "pet hair remover broom demo"),
+                 ("전동 청소솔 줄눈 전후", "창문 스퀴지 사용법")),
+    "laundry": (("lint remover sweater before and after", "laundry ball pet hair demo", "sock clip laundry how to use"),
+                ("보풀제거기 니트 전후", "세탁 망 양말 사용법")),
+    "bathroom": (("shower drain hair catcher demo", "toilet brush silicone how to use", "anti fog mirror spray demo"),
+                 ("배수구 머리카락 거름망 사용법", "욕실 물때 제거 솔 전후")),
+    "desk": (("cable management box demo", "monitor stand drawer how to use", "keyboard cleaning gel demo"),
+             ("선정리 박스 사용법", "모니터 받침대 수납 사용법")),
+    "car": (("car seat gap filler demo", "car trash can how to use", "windshield cleaning tool before and after"),
+            ("차량용 틈새 쿠션 사용법", "차량 유리 닦이 전후")),
+    "travel": (("packing cubes compression demo", "travel shoe bag how to use", "luggage scale how to use"),
+               ("압축 파우치 짐싸기 사용법", "여행용 신발 주머니 사용법")),
+    "pet": (("pet hair roller reusable demo", "cat litter mat scatter demo", "dog paw cleaner cup how to use"),
+            ("고양이 모래 매트 사용법", "강아지 발 세척컵 사용법")),
+    "beauty_tools": (("makeup brush cleaner mat demo", "heatless hair curler how to use", "nail clipper catcher demo"),
+                     ("메이크업 브러시 세척 매트 사용법", "손톱깎이 튐 방지 사용법")),
+    "storage": (("under sink organizer demo", "fridge organizer bins how to use", "closet shelf divider demo"),
+                ("싱크대 하부 정리대 사용법", "냉장고 정리 용기 사용법")),
+}
+CATEGORY_LABELS: dict[str, str] = {
+    "kitchen": "주방", "cleaning": "청소", "laundry": "빨래", "bathroom": "욕실", "desk": "책상", "car": "차량",
+    "travel": "여행", "pet": "반려동물", "beauty_tools": "미용 도구", "storage": "정리",
+}
+
+
+# ---------------------------------------------------------------- 설정 · 켜짐
+def cfg_from(bot: Any) -> dict[str, Any]:
+    out = dict(DEFAULTS)
+    au = getattr(getattr(getattr(bot, "settings", None), "deal_reel", None), "auto", None)
+    if au is not None:
+        for k in DEFAULTS:
+            v = getattr(au, k, None)
+            if v is not None:
+                out[k] = v
+    return out
+
+
+def _db(bot: Any) -> Any:
+    return getattr(bot, "db", None)
+
+
+def _kv_json(db: Any, key: str, default: Any) -> Any:
+    try:
+        raw = db.kv_get(key)
+        val = json.loads(raw) if raw else default
+    except Exception:  # noqa: BLE001
+        return default
+    return val if isinstance(val, type(default)) else default
+
+
+def _kv_put(db: Any, key: str, val: Any) -> None:
+    try:
+        db.kv_set(key, json.dumps(val, ensure_ascii=False))
+    except Exception as exc:  # noqa: BLE001
+        log.warning("reel_auto: kv %s 저장 실패: %s", key, type(exc).__name__)
+
+
+def owner_off(db: Any) -> dict[str, Any]:
+    """주인이 대시보드에서 끈 기록 ({} = 안 끔)."""
+    d = _kv_json(db, KV_OFF, {})
+    return d if d.get("off") else {}
+
+
+def set_owner_off(db: Any, off: bool, *, now: datetime | None = None) -> None:
+    at = (now or datetime.now(UTC)).isoformat(timespec="seconds")
+    _kv_put(db, KV_OFF, {"off": bool(off), "at": at})
+
+
+def is_on(bot: Any) -> bool:
+    """완전 자동이 지금 켜져 있나 — 설정 enabled 이고 주인이 대시보드에서 끄지 않았을 때 (시험은 FORCE_OFF)."""
+    if FORCE_OFF:
+        return False
+    if not cfg_from(bot).get("enabled"):
+        return False
+    db = _db(bot)
+    return db is not None and not owner_off(db)
+
+
+def _tz(bot: Any) -> ZoneInfo:
+    try:
+        return ZoneInfo(str(getattr(getattr(bot.settings, "app", None), "timezone", "") or "Asia/Seoul"))
+    except Exception:  # noqa: BLE001
+        return ZoneInfo("Asia/Seoul")
+
+
+def _day(bot: Any, now: datetime) -> str:
+    return now.astimezone(_tz(bot)).date().isoformat()
+
+
+def _day_count(db: Any, key: str, day: str) -> int:
+    return int(_kv_json(db, key, {}).get(day) or 0)
+
+
+def _day_add(db: Any, key: str, day: str, n: int) -> int:
+    d = _kv_json(db, key, {})
+    d = {k: v for k, v in d.items() if k >= (datetime.fromisoformat(day) - timedelta(days=8)).date().isoformat()}
+    d[day] = int(d.get(day) or 0) + int(n)
+    _kv_put(db, key, d)
+    return d[day]
+
+
+def log_event(db: Any, kind: str, text: str, *, cid: str = "", reel_id: str = "", now: datetime | None = None) -> None:
+    items = _kv_json(db, KV_LOG, [])
+    items.append({"at": (now or datetime.now(UTC)).isoformat(timespec="seconds"), "kind": kind, "text": str(text)[:200],
+                  **({"cid": cid} if cid else {}), **({"reel_id": reel_id} if reel_id else {})})
+    _kv_put(db, KV_LOG, items[-LOG_KEEP:])
+    log.info("reel_auto %s: %s", kind, text)
+
+
+# ---------------------------------------------------------------- ① 찾기 시각표 · 검색어 묶음
+def build_queries(now: datetime, slot_idx: int = 0, *, n_en: int = 4, n_ko: int = 2) -> list[tuple[str, str]]:
+    """짜증 갈래를 날·칸마다 돌려 가며 영어 n_en 개(regionCode US) + 한국어 n_ko 개(KR). 같은 묶음 안에서 갈래가 겹치지 않게."""
+    cats = list(CATEGORY_QUERIES)
+    base = now.timetuple().tm_yday * 7 + slot_idx * 3
+    out: list[tuple[str, str]] = []
+    for i in range(max(0, n_en)):
+        cat = cats[(base + i) % len(cats)]
+        en = CATEGORY_QUERIES[cat][0]
+        out.append((en[(base // len(cats) + i) % len(en)], "global"))
+    for i in range(max(0, n_ko)):
+        cat = cats[(base + n_en + i) % len(cats)]
+        ko = CATEGORY_QUERIES[cat][1]
+        out.append((ko[(base // len(cats) + i) % len(ko)], "kr"))
+    return out
+
+
+def query_category(q: str) -> str:
+    for cat, (en, ko) in CATEGORY_QUERIES.items():
+        if q in en or q in ko:
+            return cat
+    return ""
+
+
+def due_find_slot(bot: Any, now: datetime) -> tuple[int, str] | None:
+    """지금 돌 찾기 칸 (칸 번호, 'HH:MM') — 오늘 지난 칸 중 아직 안 돈 가장 늦은 것 하나 (밀린 칸은 한 번으로 합침)."""
+    c = cfg_from(bot)
+    local = now.astimezone(_tz(bot))
+    hm = local.strftime("%H:%M")
+    times = list(c.get("find_times") or [])
+    done = set(_kv_json(_db(bot), KV_FIND_SLOTS, {}).get(local.date().isoformat()) or [])
+    passed = [(i, t) for i, t in enumerate(times) if t <= hm]
+    if not passed:
+        return None
+    i, t = passed[-1]
+    if t in done:
+        return None
+    return i, t
+
+
+def mark_slot(bot: Any, now: datetime, slot: str, *, also_earlier: bool = True) -> None:
+    db = _db(bot)
+    local = now.astimezone(_tz(bot))
+    day = local.date().isoformat()
+    d = _kv_json(db, KV_FIND_SLOTS, {})
+    cur = set(d.get(day) or [])
+    times = list(cfg_from(bot).get("find_times") or [])
+    cur.add(slot)
+    if also_earlier:  # 밀린 앞 칸은 다시 돌지 않는다 (한 번으로 합침)
+        cur.update(t for t in times if t <= slot)
+    d = {k: v for k, v in d.items() if k >= (local.date() - timedelta(days=3)).isoformat()}
+    d[day] = sorted(cur)
+    _kv_put(db, KV_FIND_SLOTS, d)
+
+
+def yt_units_for(queries: list[tuple[str, str]]) -> int:
+    return len(queries) * YT_SEARCH_UNITS + YT_EXTRA_UNITS
+
+
+def next_find_text(bot: Any, now: datetime) -> str:
+    local = now.astimezone(_tz(bot))
+    hm = local.strftime("%H:%M")
+    done = set(_kv_json(_db(bot), KV_FIND_SLOTS, {}).get(local.date().isoformat()) or [])
+    for t in cfg_from(bot).get("find_times") or []:
+        if t > hm and t not in done:
+            return f"오늘 {t}"
+    times = cfg_from(bot).get("find_times") or []
+    return f"내일 {times[0]}" if times else "시각표 없음"
+
+
+def score_distribution(cands: list[dict[str, Any]]) -> dict[str, Any]:
+    """새 기준 점수 분포 — 기준 45 가 맞는지 볼 자료. low_only = 다른 까닭 없이 점수만 모자라 빠진 수."""
+    buckets = {name: 0 for name, _lo, _hi in SCORE_BUCKETS}
+    low_only = 0
+    n = 0
+    for c in cands:
+        pk = c.get("pick") if isinstance(c, dict) and isinstance(c.get("pick"), dict) else None
+        if not pk:
+            continue
+        n += 1
+        sc = float(pk.get("score") or 0)
+        for name, lo, hi in SCORE_BUCKETS:
+            if lo <= sc < hi:
+                buckets[name] += 1
+                break
+        ex = pk.get("excluded") or []
+        if len(ex) == 1 and str(ex[0]).startswith("기준 점수 낮음"):
+            low_only += 1
+    text = " · ".join(f"{k} {v}" for k, v in buckets.items())
+    return {"n": n, "buckets": buckets, "low_only": low_only, "threshold": reel_pick.MIN_TABLE_SCORE,
+            "text": f"점수 분포(기준 {reel_pick.MIN_TABLE_SCORE:g}): {text} · 점수만 모자람 {low_only}"}
+
+
+# ---------------------------------------------------------------- ② 자동 OK 검사
+def auto_check(cand: dict[str, Any], *, reported_hit_fn: Any = None, published_fps: set[str] | None = None,
+               require_official: bool = False) -> list[str]:
+    """자동 OK 해도 되나 — 막는 까닭 목록 (빈 목록 = 통과). 새 기준 표 통과(가격대·한 기능·조잡 없음·종류·레퍼럴·출처)에
+    더해, 주인 눈이 없으니 굳게: 출처 채널 ✓(공식·신뢰)만 · 후기·평점 ✓ 이거나 (모르지만 로켓배송·브랜드 ✓) · 영상 ✗ 아님 · 유튜브만."""
+    from dealbot.publisher import ig_dm
+
+    why: list[str] = []
+    if not isinstance(cand, dict):
+        return ["후보 아님"]
+    pk = cand.get("pick") if isinstance(cand.get("pick"), dict) else {}
+    if cand.get("auto_skip"):
+        why.append(f"자동에서 뺌({cand.get('auto_skip')})")
+    if cand.get("pick_state") not in (reel_pick.STATE_TABLE, reel_pick.STATE_APPROVED) or not pk.get("ok"):
+        why.append("새 기준 표에 없음")
+    if int(pk.get("ver") or 0) != reel_pick.PICK_VER:
+        why.append("옛 판 기준")
+    if cand.get("status") != "pending":
+        why.append(f"대기 중 아님({cand.get('status')})")
+    if str(cand.get("platform") or "youtube") != "youtube" or cand.get("manual_upload_needed"):
+        why.append("유튜브 후보만 (인스타는 폰에서)")
+    if not (cand.get("source_url") or cand.get("video_id")):
+        why.append("영상 주소 없음")
+    deal = cand.get("deal") if isinstance(cand.get("deal"), dict) else {}
+    ok_ref, _ = ig_dm.check_owner_referral(deal.get("link_url"), shop=str(deal.get("shop") or ""), mall=str(deal.get("mall") or ""),
+                                           topic_kind=str(deal.get("topic_kind") or "hotdeal"))
+    if not ok_ref:
+        why.append("주인 레퍼럴 링크 확인 실패")
+    checks = pk.get("checks") or {}
+    if (checks.get("source") or {}).get("ok") is not True:
+        why.append("출처 채널이 공식·신뢰 ✓ 아님")
+    if (checks.get("video") or {}).get("ok") is False:
+        why.append("요란한 영상")
+    if (checks.get("price") or {}).get("ok") is not True:
+        why.append("가격대 밖")
+    if (checks.get("trust") or {}).get("ok") is False:
+        why.append("판매처 나쁜 신호")
+    v_ok = (checks.get("verified") or {}).get("ok")
+    facts = pk.get("facts") or {}
+    if v_ok is False:
+        why.append("후기·평점 기준 밑")
+    elif v_ok is None and not (facts.get("is_rocket") or facts.get("brand")):
+        why.append("후기·평점 모름 + 로켓배송·브랜드도 모름")
+    mm = reel_pick.types_mismatch(cand.get("title"), deal.get("title"), cand.get("description"), cand.get("keyword"))
+    if mm:
+        why.append(f"영상·상품 물건 다름({mm[0]} ↔ {mm[1]})")
+    if require_official and not is_official(cand):  # 쇼츠 서버 깨끗함 칸 모름 → 공식 채널 출처만 (주인 12/29 08:3x)
+        why.append("깨끗함 검사 모름 — 공식 채널 출처만 자동")
+    vid = str(cand.get("video_id") or "")
+    if published_fps and vid and f"vid:{vid}" in published_fps:
+        why.append("이미 올린 영상")
+    if reported_hit_fn is not None and reported_hit_fn(cand):
+        why.append("신고된 출처")
+    return why
+
+
+def rank_key(cand: dict[str, Any]) -> tuple[int, float, str]:
+    pk = cand.get("pick") or {}
+    ok_n = sum(1 for v in (pk.get("checks") or {}).values() if isinstance(v, dict) and v.get("ok") is True)
+    return (-ok_n, -float(pk.get("score") or 0), str(cand.get("id") or ""))
+
+
+def choose(cands: list[dict[str, Any]], **kw: Any) -> tuple[dict[str, Any] | None, dict[str, int]]:
+    """통과한 후보 중 가장 좋은 것 하나 + 못 넘은 까닭별 수."""
+    passed: list[dict[str, Any]] = []
+    why_n: dict[str, int] = {}
+    for c in cands:
+        if not isinstance(c, dict) or c.get("pick_state") not in (reel_pick.STATE_TABLE,):
+            continue
+        why = auto_check(c, **kw)
+        if why:
+            key = why[0].split("(")[0]
+            why_n[key] = why_n.get(key, 0) + 1
+            continue
+        passed.append(c)
+    passed.sort(key=rank_key)
+    return (passed[0] if passed else None), why_n
+
+
+# ---------------------------------------------------------------- ③ 쇼츠 서버 깨끗함 · 발행 전 더 보기
+def clean_verdict(rec: dict[str, Any]) -> bool | None:
+    """쇼츠 서버가 준 영상 깨끗함 결과 — True(깨끗)·False(더러움: 효과음·남의 자막·워터마크 등)·None(안 줌).
+    받는 꼴(어느 것이든): 답 clean_check {ok|clean: bool, dirty: bool} 또는 bool · qc.clean_video · qc.clean · qc.checks.clean_video."""
+    sc = rec.get("shorts_contract") if isinstance(rec.get("shorts_contract"), dict) else {}
+    cands: list[Any] = [sc.get(k) for k in SHORTS_CONTRACT["clean_fields"]] + [rec.get("clean_check")]
+    qc = rec.get("qc") if isinstance(rec.get("qc"), dict) else {}
+    cands += [qc.get(k) for k in SHORTS_CONTRACT["clean_qc_fields"]]
+    checks = qc.get("checks") if isinstance(qc.get("checks"), dict) else {}
+    cands += [checks.get(k) for k in SHORTS_CONTRACT["clean_qc_check_fields"]]
+    verdict: bool | None = None
+    for v in cands:
+        if isinstance(v, bool):
+            if v is False:
+                return False
+            verdict = True
+        elif isinstance(v, dict):
+            if v.get("dirty") is True or v.get("ok") is False or v.get("clean") is False:
+                return False
+            if v.get("ok") is True or v.get("clean") is True or v.get("dirty") is False:
+                verdict = True
+    return verdict
+
+
+def clean_reason(rec: dict[str, Any]) -> str:
+    sc = rec.get("shorts_contract") if isinstance(rec.get("shorts_contract"), dict) else {}
+    if sc.get(SHORTS_CONTRACT["clean_reasons_field"]):
+        return " · ".join(sc[SHORTS_CONTRACT["clean_reasons_field"]][:3])[:80]
+    for k in SHORTS_CONTRACT["reason_fields"]:
+        if isinstance(sc.get(k), str) and sc[k].strip():
+            return sc[k].strip()[:80]
+    qc = rec.get("qc") if isinstance(rec.get("qc"), dict) else {}
+    for v in ([sc.get(k) for k in SHORTS_CONTRACT["clean_fields"]] + [rec.get("clean_check")]
+              + [qc.get(k) for k in SHORTS_CONTRACT["clean_qc_fields"]] + [(qc.get("checks") or {}).get("clean_video")]):
+        if isinstance(v, dict):
+            r = v.get("reason") or v.get("why") or " · ".join(str(x) for x in (v.get("problems") or v.get("issues") or [])[:3])
+            if r:
+                return str(r)[:80]
+    return "쇼츠 서버 깨끗함 검사 불합격"
+
+
+def publish_gate(rec: dict[str, Any], caption: str) -> list[str]:
+    """자동 발행 직전에 7항목 검사에 더해 보는 것 — 광고 고지(캡션 첫 줄·DM)·안 쓰는 말·쇼츠 깨끗함."""
+    probs: list[str] = []
+    first = str(caption or "").strip().splitlines()[0] if str(caption or "").strip() else ""
+    if "광고" not in first:
+        probs.append("캡션 첫 줄 광고 고지 없음")
+    if reel_plan.has_banned(caption):
+        probs.append("캡션에 안 쓰는 말")
+    for part in [rec.get("deal") or {}, *[(p.get("deal") or {}) for p in rec.get("items") or [] if isinstance(p, dict)]]:
+        disc = str(part.get("disclosure") or "")
+        if not disc or not ("광고" in disc or "수수료" in disc):
+            probs.append("광고 고지(화면·DM) 글 없음")
+            break
+    verdict = clean_verdict(rec)
+    if verdict is False:
+        probs.append("영상 깨끗함 불합격(쇼츠 서버) — " + clean_reason(rec))
+    elif verdict is None and rec.get("track") == AUTO_TRACK and not rec.get("source_official"):
+        probs.append("영상 깨끗함 모름(쇼츠 서버 칸 없음) + 공식 채널 출처 아님")
+    return probs
+
+
+# ---------------------------------------------------------------- ④ 한 주 요약
+def week_start(now: datetime, tz: ZoneInfo) -> datetime:
+    d = now.astimezone(tz)
+    return (d - timedelta(days=d.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
+
+
+def weekly_summary_line(bot: Any, *, now: datetime | None = None) -> str:
+    """이번 주(월~오늘) 릴스: 올린 수(자동 n) · DM · 클릭."""
+    from dealbot.dashboard.dealreel import DealReelDesk
+    from dealbot.publisher import ig_dm
+
+    db = _db(bot)
+    tz = _tz(bot)
+    now = now or datetime.now(UTC)
+    start = week_start(now, tz)
+    reels = (_kv_json(db, DealReelDesk.KV_KEY, {}) or {}).get("reels") or []
+    pub = auto = 0
+    for r in reels:
+        try:
+            at = datetime.fromisoformat(str(r.get("published_at") or "").replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if at.astimezone(tz) >= start:
+            pub += 1
+            auto += 1 if r.get("track") == AUTO_TRACK else 0
+    dms = clicks = 0
+    day = start
+    while day.date() <= now.astimezone(tz).date():
+        st = ig_dm.daily_dm_stats(db, tz_name=str(tz), now=(day + timedelta(hours=12)).astimezone(UTC))
+        dms += int(st.get("dm_sent") or 0)
+        clicks += int(st.get("clicks") or 0)
+        day += timedelta(days=1)
+    rng = f"{start.month}/{start.day}~{now.astimezone(tz).month}/{now.astimezone(tz).day}"
+    return f"이번 주({rng}) 딜 릴스 {pub}편 올림 (완전 자동 {auto}) · DM {dms}건 · 클릭 {clicks}회"
+
+
+def maybe_weekly_summary(bot: Any, now: datetime) -> str:
+    """일요일 20시 뒤 한 번 — 저녁 정리 줄(notifier.summary)에."""
+    if not cfg_from(bot).get("weekly_summary"):
+        return ""
+    local = now.astimezone(_tz(bot))
+    if local.weekday() != 6 or local.hour < WEEKLY_SUMMARY_HOUR:
+        return ""
+    wk = reel_pick.week_key(now, str(_tz(bot)))
+    db = _db(bot)
+    if str(db.kv_get(KV_WEEK_SENT) or "") == wk:
+        return ""
+    line = weekly_summary_line(bot, now=now)
+    notifier = getattr(bot, "notifier", None)
+    if notifier is not None and hasattr(notifier, "summary"):
+        try:
+            notifier.summary("reels_week", line, replace=True)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("reel_auto: 한 주 요약 실패: %s", type(exc).__name__)
+    db.kv_set(KV_WEEK_SENT, wk)
+    log_event(db, "week", line, now=now)
+    return line
+
+
+# ---------------------------------------------------------------- tick (reel_finder.tick 1분 주기)
+def youtube_ready(desk: Any) -> bool:
+    import os
+
+    return bool(os.environ.get("YOUTUBE_API_KEY", "").strip()) or getattr(desk, "youtube_fetch_fn", None) is not None
+
+
+async def run_find(bot: Any, desk: Any, now: datetime, slot_idx: int, slot: str) -> dict[str, Any]:
+    """시각표 칸 하나의 '후보 새로 찾기' — 유튜브 몫이 남았을 때만."""
+    c = cfg_from(bot)
+    db = _db(bot)
+    day = _day(bot, now)
+    queries = build_queries(now, slot_idx, n_en=int(c["queries_en"]), n_ko=int(c["queries_ko"]))
+    units = yt_units_for(queries)
+    used = _day_count(db, KV_YT_UNITS, day)
+    cap = int(c["youtube_units_day"])
+    mark_slot(bot, now, slot)
+    if not queries:
+        return {"ok": False, "skipped": "no_queries"}
+    if used + units > cap:
+        log_event(db, "find_skip", f"{slot} 찾기 건너뜀 — 유튜브 몫 {used}+{units} > 하루 {cap}", now=now)
+        return {"ok": False, "skipped": "yt_quota", "used": used, "cap": cap}
+    _day_add(db, KV_YT_UNITS, day, units)  # 부르기 전에 센다 (실패해도 몫은 썼을 수 있음)
+    res = await desk.find_candidates(queries=queries)
+    try:
+        from dealbot.dashboard import reel_finder
+
+        dist = score_distribution(reel_finder.load_candidates(db))
+        dist["at"] = now.isoformat(timespec="seconds")
+        _kv_put(db, KV_SCORES, dist)
+        log.info("reel_auto: %s", dist["text"])
+    except Exception:  # noqa: BLE001
+        dist = {}
+    cats = "·".join(dict.fromkeys(CATEGORY_LABELS.get(query_category(q), "") for q, _ in queries if query_category(q)))
+    log_event(db, "find", f"{slot} 찾기 ({cats}) — {res.get('summary_text') or ''} · 유튜브 몫 {used + units}/{cap}", now=now)
+    return {**res, "queries": queries, "yt_units": used + units}
+
+
+async def tick(bot: Any, desk: Any, *, now: datetime | None = None) -> list[str]:
+    if not is_on(bot) or desk is None:
+        return []
+    ran: list[str] = []
+    now = now or datetime.now(UTC)
+    try:
+        if maybe_weekly_summary(bot, now):
+            ran.append("reel_auto_week")
+    except Exception:  # noqa: BLE001
+        log.exception("reel_auto: 한 주 요약 실패")
+    slot = due_find_slot(bot, now)
+    if slot is not None and youtube_ready(desk):
+        res = await run_find(bot, desk, now, slot[0], slot[1])
+        ran.append(f"reel_auto_find:{res.get('added', 0) if res.get('ok', True) else res.get('skipped')}")
+    if desk.start_auto_cycle(now=now):
+        ran.append("reel_auto_cycle")
+    return ran

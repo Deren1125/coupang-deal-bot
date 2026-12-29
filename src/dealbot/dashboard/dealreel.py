@@ -57,6 +57,12 @@
   모음 3가지 25~30초 — OK 한 셋 모두 깨끗한 영상일 때만)를 후보 표 그 줄 밑에 보여 준다.
   POST /dashboard/api/dealreel/plan_request     — '이대로 제작 부탁' (kv dealreel:plan_requests + 보드 한 줄 · 받기 때 storyboard 칸으로 감)
   POST /dashboard/api/dealreel/plan_rewrite     — '다시 쓰기' (다음 변형 · format=single 이면 한 상품 틀)
+
+주인 12/29 08:2x ('나는 풀자동을 원해 발행까지 전부' — reel_auto.py · 설정 deal_reel.auto): 켜져 있으면
+  후보 찾기 하루 3번 → 기준 통과 후보 자동 OK(주 3·하루 1) → 한 상품 장면표 → 쇼츠 서버 제작 → 깨끗함·7항목·광고 고지·안 쓰는 말 검사
+  → 주인 '발행' 누름 없이 발행 → 알림(릴스 주소 + '내리기'). 미리보기에 있는 다른 릴스도 검사 뒤 올린다.
+  PREVIEW_BEFORE_PUBLISH 는 자동이 꺼졌을 때(설정 끔·주인 '자동 끄기') 그대로 돈다.
+  POST /dashboard/api/dealreel/auto_switch      — '자동 끄기' / '자동 다시 켜기' {on} (kv dealreel:auto_off)
 """
 
 from __future__ import annotations
@@ -78,7 +84,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
-from dealbot.dashboard import reel_copy, reel_finder, reel_pick, reel_plan
+from dealbot.dashboard import reel_auto, reel_copy, reel_finder, reel_pick, reel_plan
 from dealbot.dashboard.login import SESSION_COOKIE, cookie_values
 from dealbot.publisher import ig_dm
 
@@ -805,6 +811,9 @@ class DealReelDesk:
         self._ig_inflight: set[str] = set()  # 이 프로세스가 지금 받는 중인 인스타 열쇠 (KV 표시는 있는데 여기 없으면 = 받다가 죽은 것)
         self._list_task: asyncio.Task[Any] | None = None  # 리스트 릴스 만들기 (뒤에서 한 번에 하나)
         self._list_job: dict[str, Any] = {}
+        self._auto_task: asyncio.Task[Any] | None = None  # 12/29 완전 자동 한 바퀴 (뒤에서 한 번에 하나)
+        self._auto_job: dict[str, Any] = {}
+        self._auto_last: datetime | None = None
 
     def _opt(self, name: str, default: Any = True) -> Any:
         return getattr(getattr(self.bot.settings, "deal_reel", None), name, default)
@@ -1138,6 +1147,7 @@ class DealReelDesk:
         comment_keyword: str = "",
         keyword_hint: str = "",
         checked_hint: str = "",
+        source_permission: str = "",
     ) -> tuple[dict[str, Any] | None, tuple[int, str, str] | None]:
         """쇼츠 서버 POST /api/deal-reel 호출 후 record 생성. 실패 시 (None, (status, code, msg))."""
         source_url = str(source_url or video_url or "").strip()
@@ -1208,10 +1218,16 @@ class DealReelDesk:
         }
         if video_url:
             payload["video_url"] = video_url
+        # 12/29 쇼츠 총괄 6 약속: 원본 영상 주소 + 쓸 수 있는 근거 (비거나 unknown 이면 쇼츠 서버가 auto_publish_ok=false · 칸 이름 SHORTS_CONTRACT)
+        perm = source_permission if source_permission in reel_auto.SHORTS_CONTRACT["source_permissions"] else (
+            reel_auto.source_permission(None, channel_title=credit, product_title=str(deal.get("title") or "")))
+        payload[reel_auto.SHORTS_CONTRACT["source_url_field"]] = source_url[:300]
+        payload[reel_auto.SHORTS_CONTRACT["source_permission_field"]] = perm
         # 12/28 시험안 장면표 — 주인이 '이대로 제작 부탁' 한 후보만 같이 보냄 (쇼츠 서버는 모르는 칸을 무시)
         storyboard = reel_plan.storyboard_for(self.bot.db, candidate_id)
         if storyboard:
-            payload["storyboard"] = storyboard
+            # 12/29: 장면표는 '참고' — 쇼츠 총괄 6 이 컷 길이·음악·글 모양을 바꿔도 됨 (칸 이름은 reel_auto.SHORTS_CONTRACT 한 곳)
+            payload[reel_auto.SHORTS_CONTRACT["storyboard_field"]] = {**storyboard, reel_auto.SHORTS_CONTRACT["storyboard_guide_flag"]: True}
         # 12/24 형식(single): 가격 확인 시각을 알 때만 — 모르면 옛 틀 그대로 (확인 시각을 지어내지 않음)
         checked_at = self._price_checked_at(deal, checked_hint)
         if checked_at:
@@ -1326,6 +1342,10 @@ class DealReelDesk:
             "rendered_price": str(res.get("rendered_price") or f"{payload['price']:,}원"),
             "qc": qc_obj,
             "qc_ok": bool(qc_obj.get("ok", True)),
+            # 12/29 완전 자동: 쇼츠 서버가 영상 깨끗함 검사 결과를 주면 그대로 적는다 (지금 판은 안 줌 — reel_auto.clean_verdict)
+            "clean_check": res.get("clean_check") if isinstance(res.get("clean_check"), (dict, bool)) else None,
+            "shorts_contract": reel_auto.contract_fields(res),  # 약속 칸(clean·reason·render_ready·storyboard_used — 있을 때만)
+            "storyboard_sent": bool(storyboard),
             "media_id": "",
             "dm_enabled": False,
             "created_at": now_iso,
@@ -1520,6 +1540,8 @@ class DealReelDesk:
             "rendered_price": str(res.get("rendered_price") or f"{parts[0]['deal']['price']:,}원"),
             "qc": qc_obj,
             "qc_ok": bool(qc_obj.get("ok", True)),
+            # 12/29 완전 자동: 쇼츠 서버가 영상 깨끗함 검사 결과를 주면 그대로 적는다 (지금 판은 안 줌 — reel_auto.clean_verdict)
+            "clean_check": res.get("clean_check") if isinstance(res.get("clean_check"), (dict, bool)) else None,
             "media_id": "",
             "dm_enabled": False,
             "created_at": now_iso,
@@ -1815,6 +1837,7 @@ class DealReelDesk:
         comment_keyword: str = "",
         keyword_hint: str = "",
         checked_hint: str = "",
+        source_permission: str = "",
     ) -> dict[str, Any]:
         """편집 → (주인 12/23) 미리보기에 두기. 주인이 '발행'을 눌러야 7항목 검사 → 발행 + 댓글→DM.
         PREVIEW_BEFORE_PUBLISH(코드 상수)가 켜져 있는 한 auto_publish 를 보내도 바로 발행하지 않는다 (설정으로 못 끔)."""
@@ -1832,6 +1855,7 @@ class DealReelDesk:
             comment_keyword=comment_keyword,
             keyword_hint=keyword_hint,
             checked_hint=checked_hint,
+            source_permission=source_permission,
         )
         if err_t is not None or rec is None:
             st, code, msg = err_t or (500, "failed", "릴스 생성 실패")
@@ -1913,13 +1937,14 @@ class DealReelDesk:
         if changed:
             reel_finder.save_candidates(self.bot.db, cands)
 
-    async def find_candidates(self) -> dict[str, Any]:
+    async def find_candidates(self, *, queries: list[tuple[str, str]] | None = None) -> dict[str, Any]:
         doc = self._load()
         res = await reel_finder.refresh_candidates(
             self.bot,
             youtube_fetch_fn=self.youtube_fetch_fn,
             match_fn=self.match_fn,
             reported_sources=doc.get("reported_sources") or {},
+            queries=queries,
         )
         # 인스타 공개 릴스 후보 (주인 12/23 결정 4) — 인스타에는 요청 0, 공식 검색 결과의 공개 주소만. 실패해도 유튜브 결과는 그대로
         if self._opt("instagram_candidates") and (self.ig_search_fn is not None or reel_finder._kakao_key(self.bot)):
@@ -2023,6 +2048,401 @@ class DealReelDesk:
             return res
 
         return {"ok": True, "published": False, "reason": "퀄리티 기준을 넘는 합법 자동 영상이 없어 올리지 않았어요"}
+
+    # ---------------------------------------------------------- 12/29 완전 자동 (주인 '풀자동 · 발행까지 전부' — reel_auto.py)
+    AUTO_CYCLE_GAP_SEC = 120
+
+    def start_auto_cycle(self, *, now: datetime | None = None) -> bool:
+        """완전 자동 한 바퀴를 뒤에서 시작 (이미 도는 중이거나 2분 안에 돌았으면 안 함). 쇼츠 제작·인스타 발행이 몇 분 걸려
+        1분 주기(dashboard_loop)를 붙잡지 않게 (주인 11/08 '일하는 중에도 바로 대답')."""
+        if not reel_auto.is_on(self.bot):
+            return False
+        if self._auto_task is not None and not self._auto_task.done():
+            return False
+        cur = now or datetime.now(UTC)
+        if self._auto_last is not None and (cur - self._auto_last).total_seconds() < self.AUTO_CYCLE_GAP_SEC:
+            return False
+        self._auto_last = cur
+        self._auto_task = asyncio.create_task(self.auto_cycle(now=now))
+        return True
+
+    async def auto_cycle(self, *, now: datetime | None = None) -> dict[str, Any]:
+        """① 미리보기에 있는 릴스를 검사해 올림 (자동이 켜져 있으면 주인 '발행' 누름 없이) ② 다음 후보를 골라 만들고 올림."""
+        if not reel_auto.is_on(self.bot):
+            return {"ok": True, "off": True}
+        cur = now or datetime.now(UTC)
+        out: dict[str, Any] = {"ok": True}
+        try:
+            out["published"] = await self._auto_publish_ready(now=cur)
+            out["produced"] = await self._auto_produce_next(now=cur)
+        except Exception as exc:  # noqa: BLE001
+            log.exception("dealreel: 완전 자동 한 바퀴 실패")
+            reel_auto.log_event(self.bot.db, "error", f"자동 한 바퀴 오류: {type(exc).__name__}", now=cur)
+            self._auto_job = {"state": "idle", "text": f"오류로 멈춤 — 다음 바퀴에 다시 ({type(exc).__name__})", "at": cur.isoformat(timespec="seconds")}
+            out["ok"] = False
+        return out
+
+    async def _auto_publish_ready(self, *, now: datetime) -> list[dict[str, Any]]:
+        doc = self._load()
+        ready = [r for r in doc.get("reels") or [] if r.get("status") in ("preview", "made") and not r.get("auto_pub_blocked")]
+        ready.sort(key=lambda r: str(r.get("created_at") or ""))
+        res: list[dict[str, Any]] = []
+        for r in ready:
+            nxt = str(r.get("auto_pub_next_at") or "")
+            if nxt and nxt > now.isoformat(timespec="seconds"):
+                continue
+            one = await self._auto_publish_one(str(r.get("id") or ""), now=now)
+            res.append(one)
+            if one.get("code") == "daily_cap":
+                break
+        return res
+
+    def _auto_update_reel(self, reel_id: str, **fields: Any) -> dict[str, Any] | None:
+        doc = self._load()
+        target = next((r for r in doc.get("reels") or [] if r.get("id") == reel_id), None)
+        if target is None:
+            return None
+        for k, v in fields.items():
+            if v is None:
+                target.pop(k, None)
+            else:
+                target[k] = v
+        self._save(doc)
+        return target
+
+    def _auto_drop_reel(self, reel_id: str) -> None:
+        doc = self._load()
+        doc["reels"] = [r for r in doc.get("reels") or [] if r.get("id") != reel_id]
+        self._save(doc)
+        self._drop_preview_file(reel_id)
+
+    def _auto_fail(self, cid: str, why: str, *, now: datetime, back_to_queue: bool = False) -> dict[str, Any]:
+        """자동 OK 한 후보가 떨어짐 — 그 후보는 자동에서 빼고(또는 다시 줄에) 한 주 OK 를 거둔다 → 다음 바퀴에 다음 후보."""
+        cands = reel_finder.load_candidates(self.bot.db)
+        cand = next((c for c in cands if c.get("id") == cid), None)
+        if cand is not None:
+            if back_to_queue:
+                cand["status"] = "pending"
+                cand["note"] = f"완전 자동 — 다시 만들어요 ({why})"[:160]
+            else:
+                was_auto = bool(cand.get("auto_approved"))
+                cand["status"] = "failed"
+                cand["note"] = f"완전 자동에서 뺌: {why}"[:160]
+                cand["auto_skip"] = why[:80]
+                if was_auto:
+                    cand["auto_approved"] = False
+                    cand["pick_state"] = reel_pick.STATE_TABLE
+                    reel_pick.drop_approval(self.bot.db, cid)
+            reel_finder.save_candidates(self.bot.db, cands)
+        reel_auto.log_event(self.bot.db, "requeue" if back_to_queue else "skip", why, cid=cid, now=now)
+        self._auto_job = {"state": "idle", "text": ("다시 만들기 줄로: " if back_to_queue else "건너뜀: ") + why[:120],
+                          "at": now.isoformat(timespec="seconds")}
+        return {"ok": False, "candidate_id": cid, "skipped": why}
+
+    async def _auto_publish_one(self, reel_id: str, *, now: datetime) -> dict[str, Any]:
+        """미리보기 하나를 주인 누름 없이 올린다 — 자동 발행 문(publish_gate) + 기존 7항목 검사·하루 2편·가격·레퍼럴 그대로."""
+        doc = self._load()
+        target = next((r for r in doc.get("reels") or [] if r.get("id") == reel_id), None)
+        if target is None:
+            return {"ok": False, "reel_id": reel_id, "code": "not_found"}
+        is_auto = target.get("track") == reel_auto.AUTO_TRACK
+        cid = str(target.get("candidate_id") or "")
+        title = str((target.get("deal") or {}).get("title") or reel_id)[:40]
+        caption = build_reel_caption(target.get("deal") or {}, source_credit=str(target.get("source_credit") or ""),
+                                     highlights=list(target.get("highlights") or []), reel=target)
+        # 쇼츠 서버 최종 판정 auto_publish_ok === true 일 때만 (12/29 쇼츠 총괄 6 약속) — 칸이 없으면(옛 판) 미리보기에서 기다림
+        verdict, vwhy = reel_auto.contract_verdict(target)
+        if verdict == "missing":
+            if not target.get("auto_wait_contract"):
+                self._auto_update_reel(reel_id, auto_wait_contract=True)
+                reel_auto.log_event(self.bot.db, "wait_contract", f"{title} — {vwhy}", reel_id=reel_id, now=now)
+            self._auto_job = {"state": "waiting_contract", "text": vwhy, "at": now.isoformat(timespec="seconds")}
+            return {"ok": False, "reel_id": reel_id, "code": "wait_contract"}
+        if verdict != "ok":
+            return self._auto_reject(target, [vwhy], code="shorts_verdict", now=now)
+        gate = reel_auto.publish_gate(target, caption)
+        if gate:
+            return self._auto_reject(target, gate, code="auto_gate", now=now)
+        pub, err = await self._publish_record(reel_id)
+        if err is None and pub is not None:
+            reel_auto.log_event(self.bot.db, "published", f"올림: {title} ({pub.get('media_id')})", cid=cid, reel_id=reel_id, now=now)
+            await self._auto_notify(pub, now=now)
+            self._auto_job = {"state": "idle", "text": f"올림: {title}", "at": now.isoformat(timespec="seconds")}
+            return {"ok": True, "reel_id": reel_id, "media_id": pub.get("media_id"), "dm_enabled": bool(pub.get("dm_enabled"))}
+        st, code, msg = err or (500, "publish_failed", "발행 실패")
+        if code in ("daily_cap", "list_today"):
+            day = self._today_local(now)
+            if target.get("auto_wait_day") != day:
+                self._auto_update_reel(reel_id, auto_wait_day=day)
+                reel_auto.log_event(self.bot.db, "wait", f"하루 발행 상한 — 내일 올려요: {title}", reel_id=reel_id, now=now)
+            return {"ok": False, "reel_id": reel_id, "code": code}
+        if code == UNCONFIRMED:  # 발행은 나갔고 번호만 못 받음 — 큰 알림은 _publish_record 가 이미 보냄
+            reel_auto.log_event(self.bot.db, "unconfirmed", f"발행 보냄 · 번호 못 받음: {title}", reel_id=reel_id, now=now)
+            return {"ok": False, "reel_id": reel_id, "code": code}
+        if code in ("publish_failed", "ig_off", "dry_run"):  # 잠깐 실패 — 30분 뒤 다시, 3번까지
+            tries = int(target.get("auto_pub_tries") or 0) + 1
+            nxt = (now + timedelta(minutes=reel_auto.PUB_RETRY_MIN)).isoformat(timespec="seconds")
+            blocked = f"자동 발행 {tries}번 실패: {msg}"[:160] if tries >= reel_auto.PUB_TRIES_MAX else None
+            self._auto_update_reel(reel_id, auto_pub_tries=tries, auto_pub_next_at=nxt, auto_pub_blocked=blocked,
+                                   auto_pub_error=f"{code}: {msg}"[:160])
+            reel_auto.log_event(self.bot.db, "pub_retry", f"발행 실패({code}) {tries}/{reel_auto.PUB_TRIES_MAX}: {title} — {msg}"[:200],
+                                reel_id=reel_id, now=now)
+            return {"ok": False, "reel_id": reel_id, "code": code, "tries": tries}
+        if code in ("preview_stale", "preview_price_changed") and is_auto and cid:
+            self._auto_drop_reel(reel_id)
+            return {**self._auto_fail(cid, msg[:80], now=now, back_to_queue=True), "code": code}
+        return self._auto_reject(target, [msg], code=code, now=now)
+
+    def _auto_reject(self, target: dict[str, Any], problems: list[str], *, code: str, now: datetime) -> dict[str, Any]:
+        """자동 발행 문에서 막힘 — 자동 릴스는 버리고 그 후보를 빼서 다음 후보로, 주인이 만든 미리보기는 그대로 두고 표시만."""
+        rid = str(target.get("id") or "")
+        why = " · ".join(str(p) for p in problems[:3])[:160]
+        if target.get("track") == reel_auto.AUTO_TRACK:
+            self._auto_drop_reel(rid)
+            cid = str(target.get("candidate_id") or "")
+            if cid:
+                self._auto_fail(cid, why, now=now)
+        else:
+            self._auto_update_reel(rid, auto_pub_blocked=why, qc_problems=list(problems)[:6])
+            reel_auto.log_event(self.bot.db, "blocked", f"자동 발행 막힘(미리보기에 둠): {why}", reel_id=rid, now=now)
+        return {"ok": False, "reel_id": rid, "code": code, "problems": problems}
+
+    async def _auto_notify(self, rec: dict[str, Any], *, now: datetime) -> None:
+        """올릴 때마다 주인에게 — 릴스 주소 + '내리기' 한 번 (대시보드 #/deal/takedown/<id> → 기존 신고·삭제 처리)."""
+        if not reel_auto.cfg_from(self.bot).get("notify"):
+            return
+        rid = str(rec.get("id") or "")
+        mid = real_media_id(rec.get("media_id"))
+        ig = getattr(self.bot, "instagram", None)
+        link = ""
+        if mid and ig is not None and hasattr(ig, "media_permalink"):
+            try:
+                link = str(await ig.media_permalink(mid) or "")
+            except Exception:  # noqa: BLE001
+                link = ""
+        if not link.startswith("https://www.instagram.com/"):
+            uname = str(getattr(ig, "username", "") or "").strip().lstrip("@") if ig is not None else ""
+            link = f"https://www.instagram.com/{uname}/reels/" if re.fullmatch(r"[A-Za-z0-9._]{1,30}", uname) else "https://www.instagram.com/"
+        self._auto_update_reel(rid, permalink=link)
+        try:
+            base = str(getattr(getattr(self.bot.settings, "secrets", None), "public_base_url", "") or "").rstrip("/")
+        except Exception:  # noqa: BLE001
+            base = ""
+        down = f"{base}/dashboard/#/deal/takedown/{rid}" if base.startswith("https://") else ""
+        links = ([{"label": "내리기", "url": down}] if down else []) + [{"label": "릴스 보기", "url": link}]
+        deal = rec.get("deal") or {}
+        text = (f"📣 딜 릴스를 자동으로 올렸어요: {str(deal.get('title') or rid)[:40]} · {int(deal.get('price') or 0):,}원\n{link}\n"
+                + ("문제가 있으면 '내리기' 한 번 (댓글DM 끄고 · 출처 제외 · 인스타 지우기 시도)" if down
+                   else "문제가 있으면 대시보드 딜 탭 릴스 목록에서 '신고·삭제 처리'"))
+        notifier = getattr(self.bot, "notifier", None)
+        if notifier is None or not hasattr(notifier, "alert"):
+            return
+        try:
+            await notifier.alert("reel_posted", None, text, key=f"reel_posted:{rid}", short="딜 릴스 자동 올림",
+                                 urgent=True, link=links[0]["url"], ttl_h=24, links=links)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("dealreel: 자동 발행 알림 실패: %s", exc)
+
+    async def _auto_produce_next(self, *, now: datetime) -> dict[str, Any]:
+        """다음 후보를 자동 OK → 장면표 → 쇼츠 서버 제작 → 깨끗함 → 발행. 상한·진행 중이면 그냥 돌아옴."""
+        c = reel_auto.cfg_from(self.bot)
+        pick_cfg = reel_pick.cfg_from(self.bot)
+        tz = self._tz_name()
+        db = self.bot.db
+        doc = self._load()
+        if any(r.get("status") in ("preview", "made") and r.get("track") == reel_auto.AUTO_TRACK and not r.get("auto_pub_blocked")
+               for r in doc.get("reels") or []):
+            return {"skipped": "preview_waiting"}
+        if self._published_today(doc, now=now) >= self._daily_cap():
+            return {"skipped": "daily_cap"}
+        day = self._today_local(now)
+        if reel_auto._day_count(db, reel_auto.KV_ATTEMPTS, day) >= int(c["attempts_day"]):
+            return {"skipped": "attempts_day"}
+        cands = reel_finder.load_candidates(db)
+        if reel_pick.annotate(cands, pick_cfg):
+            reel_finder.save_candidates(db, cands)
+        resume = [x for x in cands if x.get("auto_approved") and x.get("pick_state") == reel_pick.STATE_APPROVED
+                  and x.get("status") == "pending" and not x.get("auto_skip")]
+        if resume:
+            resume.sort(key=reel_auto.rank_key)
+            return await self._auto_produce(resume[0]["id"], new=False, now=now)
+        week_cap = min(int(c["weekly_cap"]), int(pick_cfg["weekly_cap"]))
+        if len(reel_pick.approvals_this_week(db, now=now, tz_name=tz)) >= week_cap:
+            return {"skipped": "week_cap"}
+        if len(reel_pick.approvals_on_day(db, now=now, tz_name=tz)) >= int(c["daily_max"]):
+            return {"skipped": "day_max"}
+        reported = doc.get("reported_sources") or {}
+        cand, why_n = reel_auto.choose(
+            cands,
+            reported_hit_fn=lambda x: reported_hit(reported, credit=str(x.get("source_credit") or ""),
+                                                   channel_id=str(x.get("channel_id") or ""), source_url=str(x.get("source_url") or "")) is not None,
+            published_fps=reel_finder._load_fingerprints(db),
+            # 원본 쓸 근거를 지금 알 수 있는 것은 공식 브랜드 채널뿐 — 그 밖은 source_permission 'unknown' 이라 쇼츠 서버가 auto_publish_ok=false
+            require_official=True,
+        )
+        if cand is None:
+            why = " · ".join(f"{k} {v}" for k, v in sorted(why_n.items(), key=lambda kv: -kv[1])[:4])
+            self._auto_job = {"state": "idle", "text": "자동 OK 할 후보 없음" + (f" ({why})" if why else " — 다음 찾기를 기다려요"),
+                              "at": now.isoformat(timespec="seconds")}
+            return {"skipped": "no_candidate", "why": why_n}
+        return await self._auto_produce(str(cand["id"]), new=True, now=now)
+
+    async def _auto_produce(self, cid: str, *, new: bool, now: datetime) -> dict[str, Any]:
+        db = self.bot.db
+        tz = self._tz_name()
+        reel_auto._day_add(db, reel_auto.KV_ATTEMPTS, self._today_local(now), 1)
+        cands = reel_finder.load_candidates(db)
+        cand = next((x for x in cands if x.get("id") == cid), None)
+        if cand is None:
+            return {"skipped": "gone"}
+        title = str((cand.get("deal") or {}).get("title") or cid)[:40]
+        cand["auto_tries"] = int(cand.get("auto_tries") or 0) + 1
+        tries = int(cand["auto_tries"])
+        if new:  # 자동 OK (주인 12/29 — 후보 표는 정보로만) · 한 주 OK 기록에 'auto'
+            cand["pick_state"] = reel_pick.STATE_APPROVED
+            cand["pick_approved_at"] = now.isoformat(timespec="seconds")
+            cand["auto_approved"] = True
+            reel_pick.record_approval(db, cand, now=now, tz_name=tz, by="auto")
+            reel_auto.log_event(db, "approve", f"자동 OK: {title} (기준 {float((cand.get('pick') or {}).get('score') or 0):.0f})", cid=cid, now=now)
+        reel_finder.save_candidates(db, cands)
+        try:  # 장면표 — 자동은 한 상품 틀 → '제작 부탁' (받기 때 storyboard 칸으로 감)
+            plans = reel_plan.load_plans(db)
+            old = plans.get(cid) or {}
+            if old.get("format") != reel_plan.FORMAT_SINGLE or old.get("want") != reel_plan.FORMAT_SINGLE or old.get("state") != reel_plan.STATE_REQUESTED:
+                approved = [x for x in cands if x.get("pick_state") == reel_pick.STATE_APPROVED]
+                plans[cid] = reel_plan.build_plan(cand, approved, want=reel_plan.FORMAT_SINGLE, now=now, tz_name=tz)
+                reel_plan.save_plans(db, plans)
+                reel_plan.request_production(db, cands, cid, tz_name=tz, now=now)
+        except Exception:  # noqa: BLE001 — 장면표가 망가져도 제작은 옛 틀로
+            log.exception("dealreel: 자동 장면표 실패")
+        self._auto_job = {"state": "rendering", "candidate_id": cid, "title": title, "text": f"쇼츠 서버에서 만드는 중: {title}",
+                          "at": now.isoformat(timespec="seconds")}
+        try:
+            video_url = check_video_url(str(cand.get("source_url") or cand.get("video_url") or ""))
+        except ValueError as exc:
+            return self._auto_fail(cid, str(exc)[:80], now=now)
+        rec, err = await self._render_record(
+            deal=cand.get("deal") or {},
+            source_credit=str(cand.get("source_credit") or cand.get("channel_title") or ""),
+            video_url=video_url,
+            track=reel_auto.AUTO_TRACK,
+            source_video_id=str(cand.get("video_id") or ""),
+            candidate_id=cid,
+            keyword_hint=str(cand.get("keyword") or ""),
+            checked_hint=str(cand.get("created_at") or ""),
+            source_permission=reel_auto.source_permission(cand),
+            **self._cand_src(cand),
+        )
+        if err is not None or rec is None:
+            _st, code, msg = err or (500, "failed", "릴스 생성 실패")
+            # 쇼츠 서버 연결·시간 초과·하루 상한(429) 같은 잠깐 실패는 그 후보를 다시 줄에 (모두 3번까지 · 하루 시도 상한 그대로)
+            if code == "shorts_failed" and tries < reel_auto.PUB_TRIES_MAX:
+                return self._auto_fail(cid, f"쇼츠 서버 잠깐 실패 {tries}/{reel_auto.PUB_TRIES_MAX}: {msg}"[:120], now=now, back_to_queue=True)
+            return self._auto_fail(cid, f"제작 실패({code}): {msg}"[:120], now=now)
+        if not reel_auto.render_ready({**(rec.get("shorts_contract") or {}), "ok": True, "mp4_url": rec.get("mp4_url")}):
+            self._auto_drop_reel(str(rec["id"]))  # 쇼츠 서버가 '아직'이라 함 → 같은 후보를 다음 바퀴에 다시 (만든 것을 돌려받음)
+            return {**self._auto_fail(cid, "쇼츠 서버가 아직 만드는 중", now=now, back_to_queue=True), "code": "not_ready"}
+        reel_auto.note_clean_seen(db, rec, now=now)
+        self._auto_update_reel(str(rec["id"]), source_official=reel_auto.is_official(cand))
+        rec["source_official"] = reel_auto.is_official(cand)
+        if reel_auto.clean_verdict(rec) is False:  # 쇼츠 서버가 '더러운 영상'이라 함 → 버리고 다음 후보
+            self._auto_drop_reel(str(rec["id"]))
+            return {**self._auto_fail(cid, "영상 깨끗함 불합격 — " + reel_auto.clean_reason(rec), now=now), "code": "dirty"}
+        self._hold_preview(str(rec["id"]))
+        self._mark_candidate_status(cid, "preview", "완전 자동 — 검사 통과하면 바로 올려요", manual_upload_needed=False)
+        reel_auto.log_event(db, "made", f"만들어짐: {title}", cid=cid, reel_id=str(rec["id"]), now=now)
+        self._auto_job = {"state": "publishing", "candidate_id": cid, "title": title, "text": f"검사·올리는 중: {title}",
+                          "at": now.isoformat(timespec="seconds")}
+        res = await self._auto_publish_one(str(rec["id"]), now=now)
+        if self._auto_job.get("state") == "publishing":
+            self._auto_job = {"state": "idle", "text": f"올리기 기다림: {title} ({res.get('code') or ''})", "at": now.isoformat(timespec="seconds")}
+        return {"candidate_id": cid, "reel_id": rec["id"], "publish": res}
+
+    def _auto_view(self, doc: dict[str, Any], cands: list[dict[str, Any]]) -> dict[str, Any]:
+        """딜 탭 '완전 자동' 칸 — 켜짐·꺼짐 · 줄(자동 OK 뒤 만들기 기다림) · 만드는 중 · 올리기 기다림 · 최근 올림 · 오늘·이번 주 숫자."""
+        bot = self.bot
+        db = bot.db
+        c = reel_auto.cfg_from(bot)
+        pick_cfg = reel_pick.cfg_from(bot)
+        on = reel_auto.is_on(bot)
+        off = reel_auto.owner_off(db)
+        now = datetime.now(UTC)
+        tz = self._tz_name()
+        reels = doc.get("reels") or []
+        times = list(c.get("find_times") or [])
+        week_cap = min(int(c["weekly_cap"]), int(pick_cfg["weekly_cap"]))
+        if on:
+            text = (f"완전 자동 켜짐 — 하루 {len(times)}번 후보 찾기({' · '.join(times)}) → 기준 통과 후보 자동 OK(주 {week_cap}개 · 하루 "
+                    f"{int(c['daily_max'])}개) → 장면표 → 쇼츠 서버 제작 → 검사 → 발행(하루 최대 {self._daily_cap()}편) → 알림('내리기')")
+        elif off:
+            text = f"완전 자동 꺼짐 — 주인이 껐어요 ({str(off.get('at') or '')[:16].replace('T', ' ')} UTC) · '자동 다시 켜기'로 켜요"
+        else:
+            text = "완전 자동 꺼짐 (설정 deal_reel.auto.enabled)"
+        job = dict(self._auto_job)
+        if self._auto_task is not None and not self._auto_task.done() and not job:
+            job = {"state": "running", "text": "자동 한 바퀴 도는 중"}
+        log_items = reel_auto._kv_json(db, reel_auto.KV_LOG, [])[-8:][::-1]
+        return {
+            "on": on,
+            "cfg_enabled": bool(c.get("enabled")),
+            "owner_off": bool(off),
+            "text": text,
+            "job": job,
+            "queue": [
+                {"id": str(x.get("id") or ""), "title": str((x.get("deal") or {}).get("title") or "")[:60],
+                 "price": int((x.get("deal") or {}).get("price") or 0), "status": str(x.get("status") or ""), "note": str(x.get("note") or "")}
+                for x in cands if x.get("auto_approved") and x.get("pick_state") == reel_pick.STATE_APPROVED
+                and x.get("status") in ("pending", "preview")
+            ][:6],
+            "ready": [
+                {"reel_id": str(r.get("id") or ""), "title": str((r.get("deal") or {}).get("title") or "")[:60],
+                 "track": str(r.get("track") or ""), "blocked": str(r.get("auto_pub_blocked") or ""),
+                 "wait_day": str(r.get("auto_wait_day") or ""), "next_at": str(r.get("auto_pub_next_at") or ""),
+                 "wait_contract": bool(r.get("auto_wait_contract")) and reel_auto.contract_verdict(r)[0] == "missing"}
+                for r in reels if r.get("status") in ("preview", "made")
+            ][:6],
+            "published": [
+                {"reel_id": str(r.get("id") or ""), "title": str((r.get("deal") or {}).get("title") or "")[:60],
+                 "published_at": str(r.get("published_at") or ""), "permalink": str(r.get("permalink") or ""),
+                 "status": str(r.get("status") or "")}
+                for r in reels if r.get("track") == reel_auto.AUTO_TRACK and r.get("published_at")
+            ][:5],
+            "week": {"used": len(reel_pick.approvals_this_week(db, now=now, tz_name=tz)), "cap": week_cap},
+            "today": {"approved": len(reel_pick.approvals_on_day(db, now=now, tz_name=tz)), "max": int(c["daily_max"]),
+                      "attempts": reel_auto._day_count(db, reel_auto.KV_ATTEMPTS, self._today_local(now)), "attempts_max": int(c["attempts_day"]),
+                      "yt_units": reel_auto._day_count(db, reel_auto.KV_YT_UNITS, self._today_local(now)), "yt_cap": int(c["youtube_units_day"])},
+            "next_find": reel_auto.next_find_text(bot, now) if on else "",
+            "score_dist": reel_auto._kv_json(db, reel_auto.KV_SCORES, {}),
+            "week_line": reel_auto.weekly_summary_line(bot, now=now),
+            "contract": self._auto_contract_state(reels),
+            "log": log_items,
+        }
+
+    @staticmethod
+    def _auto_contract_state(reels: list[dict[str, Any]]) -> dict[str, Any]:
+        """쇼츠 서버 약속 칸 상태 — 마지막으로 받은 릴스 기준: 'ok'(auto_publish_ok 칸 있음) · 'waiting'(칸 없음 — 쇼츠 총괄 6 기다림) · 'none'."""
+        last = next((r for r in reels if isinstance(r.get("shorts_contract"), dict)), None)
+        if last is None:
+            return {"state": "none", "text": "쇼츠 서버에서 받은 릴스가 아직 없어요 — 자동 발행은 쇼츠 판정 auto_publish_ok=true 일 때만"}
+        verdict, why = reel_auto.contract_verdict(last)
+        if verdict == "missing":
+            return {"state": "waiting", "text": reel_auto.WAIT_CONTRACT_TEXT}
+        return {"state": "ok", "text": f"쇼츠 서버 판정 칸 받는 중 (마지막: {'올려도 됨' if verdict == 'ok' else why})"[:160]}
+
+    async def api_auto_switch(self, body: dict[str, Any], headers: dict[str, str]) -> Any:
+        """'자동 끄기' / '자동 다시 켜기' (주인 12/29 — 끄기 스위치 하나). kv 라 배포해도 그대로."""
+        g = self.api.guard(headers)
+        if len(g) == 4:
+            return g
+        caller, _ident = g  # type: ignore[misc]
+        on = bool(body.get("on"))
+        reel_auto.set_owner_off(self.bot.db, not on)
+        reel_auto.log_event(self.bot.db, "switch", "주인이 완전 자동을 다시 켬" if on else "주인이 완전 자동을 끔")
+        self.api.audit(session8=caller.session, client8=caller.client8, action="dealreel.auto_switch", target="auto",
+                       args={"on": on}, code="done", action_id=None)
+        doc = self._load()
+        return _jresp(200, {"ok": True, "on": reel_auto.is_on(self.bot), "auto": self._auto_view(doc, reel_finder.load_candidates(self.bot.db)),
+                            "text": "완전 자동을 다시 켰어요" if on else "완전 자동을 껐어요 — 미리보기는 '발행'을 눌러야 올라가요"})
 
     # ---------------------------------------------------------- HTTP 핸들러
     def _prune_thumbs(self) -> None:
@@ -2153,7 +2573,8 @@ class DealReelDesk:
                 for r in reels
                 if (r.get("takedown") or {}).get("state") == TAKEDOWN_MANUAL
             ],
-            "preview_before_publish": bool(PREVIEW_BEFORE_PUBLISH),
+            "preview_before_publish": bool(PREVIEW_BEFORE_PUBLISH) and not reel_auto.is_on(self.bot),
+            "auto": self._auto_view(doc, raw_candidates),
             "ig_day_stop": {"on": True, "text": IG_DAY_STOP_NOTE} if self._ig_stopped_today() else {"on": False, "text": ""},
             "daily_cap": {"cap": self._daily_cap(), "used": self._published_today(doc)},
             "format_plan": self._format_plan(doc, raw_candidates),
@@ -2179,6 +2600,11 @@ class DealReelDesk:
             reel_plan.attach_to_table(table, reel_plan.ensure_plans(self.bot.db, raw_candidates, tz_name=tz))
         except Exception:  # noqa: BLE001 — 장면표가 망가져도 후보 표·OK 는 그대로
             log.exception("dealreel: 시험안 장면표 만들기 실패")
+        # 12/29 완전 자동이 켜져 있으면 표는 정보로만 (서버가 기준 통과 후보를 골라 OK) — 화면은 OK 단추를 숨김
+        table["auto_on"] = reel_auto.is_on(self.bot)
+        if table["auto_on"]:
+            table["text"] = (f"새 기준 후보 표 ({table.get('week')}) — 완전 자동: 서버가 기준 통과 후보를 골라 만들어요 · "
+                             f"이번 주 {table.get('approved_week')}/{table.get('cap')} (정보만)")
         return table
 
     async def api_plan_request(self, body: dict[str, Any], headers: dict[str, str]) -> Any:
@@ -2362,6 +2788,7 @@ class DealReelDesk:
             comment_keyword=str(body.get("comment_keyword") or ""),
             keyword_hint=str(cand.get("keyword") or ""),
             checked_hint=str(cand.get("created_at") or ""),
+            source_permission=reel_auto.source_permission(cand),
             **self._cand_src(cand),
         )
         if not res.get("ok"):
@@ -2505,6 +2932,7 @@ class DealReelDesk:
             comment_keyword=str(body.get("comment_keyword") or ""),
             keyword_hint=str(cand.get("keyword") or ""),
             checked_hint=str(cand.get("created_at") or ""),
+            source_permission=reel_auto.source_permission(cand),
             **self._cand_src(cand),
         )
         if not res.get("ok"):
@@ -3129,4 +3557,5 @@ def register(
     web.route_json(f"{API_PREFIX}/pick_skip", desk.api_pick_skip, max_body=4 * 1024)
     web.route_json(f"{API_PREFIX}/plan_request", desk.api_plan_request, max_body=4 * 1024)
     web.route_json(f"{API_PREFIX}/plan_rewrite", desk.api_plan_rewrite, max_body=4 * 1024)
+    web.route_json(f"{API_PREFIX}/auto_switch", desk.api_auto_switch, max_body=4 * 1024)
     return desk

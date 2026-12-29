@@ -614,11 +614,42 @@ class DealReelPickConfig(BaseModel):
     source_min_subs: int = Field(10000, ge=0)     # 채널 국가를 모르고 구독자가 이보다 적으면 뺌 (구독자도 모르면 '?')
 
 
+class DealReelAutoConfig(BaseModel):
+    """딜 릴스 완전 자동 (주인 12/29 08:2x — '나는 풀자동을 원해 발행까지 전부'). 12/23 '미리보기 → 주인 발행'·12/25 '후보 표 먼저'를
+    이 설정이 켜져 있을 때만 바꾼다: 후보 찾기(하루 몇 번) → 기준 통과 후보 자동 OK → 장면표 → 쇼츠 서버 제작 → 검사 통과 시 자동 발행 →
+    주인에게 알림('내리기' 한 번). 끄기: 이 칸 enabled=false 또는 대시보드 딜 탭 '자동 끄기'(kv — 배포해도 그대로).
+    안전장치(광고 고지·안 쓰는 말·레퍼럴·하루 2편·신고 삭제·7항목 검사)는 그대로."""
+
+    enabled: bool = True
+    # 후보 새로 찾기 시각 (앱 시간대) — 유튜브 검색 1번 = 100 단위 (하루 기본 몫 10,000)
+    find_times: list[str] = Field(default_factory=lambda: ["09:10", "14:10", "20:10"])
+    queries_en: int = Field(4, ge=0, le=6)   # 한 번 찾을 때 영어 검색어 수 (regionCode US)
+    queries_ko: int = Field(2, ge=0, le=4)   # 한국어 검색어 수 (regionCode KR)
+    youtube_units_day: int = Field(3000, ge=0, le=9000)  # 자동 찾기가 하루에 쓸 유튜브 몫 상한 (search 100 + videos 1 + channels 1)
+    weekly_cap: int = Field(3, ge=0, le=7)   # 한 주(월~일) 자동 OK 상한 — 주인 목표 주 2~3개 (설정 pick.weekly_cap 보다 크면 작은 쪽)
+    daily_max: int = Field(1, ge=0, le=2)    # 하루 자동 OK(= 만들기 시작) 상한
+    attempts_day: int = Field(3, ge=1, le=6)  # 하루 제작 시도 상한 (실패·더러운 영상이면 다음 후보 — 쇼츠 서버를 두드리지 않게)
+    notify: bool = True                      # 올릴 때마다 주인 알림 (릴스 주소 + '내리기')
+    weekly_summary: bool = True              # 일요일 저녁 한 줄 (올린 것·DM·클릭)
+
+    @field_validator("find_times")
+    @classmethod
+    def _times(cls, v: list[str]) -> list[str]:
+        out: list[str] = []
+        for t in v or []:
+            m = re.fullmatch(r"\s*(\d{1,2}):(\d{2})\s*", str(t))
+            if not m or int(m.group(1)) > 23 or int(m.group(2)) > 59:
+                raise ValueError(f"find_times 는 HH:MM 이어야 합니다: {t!r}")
+            out.append(f"{int(m.group(1)):02d}:{m.group(2)}")
+        return sorted(set(out))[:6]
+
+
 class DealReelConfig(BaseModel):
     """딜 릴스(@oneul_hot_deal · 대시보드 딜 탭) 주인 결정 12/23 스위치. 모두 기본 켬."""
 
     # (2) 미리보기 뒤 발행은 설정이 없다 — 코드 상수 dealreel.PREVIEW_BEFORE_PUBLISH=True 로 잠김 (주인 12/23 · 설정으로 못 끔.
     #     옛 설정 파일에 preview_before_publish 줄이 남아 있어도 읽지 않는다)
+    #     → 주인 12/29: 아래 auto.enabled(완전 자동)가 켜져 있을 때만 주인 누름 없이 검사 뒤 발행 (끄면 다시 미리보기 → 발행)
     # (3) 신고·삭제 처리 때 인스타 API 로 지우기를 한 번 시도 (인스타 로그인 토큰은 지원 안 됨 → 큰 알림 + 바로 가기)
     takedown_api_delete: bool = True
     # (4) 인스타 공개 릴스도 후보로 (로그인·쿠키 없음 · 공식 검색 API 결과의 공개 주소만)
@@ -631,6 +662,8 @@ class DealReelConfig(BaseModel):
     daily_publish_cap: int = Field(2, ge=0, le=2)
     # 상품 고르는 새 기준·주 상한 (주인 12/25 — 기본값은 12/28 벤치마크)
     pick: DealReelPickConfig = Field(default_factory=DealReelPickConfig)
+    # 완전 자동 (주인 12/29 — 찾기·고르기·제작·발행 모두 · 끄기 스위치 있음)
+    auto: DealReelAutoConfig = Field(default_factory=DealReelAutoConfig)
     # 스톡(Pexels·Pixabay)·공식 영상 '완전 자동' 갈래는 설정이 없다 — 코드 상수 dealreel.STOCK_AUTO_ENABLED=False 로 잠김 (주인 12/15·12/23)
 
 

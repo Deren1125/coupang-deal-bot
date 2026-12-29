@@ -108,6 +108,17 @@ def _no_reel_pick_gate(request: pytest.FixtureRequest, monkeypatch: pytest.Monke
     monkeypatch.setattr(reel_pick, "GATE_ENABLED", False)
 
 
+@pytest.fixture(autouse=True)
+def _no_reel_auto(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """딜 릴스 완전 자동(주인 12/29 — 설정 기본 켬)은 옛 흐름 테스트(미리보기 → 주인 발행)에서는 끈다.
+    자동을 보는 테스트는 @pytest.mark.reel_auto 로 켠다 (tests/test_deal_reel_auto_1229.py)."""
+    if request.node.get_closest_marker("reel_auto"):
+        return
+    from dealbot.dashboard import reel_auto
+
+    monkeypatch.setattr(reel_auto, "FORCE_OFF", True)
+
+
 @pytest.fixture
 def settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Settings:
     monkeypatch.setenv("DEALBOT_DATA_DIR", str(tmp_path / "data"))

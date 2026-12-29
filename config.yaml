@@ -478,6 +478,18 @@ threads:
     question: 다음 주 뭐부터 찾아볼까?
     topic_tag: 살림
 
+# 딜 릴스 @oneul_hot_deal (대시보드 딜 탭) — 완전 자동 (주인 12/29 08:2x '나는 풀자동을 원해 발행까지 전부')
+# 끄기: auto.enabled: false 또는 딜 탭 '자동 끄기' 단추 (kv — 배포해도 그대로). 하루 발행 2편·광고 고지·레퍼럴·7항목 검사는 그대로
+deal_reel:
+  auto:
+    enabled: true
+    find_times: ["09:10", "14:10", "20:10"]   # 후보 새로 찾기 (유튜브 검색 1번 = 100 단위)
+    queries_en: 4                             # 영어 검색어 (regionCode US) — 짜증 갈래별로 돌려 씀
+    queries_ko: 2                             # 한국어 검색어 (regionCode KR)
+    youtube_units_day: 3000
+    weekly_cap: 3                             # 주 2~3개 (주인 목표)
+    daily_max: 1                              # 하루 자동 OK 1개
+
 # 인스타그램 자동 게시 (Instagram API with Instagram Login — 프로페셔널 계정, 페이스북 페이지 불필요)
 # Railway Variables: INSTAGRAM_APP_ID, INSTAGRAM_APP_SECRET → /instaauth 로 1회 연결. 사진은 아래 card 로 만든 카드를 올림
 instagram:

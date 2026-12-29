@@ -650,7 +650,8 @@ def approvals_this_week(db: Any, *, now: datetime | None = None, tz_name: str = 
     return [x for x in _load_approvals(db) if x.get("week") == wk]
 
 
-def record_approval(db: Any, cand: dict[str, Any], *, now: datetime | None = None, tz_name: str = "Asia/Seoul") -> None:
+def record_approval(db: Any, cand: dict[str, Any], *, now: datetime | None = None, tz_name: str = "Asia/Seoul",
+                    by: str = "owner") -> None:
     items = _load_approvals(db)
     at = (now or datetime.now(UTC)).isoformat(timespec="seconds")
     items.append({
@@ -658,8 +659,33 @@ def record_approval(db: Any, cand: dict[str, Any], *, now: datetime | None = Non
         "week": week_key(now, tz_name),
         "at": at,
         "title": str((cand.get("deal") or {}).get("title") or cand.get("title") or "")[:60],
+        **({"by": by} if by != "owner" else {}),  # 12/29 완전 자동: 'auto'
     })
     db.kv_set(KV_APPROVALS, json.dumps(items[-APPROVALS_KEEP:], ensure_ascii=False))
+
+
+def drop_approval(db: Any, cand_id: str) -> bool:
+    """자동 OK 한 후보가 만들기·검사에서 떨어지면 그 OK 를 거둔다 (한 주 상한을 쓰지 않게 — 12/29 완전 자동)."""
+    items = _load_approvals(db)
+    keep = [x for x in items if str(x.get("id") or "") != str(cand_id)]
+    if len(keep) == len(items):
+        return False
+    db.kv_set(KV_APPROVALS, json.dumps(keep, ensure_ascii=False))
+    return True
+
+
+def approvals_on_day(db: Any, *, now: datetime | None = None, tz_name: str = "Asia/Seoul") -> list[dict[str, Any]]:
+    """오늘(앱 시간대) OK 한 기록."""
+    tz = ZoneInfo(tz_name)
+    today = (now or datetime.now(UTC)).astimezone(tz).date()
+    out: list[dict[str, Any]] = []
+    for x in _load_approvals(db):
+        try:
+            if datetime.fromisoformat(str(x.get("at") or "").replace("Z", "+00:00")).astimezone(tz).date() == today:
+                out.append(x)
+        except ValueError:
+            continue
+    return out
 
 
 def week_range_text(now: datetime | None = None, tz_name: str = "Asia/Seoul") -> str:

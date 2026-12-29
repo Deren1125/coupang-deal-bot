@@ -2030,6 +2030,7 @@ async def refresh_candidates(
     llm_per_find_cap: int = REEL_KW_LLM_PER_FIND_CAP,
     retry_only: bool = False,
     now: datetime | None = None,
+    queries: list[tuple[str, str]] | None = None,
 ) -> dict[str, Any]:
     """유튜브 공식 API 후보 탐색 → 모음 영상 제외 → 경량 LLM 검색어+종류(검색 예산 남은 영상만 · 최대 6회) →
     쿠팡(kind='reel', 하루8회·1회3회·7일캐시)/DB 매칭(종류·물건이름+haiku검증·도서/가격·딥링크 최대 2회) →
@@ -2045,6 +2046,8 @@ async def refresh_candidates(
         fetch_kw["db"] = bot.db
     if _search_accepts_kw(fetcher, "source_cfg"):
         fetch_kw["source_cfg"] = pick_cfg
+    if queries and _search_accepts_kw(fetcher, "queries"):  # 12/29 완전 자동: 짜증 갈래별 검색어 묶음 (reel_auto.build_queries)
+        fetch_kw["queries"] = list(queries)
     raw_videos = [] if retry_only else await fetcher(**fetch_kw)
 
     existing_all = load_candidates(bot.db)
@@ -2625,7 +2628,7 @@ def evening_reel_summary_line(
     dm_st = ig_dm.daily_dm_stats(db, tz_name=tz_name, now=now)
     if only_if_active and not pub_today and dm_st["dm_sent"] == 0 and dm_st["clicks"] == 0:
         return ""
-    auto_n = sum(1 for r in pub_today if r.get("track") == "auto")
+    auto_n = sum(1 for r in pub_today if r.get("track") in ("auto", "auto_pick"))
     share_n = len(pub_today) - auto_n
     detail = f" (자동 {auto_n} · 공유 {share_n})" if pub_today else ""
     return f"오늘 릴스 {len(pub_today)}편 올림{detail} · DM {dm_st['dm_sent']}건 · 클릭 {dm_st['clicks']}회"
@@ -2686,8 +2689,17 @@ async def tick(bot: Any, *, now: datetime | None = None) -> list[str]:
     now_local = now_utc.astimezone(tz)
     today_str = now_local.strftime("%Y-%m-%d")
 
+    # 0) 완전 자동 (주인 12/29 — 찾기 하루 몇 번 · 자동 OK · 제작 · 발행 · 알림). 켜져 있으면 아래 '하루 1회 찾기'는 그 시각표가 맡는다
+    from dealbot.dashboard import reel_auto as _reel_auto
+
+    auto_on = _reel_auto.is_on(bot)
+    try:
+        ran.extend(await _reel_auto.tick(bot, desk, now=now_utc))
+    except Exception:  # noqa: BLE001 — 자동이 망가져도 아래 대기 재시도는 그대로
+        log.exception("reel_finder: 완전 자동 tick 실패")
+
     # 1) 매일 1회 유튜브 공식 API 후보 발굴 (YOUTUBE_API_KEY 설정 시, 오전 08시 이후)
-    if os.environ.get("YOUTUBE_API_KEY", "").strip() and now_local.hour >= 8:
+    if not auto_on and os.environ.get("YOUTUBE_API_KEY", "").strip() and now_local.hour >= 8:
         if bot.db.kv_get(KV_LAST_FIND_DAY) != today_str:
             res = await desk.find_candidates()
             bot.db.kv_set(KV_LAST_FIND_DAY, today_str)
