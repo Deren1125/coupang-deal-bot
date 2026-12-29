@@ -51,7 +51,7 @@ ALERTS_KEY = "uploads:alerts"  # {"seeded", "seen": {fp: ts}, "pending": {fp: {.
 OWNER_PUSH_TAG = "shorts-owner"
 OWNER_PUSH_URL = "/dashboard/#/sns/shorts"
 OWNER_PENDING_TTL = 24 * 3600  # 24시간 지난 미전송 알림은 버림
-SEEN_MAX = 300
+SEEN_MAX = 600  # 항목 상한(ITEMS_MAX)보다 넉넉히 — 살아 있는 알림 지문이 잘려 다시 울리지 않게
 VID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
 STATUSES = ("대기", "보냄", "공개", "실패", "완료", "보류", "대체됨")
 CLAIMS = ("확인 필요", "없음", "있음")
@@ -60,8 +60,9 @@ DONE_KEY = "uploads_done"
 DONE_MAX = 500
 EVERY = 600  # 10분
 TIMEOUT = 5.0
-MAX_BYTES = 512 * 1024
-ITEMS_MAX = 200
+MAX_BYTES = 4 * 1024 * 1024  # 12/29 — 항목 243개+·설명 5000자(한글은 \uXXXX 로 오면 6바이트) 를 받을 만큼
+ITEMS_MAX = 400  # 12/29 — 넘으면 열린 것·최근 것 먼저 남김 (_keep_rows)
+OPEN_STATUSES = ("", "대기", "실패")
 PAST_DAYS = 7  # 지난 것은 일주일만 보여 줌
 ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
 TODO_IID = "uploads"
@@ -122,14 +123,14 @@ def _tags(v: Any) -> list[str]:
     return out
 
 
-def clean(raw: Any, tz: ZoneInfo) -> list[dict[str, Any]]:
-    """받은 JSON → 고른 항목 목록 (모르는 필드는 버림 · 주소는 https 만 · id 겹치면 먼저 온 것만)."""
+def clean(raw: Any, tz: ZoneInfo, now: float | None = None) -> list[dict[str, Any]]:
+    """받은 JSON → 고른 항목 목록 (모르는 필드는 버림 · 주소는 https 만 · id 겹치면 먼저 온 것만 · ITEMS_MAX 넘으면 _keep_rows)."""
     rows = raw.get("items", raw.get("tasks")) if isinstance(raw, dict) else raw
     if not isinstance(rows, list):
         raise ValueError("no list")
     out: list[dict[str, Any]] = []
     seen: set[str] = set()
-    for r in rows[:ITEMS_MAX]:
+    for r in rows:
         if not isinstance(r, dict):
             continue
         when = _when(r.get("when"), tz)
@@ -174,7 +175,31 @@ def clean(raw: Any, tz: ZoneInfo) -> list[dict[str, Any]]:
             "public_at": _when(r.get("public_at"), tz),
         }
         out.append(row)
-    return out
+    return _keep_rows(out, time.time() if now is None else now)
+
+
+def _is_open(x: dict[str, Any]) -> bool:
+    """할 일로 남은 것 — 대기·빈 상태·실패, 관문 못 넘음, 지울 것·올리기 실패 표시."""
+    return (x.get("status") or "") in OPEN_STATUSES or not x.get("gate", True) or bool(x.get("delete_needed")) or bool(x.get("publish_failed"))
+
+
+def _keep_rows(rows: list[dict[str, Any]], now: float) -> list[dict[str, Any]]:
+    """ITEMS_MAX 를 넘으면 (12/29 — 쇼츠 서버 243개, 새 항목은 파일 끝에 붙음):
+    ① 열린 것 ② 앞으로 올 것·날짜 없는 것 ③ 지난 끝난 것(완료·공개·보냄·대체됨·보류) 순으로 남기고,
+    같은 묶음 안에서는 when 이 늦은 것(날짜 없으면 파일 뒤쪽 = 새 것) 먼저. 남긴 것은 파일 순서 그대로."""
+    if len(rows) <= ITEMS_MAX:
+        return rows
+
+    def rank(ix: int) -> tuple[int, int, float, int]:
+        x = rows[ix]
+        w = x.get("when")
+        tier = 0 if _is_open(x) else (1 if w is None or w >= now else 2)
+        # 열린 것·앞으로 올 것: 날짜 없는 할 일 먼저 · 지난 끝난 것: 날짜 있는 최근 것 먼저
+        undated_first = 0 if (w is None) == (tier < 2) else 1
+        return (tier, undated_first, -(w or 0.0), -ix)
+
+    keep = sorted(sorted(range(len(rows)), key=rank)[:ITEMS_MAX])
+    return [rows[i] for i in keep]
 
 
 def _tz(bot: Any) -> ZoneInfo:
