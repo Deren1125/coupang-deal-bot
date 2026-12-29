@@ -578,6 +578,8 @@ def parse_multipart_share(body_path: Path, content_type: str, out_video_path: Pa
 SHORTS_WAIT_SEC = 180.0
 SHORTS_LIST_WAIT_SEC = 1080.0
 LIST_TIMEOUT_NOTE = "쇼츠 서버가 아직 만드는 중이에요 — 몇 분 뒤 '리스트 릴스 만들기'를 다시 누르면 만들어 둔 것을 그대로 받아요 (영상을 다시 받지 않아요)"
+# 가격 카드 배경 칸 — 모음은 items 마다 (맨 위에는 안 올림)
+_CARD_BG_KEYS = ("card_bg_photo", "card_bg_image_url", "card_bg_blur", "card_bg_dim")
 # 받기 실패가 그 영상 탓이 아닌 경우 (유튜브 하루 상한·막힘·쿠키) — 후보를 실패로 바꾸지 않는다 (다른 3개로 해도 똑같이 안 됨)
 _ACCOUNT_WIDE_FAIL = ("하루 상한", "받기 멈춤", "쿠키 없음", "쿠키 만료", "로그인 필요")
 
@@ -857,6 +859,21 @@ class DealReelDesk:
 
     def _opt(self, name: str, default: Any = True) -> Any:
         return getattr(getattr(self.bot.settings, "deal_reel", None), name, default)
+
+    def _card_bg_fields(self, image_url: Any) -> dict[str, Any]:
+        """가격 카드 배경 상품 사진 칸 (주인 12/23 결정 5 — 흐림 18·어둡게 0.55 기본). 단일·모음 상품 같은 조건:
+        옵션이 켜져 있고 http(s) 이며 영상 주소가 아닐 때만 — 아니면 빈 dict."""
+        img_u = str(image_url or "")
+        img_path = urllib.parse.urlparse(img_u).path.lower()
+        if not (self._opt("card_photo_background") and img_u.startswith(("http://", "https://"))
+                and not img_path.endswith((".mp4", ".mov", ".m4v", ".webm"))):
+            return {}
+        return {
+            "card_bg_photo": True,
+            "card_bg_image_url": img_u,
+            "card_bg_blur": int(self._opt("card_bg_blur", 18)),
+            "card_bg_dim": float(self._opt("card_bg_dim", 0.55)),
+        }
 
     def _kv_reported(self) -> dict[str, Any]:
         try:
@@ -1284,15 +1301,9 @@ class DealReelDesk:
             payload.update(self._format_fields({**deal, **price_basis}, checked_at, comment_keyword=comment_keyword, keyword_hint=keyword_hint))
             payload["reel_format"] = "single"
         # 가격 카드 배경에 상품 사진 (주인 12/23 결정 5) — 그 딜에 이미 저장된 상품 사진만, 흐리게·어둡게 깔아 글자가 읽히게
-        card_bg = False
-        img_u = payload["image_url"]
-        img_path = urllib.parse.urlparse(img_u).path.lower()
-        if self._opt("card_photo_background") and img_u.startswith(("http://", "https://")) and not img_path.endswith((".mp4", ".mov", ".m4v", ".webm")):
-            card_bg = True
-            payload["card_bg_photo"] = True
-            payload["card_bg_image_url"] = img_u
-            payload["card_bg_blur"] = int(self._opt("card_bg_blur", 18))
-            payload["card_bg_dim"] = float(self._opt("card_bg_dim", 0.55))
+        bg_fields = self._card_bg_fields(payload["image_url"])
+        card_bg = bool(bg_fields)
+        payload.update(bg_fields)
 
         shorts_base = _shorts_base_url()
         token = _shorts_api_token()
@@ -1556,6 +1567,8 @@ class DealReelDesk:
                 **self._format_fields({**deal, **basis}, checked_at, keyword_hint=str(c.get("keyword") or "")),
             }
             item.pop("comment_keyword", None)
+            # 12/30 쇼츠 서버 부탁: 모음 상품 카드에도 상품 사진 배경 (단일과 같은 조건·옵션)
+            item.update(self._card_bg_fields(item["image_url"]))
             items_payload.append(item)
             parts.append({
                 "deal": block, "source_credit": credit, "source_channel_id": src["source_channel_id"][:64],
@@ -1574,7 +1587,7 @@ class DealReelDesk:
         })
         if len(dm_probe) > reel_copy.DM_MAX_CHARS:
             return _fail(400, "list_dm_too_long", "링크 3개가 길어서 DM 한 통에 못 담아요 — 다른 상품으로 골라 주세요")
-        payload = {**{k: v for k, v in items_payload[0].items() if k != "video_url"},
+        payload = {**{k: v for k, v in items_payload[0].items() if k != "video_url" and k not in _CARD_BG_KEYS},
                    # 고정 id (후보 3개 id 를 정렬해 만든 값) — 시간 초과 뒤 다시 눌러도 쇼츠 서버의 같은 파일에 걸린다
                    "deal_id": reel_copy.list_deal_id([p["candidate_id"] for p in parts]), "reel_format": "list", "comment_keyword": kw,
                    "price_checked_at": oldest, "list_title": list_title, "items": items_payload, "force": False}
