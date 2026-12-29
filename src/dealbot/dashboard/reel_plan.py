@@ -33,7 +33,7 @@ from typing import Any
 
 from dealbot.dashboard import reel_copy, reel_pick
 
-PLAN_VER = 1
+PLAN_VER = 2  # 2: 12/29 쇼츠 약속 v2 — 쇼츠 서버로는 storyboard ver 2(역할·글·상품·원본 구간)를 보냄 · 모음 원본 비율 50% 아래
 KV_PLANS = "dealreel:plans"
 KV_REQUESTS = "dealreel:plan_requests"
 PLANS_KEEP = 40
@@ -41,10 +41,16 @@ REQUESTS_KEEP = 30
 
 FORMAT_SINGLE = "single"
 FORMAT_PACK = "pack3"
-SINGLE_RANGE = (6.0, 15.0)
+SINGLE_RANGE = (12.0, 15.0)   # 쇼츠 약속 v2 (12/29): 상품 하나 12~15초 · 모음 25~30초 — 실제 컷 길이는 쇼츠 서버가 정함
 PACK_RANGE = (25.0, 30.0)
 TEXT_MAX = 14          # 화면 글 한 줄 (벤치 3-4 '14자 안팎')
 CLIP_MAX_SEC = 4.0     # 원본 한 번에 4초 아래 (12/14 원칙)
+PACK_CLIP_SEC = 2.0    # 모음 원본 한 컷 (상품당 불편+해결 2컷 × 3 = 12초 — 가장 짧은 모음 25초의 절반 아래 · 12/14 원본 50% 원칙)
+PACK_CLIP_SHARE_MAX = 0.5
+SB_VER = 2             # 쇼츠 약속 v2 storyboard
+SB_TEXT_MAX = 16       # 쇼츠 약속 v2: 화면 글 한 줄 16자 안 (넘으면 쇼츠 서버 400)
+SB_ROLES: tuple[str, ...] = ("title", "pain", "use", "result", "angle", "name", "fact", "trust")
+SB_CLIP_ROLES: tuple[str, ...] = ("pain", "use", "result", "angle")
 HASHTAGS_MIN, HASHTAGS_MAX = 5, 8
 AD_LABEL = "광고"
 AUDIO_BGM = "원본 소리 끔 · 차분한 BGM (내레이션 없음)"
@@ -307,17 +313,135 @@ def pack_shots(cands: list[dict[str, Any]], *, variant: int = 0) -> list[dict[st
     for i, c in enumerate(cands[:3], start=1):
         p, name = problem_word(c), thing_name(c)
         f = facts_of(c)
-        shots.append(_shot(t, t + 2.5, f"{i}/3 불편 컷 — {name}", [f"{i}/3", f"{p} 번거로울 때" if p else f"{name} 필요할 때"],
-                           clip=clip_segment(c, "before", 2.5)))
-        t += 2.5
+        # 12/29: 원본 컷은 2초씩 (상품당 2컷) + 우리 이름 카드 — 원본 비율 50% 아래 (12/14 원칙 · 옛 판 18/27초 = 67%)
+        shots.append(_shot(t, t + PACK_CLIP_SEC, f"{i}/3 불편 컷 — {name}", [f"{i}/3", f"{p} 번거로울 때" if p else f"{name} 필요할 때"],
+                           clip=clip_segment(c, "before", PACK_CLIP_SEC)))
+        t += PACK_CLIP_SEC
+        shots.append(_shot(t, t + PACK_CLIP_SEC, f"{i}/3 해결 컷 — {name}", [f"{name} 쓰는 모습"], clip=clip_segment(c, "use", PACK_CLIP_SEC)))
+        t += PACK_CLIP_SEC
         extra = (_fact_lines(f) or ([f"브랜드 {f['brand']}"] if f.get("brand") else []) or (["로켓배송"] if f.get("is_rocket") else []))[:1]
-        shots.append(_shot(t, t + 3.5, f"{i}/3 해결 컷 — {name}", [f"{name} 쓰는 모습", *extra], clip=clip_segment(c, "use", 3.5)))
-        t += 3.5
+        shots.append(_shot(t, t + 2.5, f"{i}/3 이름 카드 (우리 카드 · 원본 영상 없음) — {name}", [name, *extra]))
+        t += 2.5
     info = [fit(f"{i}. {thing_name(c)} {facts_of(c)['price']:,}원") for i, c in enumerate(cands[:3], start=1)]
     shots.append(_shot(t, t + 4.0, "끝 가격·상품 정보 카드", [*info, PRICE_NOTE]))
     t += 4.0
     shots.append(_shot(t, t + 3.0, "끝 CTA", ["번호를 댓글로 → DM", CTA_SUB]))
     return shots
+
+
+# ---------------------------------------------------------------- 쇼츠 약속 v2 장면표 (12/29 — 쇼츠 총괄 6)
+# {"ver":2,"format":"single"|"pack3","shots":[{"role","text","item","clip":{"start","end"}}]}
+#   role: title·pain·use·result·angle·name·fact·trust · 불편(pain) 컷이 맨 앞 · 글 한 줄 16자 안 · '~함' 끝말 없음 · 안 쓰는 말 없음.
+#   끝 CTA 글·컷 길이는 쇼츠 서버가 정함 (보내지 않음). item = 상품 번호(0부터 — 모음은 items 순서와 같음).
+_SB_PAIN = ("{p} 때문에 번거로워요", "{p}, 매번 신경 쓰여요", "{p} 고민이라면")
+_SB_PAIN_NONE = ("{t} 필요할 때", "{t} 찾고 있다면", "{t} 고민이라면")
+
+
+def sb_line(text: Any) -> str:
+    """v2 화면 글 한 줄 — 안 쓰는 말 지우고 16자 안, '~함' 으로 끝나지 않게."""
+    t = fit(text, SB_TEXT_MAX)
+    while t.endswith("함"):
+        t = t[:-1].rstrip(" ,·")
+    return t
+
+
+def _sb_clip(cand: dict[str, Any], kind: str, length: float) -> dict[str, Any] | None:
+    seg = clip_segment(cand, kind, length)
+    if seg.get("start") is None or seg.get("end") is None:
+        return None  # 영상 길이를 모르면 구간을 지어내지 않음 (쇼츠 서버가 고름)
+    return {"start": float(seg["start"]), "end": float(seg["end"])}
+
+
+def _sb_shot(role: str, lines: list[str], item: int, clip: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    text = "\n".join(x for x in (sb_line(v) for v in lines) if x)
+    if not text:
+        return None
+    return {"role": role, "text": text, "item": int(item), "clip": clip}
+
+
+def storyboard_v2(cands: list[dict[str, Any]], fmt: str, *, variant: int = 0) -> dict[str, Any]:
+    """쇼츠 서버로 보낼 v2 장면표. 상품 하나: 불편 → 쓰는 모습 → 결과 → 이름·사실 → 믿음.
+    모음: 상품마다 불편 → 쓰는 모습 → 이름 (원본 컷은 상품당 2개 · 2초 제안 — 모음 원본 50% 아래)."""
+    shots: list[dict[str, Any] | None] = []
+    if fmt == FORMAT_PACK:
+        for i, c in enumerate(cands[:3]):
+            p, t = problem_word(c), thing_name(c)
+            f = facts_of(c)
+            pain = _v(_SB_PAIN, variant).format(p=p) if p else _v(_SB_PAIN_NONE, variant).format(t=t)
+            shots.append(_sb_shot("pain", [pain], i, _sb_clip(c, "before", PACK_CLIP_SEC)))
+            shots.append(_sb_shot("use", [f"{t} 쓰는 모습"], i, _sb_clip(c, "use", PACK_CLIP_SEC)))
+            extra = (_fact_lines(f) or ([f"브랜드 {f['brand']}"] if f.get("brand") else []))[:1]
+            shots.append(_sb_shot("name", [t, *extra], i))
+    else:
+        c = cands[0]
+        p, t = problem_word(c), thing_name(c)
+        f = facts_of(c)
+        pain = _v(_SB_PAIN, variant).format(p=p) if p else _v(_SB_PAIN_NONE, variant).format(t=t)
+        shots.append(_sb_shot("pain", [pain], 0, _sb_clip(c, "before", 2.0)))
+        shots.append(_sb_shot("use", [_v(_USE_TEXT, variant).format(p=p, t=t)], 0, _sb_clip(c, "use", 2.5)))
+        shots.append(_sb_shot("result", [_v(_RESULT_TEXT, variant).format(p=p, t=t) if p else "결과부터 보세요"], 0,
+                              _sb_clip(c, "result", 2.0)))
+        facts = _fact_lines(f)
+        shots.append(_sb_shot("name", [t, *([f"브랜드 {f['brand']}"] if f.get("brand") else [])][:2], 0))
+        if facts:
+            shots.append(_sb_shot("fact", facts[:2], 0))
+        trust = [x for x in _trust_lines(f) if x != PRICE_NOTE]
+        if trust:
+            shots.append(_sb_shot("trust", trust[:2], 0))
+    return {"ver": SB_VER, "format": FORMAT_PACK if fmt == FORMAT_PACK else FORMAT_SINGLE, "shots": [x for x in shots if x]}
+
+
+def storyboard_problems(sb: dict[str, Any]) -> list[str]:
+    """v2 장면표 자체 검사 — 쇼츠 서버가 400 을 주는 것(16자·'~함'·안 쓰는 말)과 모음 원본 50% 를 보내기 전에 여기서 본다."""
+    probs: list[str] = []
+    if not isinstance(sb, dict) or sb.get("ver") != SB_VER:
+        return ["장면표 ver 2 아님"]
+    fmt = sb.get("format")
+    if fmt not in (FORMAT_SINGLE, FORMAT_PACK):
+        probs.append(f"형식 모름({fmt})")
+    shots = sb.get("shots") if isinstance(sb.get("shots"), list) else []
+    if not shots:
+        return probs + ["장면 없음"]
+    if shots[0].get("role") != "pain":
+        probs.append("불편(pain) 컷이 맨 앞이 아님")
+    n_items = 3 if fmt == FORMAT_PACK else 1
+    clip_sum = 0.0
+    for i, s in enumerate(shots):
+        role = s.get("role")
+        if role not in SB_ROLES:
+            probs.append(f"{i + 1}번 장면 역할 모름({role})")
+        item = s.get("item")
+        if not isinstance(item, int) or isinstance(item, bool) or not 0 <= item < n_items:
+            probs.append(f"{i + 1}번 장면 상품 번호 틀림({item})")
+        text = s.get("text")
+        if not isinstance(text, str) or not text.strip():
+            probs.append(f"{i + 1}번 장면 글 없음")
+            text = ""
+        for line in text.split("\n"):
+            if len(line) > SB_TEXT_MAX:
+                probs.append(f"화면 글 {len(line)}자(16자 넘음): {line}")
+            if line.rstrip().endswith("함"):
+                probs.append(f"'~함' 끝말: {line}")
+        if has_banned(text):
+            probs.append(f"안 쓰는 말: {text}")
+        clip = s.get("clip")
+        if clip is not None:
+            try:
+                a, b = float(clip["start"]), float(clip["end"])
+            except (TypeError, KeyError, ValueError):
+                probs.append(f"{i + 1}번 장면 원본 구간 꼴 틀림")
+                continue
+            if not 0 <= a < b:
+                probs.append(f"{i + 1}번 장면 원본 구간 틀림")
+            elif b - a >= CLIP_MAX_SEC:
+                probs.append(f"{i + 1}번 장면 원본 구간 4초 넘음")
+            clip_sum += max(0.0, b - a)
+    if fmt == FORMAT_PACK:
+        if {s.get("item") for s in shots} != {0, 1, 2}:
+            probs.append("모음 장면에 상품 셋이 다 없음")
+        if clip_sum > PACK_RANGE[0] * PACK_CLIP_SHARE_MAX:  # 쇼츠 서버가 가장 짧게(25초) 만들어도 원본 50% 아래
+            probs.append(f"모음 원본 구간 합 {clip_sum:g}초 — 25초의 50% 넘음")
+    return probs
 
 
 # ---------------------------------------------------------------- 캡션·DM·해시태그
@@ -440,7 +564,7 @@ def build_plan(cand: dict[str, Any], approved: list[dict[str, Any]] | None = Non
         "ver": PLAN_VER,
         "candidate_id": str(cand.get("id") or ""),
         "format": fmt,
-        "format_label": "모음 3가지 (25~30초)" if fmt == FORMAT_PACK else "상품 하나 (6~15초)",
+        "format_label": "모음 3가지 (25~30초)" if fmt == FORMAT_PACK else "상품 하나 (12~15초)",
         "format_why": why,
         "members": [str(c.get("id") or "") for c in members],
         "products": [reel_copy.short_title(scrub((c.get("deal") or {}).get("title")), 40) for c in members],
@@ -456,6 +580,7 @@ def build_plan(cand: dict[str, Any], approved: list[dict[str, Any]] | None = Non
         "sources": [" · ".join(x for x in (str(c.get("source_credit") or c.get("channel_title") or ""), reel_pick.channel_text(c)) if x)
                     for c in members],
         "shots": shots,
+        "storyboard_v2": storyboard_v2(members, fmt, variant=variant),
         "caption": caption_for(members, fmt, variant=variant, tz_name=tz_name),
         "dm_text": dm_for(members, fmt),
         "hashtags": hashtags_for(members),
@@ -478,6 +603,8 @@ def plan_problems(plan: dict[str, Any]) -> list[str]:
         c = s.get("clip") or {}
         if c.get("start") is not None and float(c["end"]) - float(c["start"]) >= CLIP_MAX_SEC:
             probs.append(f"원본 구간 {s.get('range')} 4초 넘음")
+    if plan.get("format") == FORMAT_PACK and float(plan.get("clip_ratio") or 0) > PACK_CLIP_SHARE_MAX:
+        probs.append(f"모음 원본 비율 {float(plan.get('clip_ratio') or 0):.0%} — 50% 넘음")
     blob = json.dumps({k: plan.get(k) for k in ("shots", "caption", "dm_text", "hashtags")}, ensure_ascii=False)
     if has_banned(blob):
         probs.append("안 쓰는 말이 들어감")
@@ -594,14 +721,13 @@ def request_production(db: Any, cands: list[dict[str, Any]], cid: str, *, tz_nam
     return plan
 
 
-def payload_of(plan: dict[str, Any]) -> dict[str, Any]:
-    """쇼츠 서버로 보낼 장면표 (작게 — 모르는 칸은 쇼츠 서버가 무시)."""
-    return {
-        "ver": plan.get("ver"), "format": plan.get("format"), "duration_sec": plan.get("duration_sec"),
-        "overlay_top": plan.get("overlay_top"), "audio": plan.get("audio"), "members": plan.get("members"),
-        "shots": [{"t0": s["t0"], "t1": s["t1"], "scene": s["scene"], "clip": s.get("clip"), "text": s["text"]}
-                  for s in plan.get("shots") or []],
-    }
+def payload_of(plan: dict[str, Any]) -> dict[str, Any] | None:
+    """쇼츠 서버로 보낼 장면표 — 쇼츠 약속 v2 꼴 {ver:2, format, shots:[{role, text, item, clip}]} 만.
+    옛 판(ver 1) 장면표라 v2 가 없거나 자체 검사에 걸리면 None (보내지 않음 — 쇼츠 서버가 400 을 주기 전에 여기서 막음)."""
+    sb = plan.get("storyboard_v2") if isinstance(plan, dict) else None
+    if not isinstance(sb, dict) or storyboard_problems(sb):
+        return None
+    return sb
 
 
 def storyboard_for(db: Any, cid: str) -> dict[str, Any] | None:

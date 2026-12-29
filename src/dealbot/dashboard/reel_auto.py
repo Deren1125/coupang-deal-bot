@@ -13,8 +13,12 @@
      쇼츠 서버가 영상 깨끗함 결과를 주면 더러우면 버리고 다음 후보 → 7항목 검사·광고 고지·안 쓰는 말·레퍼럴을 다시 보고 자동 발행.
   ④ 올릴 때마다 주인 알림(릴스 주소 + '내리기' 한 번 — 대시보드 #/deal/takedown/<id> → 기존 신고·삭제 처리) · 일요일 저녁 한 줄.
 
-쇼츠 서버(Shorts-Auto)는 이 저장소에서 못 고친다 — POST /api/deal-reel 이 끝나면(답이 오면) 곧 '만들어짐'이고,
-지금 판은 영상 깨끗함 검사 칸(clean_check)·장면표(storyboard)를 모른다 (모르는 칸 무시). clean_verdict 는 칸이 생기면 바로 쓴다.
+쇼츠 서버(Shorts-Auto)는 이 저장소에서 못 고친다. 쇼츠 약속 v2 (쇼츠 총괄 6 12/29 — SHORTS_CONTRACT 한 곳):
+  보냄: storyboard ver 2(reel_plan.storyboard_v2) · source_rights {kind, note}(reel_pick.source_rights) · async_job:true
+  받음: 202 + job_id → GET /api/deal-reel/jobs/{id} 30초마다(tick 안 · dealreel.poll_jobs) · 40분 넘으면 그만두고 알림 ·
+        422 rejected(clean false) = 그 후보 버림 · clean null = 미리보기만 · caption_must_include 캡션에 그대로 · edit_style story_v1 길이.
+  자동 발행 = status done + auto_publish_ok true + clean true + 원본 권리가 허락·라이선스(official_public·빈 값은 미리보기만) + 기존 검사 모두.
+  칸이 없으면(옛 판) 그대로 '쇼츠 약속 기다림' (미리보기에 둠).
 """
 
 from __future__ import annotations
@@ -77,7 +81,27 @@ SHORTS_CONTRACT: dict[str, Any] = {
     "source_url_field": "source_url",
     "source_permission_field": "source_permission",
     "source_permissions": ("seller_provided", "affiliate_provided", "official_brand_channel", "own", "unknown"),
+    # ---- 쇼츠 약속 v2 (쇼츠 총괄 6 12/29 — Shorts 가지 chief/deal-reel-auto-1229)
+    "storyboard_ver": 2,                         # {"ver":2,"format","shots":[{role,text,item,clip}]} — reel_plan.storyboard_v2
+    "source_rights_field": "source_rights",      # 후보(모음은 items 마다) {kind, note} — reel_pick.source_rights
+    "async_field": "async_job",                  # True → 202 + job_id → GET /api/deal-reel/jobs/{job_id} (queued→rendering→done|failed)
+    "job_id_field": "job_id",
+    "job_status_field": "status",
+    "rejected_field": "rejected",                # clean false → 422 + rejected:true (영상 안 만듦) — 그 후보 버리고 다음 (다시 안 보냄)
+    "verdict_reasons_field": "auto_publish_reasons",
+    "items_clean_field": "items_clean",
+    "caption_must_field": "caption_must_include",  # 캡션에 그대로 넣음 (음악 출처) — 첫 줄 광고 고지는 그대로
+    "music_field": "music",
+    "edit_style_field": "edit_style",
+    "required_fields": ("auto_publish_ok", "clean"),  # 둘 중 하나라도 없으면 옛 판 → '쇼츠 약속 기다림' (미리보기에 둠)
 }
+EDIT_STYLE_STORY = "story_v1"
+# edit_style story_v1 길이 (쇼츠 약속 v2: 상품 하나 12~15초 · 모음 25~30초 — 0.2초 여유)
+STORY_SINGLE_RANGE = (11.8, 15.2)
+STORY_PACK_RANGE = (24.8, 30.2)
+KV_JOBS = "dealreel:shorts_jobs"   # 쇼츠 서버 제작 일 {job_id: {reel_id, cid, started_at, next_poll_at, polls, errors}}
+JOB_POLL_SEC = 30                  # 30초마다 확인 (1분 tick 안에서 — 스레드를 sleep 으로 붙잡지 않음)
+JOB_TIMEOUT_MIN = 40               # 40분 넘게 안 끝나면 그만두고 주인에게 알림
 WAIT_CONTRACT_TEXT = ("쇼츠 서버 약속 칸(auto_publish_ok) 기다림 — 쇼츠 총괄 6 이 붙이면 저절로 올라가요 · 그동안은 미리보기에서 '발행'으로 직접")
 KV_CLEAN_SEEN = "dealreel:shorts_clean_seen"  # 쇼츠 서버가 깨끗함 칸을 준 적이 있으면 그때 (없으면 '모름' → 공식 채널 출처만 자동)
 
@@ -105,21 +129,112 @@ def contract_fields(res: dict[str, Any]) -> dict[str, Any]:
         out[rk] = [str(x)[:80] for x in res[rk][:5]]
     if "clean" in res and res.get("clean") is None:
         out["clean"] = None
+    # v2 칸
+    ak = SHORTS_CONTRACT["verdict_reasons_field"]
+    if isinstance(res.get(ak), list):
+        out[ak] = [str(x)[:80] for x in res[ak][:5]]
+    elif isinstance(res.get(ak), str) and res[ak].strip():
+        out[ak] = [res[ak].strip()[:80]]
+    ik = SHORTS_CONTRACT["items_clean_field"]
+    if isinstance(res.get(ik), list):
+        out[ik] = [x if isinstance(x, bool) else None for x in res[ik][:3]]
+    ck = SHORTS_CONTRACT["caption_must_field"]
+    if isinstance(res.get(ck), str) and res[ck].strip():
+        out[ck] = res[ck].strip()[:300]
+    mk = SHORTS_CONTRACT["music_field"]
+    if isinstance(res.get(mk), (str, dict)) and res.get(mk):
+        out[mk] = res[mk][:160] if isinstance(res[mk], str) else {str(k)[:30]: str(v)[:120] for k, v in list(res[mk].items())[:6]}
+    ek = SHORTS_CONTRACT["edit_style_field"]
+    if isinstance(res.get(ek), str) and res[ek].strip():
+        out[ek] = res[ek].strip()[:40]
     return out
 
 
 def contract_verdict(rec: dict[str, Any]) -> tuple[str, str]:
-    """자동 발행 최종 판정 → ('ok'|'no'|'missing', 까닭). auto_publish_ok 가 정확히 true 일 때만 'ok'."""
+    """자동 발행 최종 판정 → ('ok'|'no'|'preview'|'missing', 까닭).
+    ok = auto_publish_ok 가 정확히 true 이고 clean 도 true · preview = clean null(판정 못 함) → 미리보기만(주인이 발행) ·
+    no = false·null → 자동 릴스는 버리고 다음 후보 · missing = 약속 칸(auto_publish_ok·clean) 없음 → 미리보기에서 기다림."""
     sc = rec.get("shorts_contract") if isinstance(rec.get("shorts_contract"), dict) else {}
     vk = SHORTS_CONTRACT["verdict_field"]
-    if vk not in sc:
+    if any(k not in sc for k in SHORTS_CONTRACT["required_fields"]):
         return "missing", WAIT_CONTRACT_TEXT
     why = next((str(sc[k]) for k in SHORTS_CONTRACT["verdict_reason_fields"] if isinstance(sc.get(k), str) and sc[k]), "")
+    if not why and sc.get(SHORTS_CONTRACT["verdict_reasons_field"]):
+        why = " · ".join(sc[SHORTS_CONTRACT["verdict_reasons_field"]][:3])
     if not why and sc.get(SHORTS_CONTRACT["clean_reasons_field"]):
         why = " · ".join(sc[SHORTS_CONTRACT["clean_reasons_field"]][:3])
+    if sc.get("clean") is False:
+        return "no", "쇼츠 서버 판정 clean=false" + (f" — {why}" if why else "")
+    if sc.get("clean") is None:
+        return "preview", "쇼츠 서버가 영상 깨끗함을 판정 못 함(clean=null) — 미리보기만 (주인이 보고 발행)"
     if sc.get(vk) is True:
         return "ok", why
     return "no", f"쇼츠 서버 판정 auto_publish_ok={'false' if sc.get(vk) is False else 'null'}" + (f" — {why}" if why else "")
+
+
+def source_rights(cand: dict[str, Any] | None) -> dict[str, str]:
+    """후보의 원본 영상 권리 {kind, note} — reel_pick.source_rights (쇼츠 약속 v2 source_rights 칸)."""
+    return reel_pick.source_rights(cand)
+
+
+def rec_rights(rec: dict[str, Any]) -> list[dict[str, str]]:
+    """릴스 기록의 원본 권리 — 모음은 상품마다 (없으면 빈 값 = 자동 발행 안 함)."""
+    if rec.get("reel_format") == "list" and isinstance(rec.get("items"), list) and rec["items"]:
+        return [p.get("source_rights") if isinstance(p.get("source_rights"), dict) else {"kind": "", "note": ""}
+                for p in rec["items"] if isinstance(p, dict)]
+    r = rec.get("source_rights")
+    return [r if isinstance(r, dict) else {"kind": "", "note": ""}]
+
+
+def preview_only_reasons(rec: dict[str, Any]) -> list[str]:
+    """자동 발행은 안 되고 미리보기에만 둘 까닭 (주인이 보고 발행할 수는 있음) — 원본 권리·clean null."""
+    why: list[str] = []
+    for i, r in enumerate(rec_rights(rec)):
+        ok, w = reel_pick.rights_auto_ok(r)
+        if not ok:
+            why.append((f"{i + 1}번 상품 " if rec.get("reel_format") == "list" else "") + w)
+    verdict, vwhy = contract_verdict(rec)
+    if verdict == "preview":
+        why.append(vwhy)
+    return why
+
+
+def caption_must_include(rec: dict[str, Any]) -> str:
+    sc = rec.get("shorts_contract") if isinstance(rec.get("shorts_contract"), dict) else {}
+    v = sc.get(SHORTS_CONTRACT["caption_must_field"])
+    return v.strip() if isinstance(v, str) else ""
+
+
+def with_caption_must(caption: str, rec: dict[str, Any]) -> str:
+    """쇼츠 서버가 준 caption_must_include(음악 출처)를 캡션에 그대로 — 첫 줄(광고 고지)은 그대로 두고 끝에 붙임."""
+    must = caption_must_include(rec)
+    cap = str(caption or "")
+    if not must or must in cap:
+        return cap
+    return cap.rstrip() + "\n" + must
+
+
+def is_story(rec: dict[str, Any]) -> bool:
+    sc = rec.get("shorts_contract") if isinstance(rec.get("shorts_contract"), dict) else {}
+    return sc.get(SHORTS_CONTRACT["edit_style_field"]) == EDIT_STYLE_STORY
+
+
+def duration_range(rec: dict[str, Any]) -> tuple[float, float] | None:
+    """edit_style story_v1 이면 쇼츠 약속 v2 길이 (상품 하나 11.8~15.2초 · 모음 24.8~30.2초), 아니면 None (옛 검사 그대로)."""
+    if not is_story(rec):
+        return None
+    return STORY_PACK_RANGE if rec.get("reel_format") == "list" else STORY_SINGLE_RANGE
+
+
+def toss_link_ok(link_url: Any) -> bool:
+    """토스 링크는 수익이 잡히는 쉐어링크(/_m/)만 — toss.shopping/t/ 는 수익 추적이 없음 (12/29). 토스가 아니면 True."""
+    import urllib.parse
+
+    u = urllib.parse.urlparse(str(link_url or ""))
+    host = (u.hostname or "").lower()
+    if not any(host == d or host.endswith("." + d) for d in ("toss.im", "toss.shopping")):
+        return True
+    return (u.path or "").startswith("/_m/")
 
 
 def source_permission(cand: dict[str, Any] | None, *, channel_title: str = "", product_title: str = "") -> str:
@@ -398,6 +513,9 @@ def auto_check(cand: dict[str, Any], *, reported_hit_fn: Any = None, published_f
                                            topic_kind=str(deal.get("topic_kind") or "hotdeal"))
     if not ok_ref:
         why.append("주인 레퍼럴 링크 확인 실패")
+    if not toss_link_ok(deal.get("link_url")):  # 토스는 /_m/ 수익 링크가 확인될 때까지 자동에서 뺌 (12/29)
+        why.append("토스 링크가 /_m/ 쉐어링크 아님")
+    rights_ok = reel_pick.rights_auto_ok(source_rights(cand))[0]
     checks = pk.get("checks") or {}
     if (checks.get("source") or {}).get("ok") is not True:
         why.append("출처 채널이 공식·신뢰 ✓ 아님")
@@ -416,7 +534,8 @@ def auto_check(cand: dict[str, Any], *, reported_hit_fn: Any = None, published_f
     mm = reel_pick.types_mismatch(cand.get("title"), deal.get("title"), cand.get("description"), cand.get("keyword"))
     if mm:
         why.append(f"영상·상품 물건 다름({mm[0]} ↔ {mm[1]})")
-    if require_official and not is_official(cand):  # 쇼츠 서버 깨끗함 칸 모름 → 공식 채널 출처만 (주인 12/29 08:3x)
+    if require_official and not is_official(cand) and not rights_ok:
+        # 원본 권리(허락·라이선스)가 있거나 공식 채널 출처만 (주인 12/29 08:3x) — 공식 채널 공개 영상은 미리보기까지만 (쇼츠 약속 v2)
         why.append("깨끗함 검사 모름 — 공식 채널 출처만 자동")
     vid = str(cand.get("video_id") or "")
     if published_fps and vid and f"vid:{vid}" in published_fps:
@@ -426,10 +545,11 @@ def auto_check(cand: dict[str, Any], *, reported_hit_fn: Any = None, published_f
     return why
 
 
-def rank_key(cand: dict[str, Any]) -> tuple[int, float, str]:
+def rank_key(cand: dict[str, Any]) -> tuple[int, int, float, str]:
+    """허락·라이선스 있는 영상 먼저 (쇼츠 약속 v2 — 그래야 자동 발행까지 감) → ✓ 많은 것 → 점수."""
     pk = cand.get("pick") or {}
     ok_n = sum(1 for v in (pk.get("checks") or {}).values() if isinstance(v, dict) and v.get("ok") is True)
-    return (-ok_n, -float(pk.get("score") or 0), str(cand.get("id") or ""))
+    return (reel_pick.rights_tier(cand), -ok_n, -float(pk.get("score") or 0), str(cand.get("id") or ""))
 
 
 def choose(cands: list[dict[str, Any]], **kw: Any) -> tuple[dict[str, Any] | None, dict[str, int]]:
@@ -506,8 +626,9 @@ def publish_gate(rec: dict[str, Any], caption: str) -> list[str]:
     verdict = clean_verdict(rec)
     if verdict is False:
         probs.append("영상 깨끗함 불합격(쇼츠 서버) — " + clean_reason(rec))
-    elif verdict is None and rec.get("track") == AUTO_TRACK and not rec.get("source_official"):
-        probs.append("영상 깨끗함 모름(쇼츠 서버 칸 없음) + 공식 채널 출처 아님")
+    must = caption_must_include(rec)
+    if must and must not in str(caption or ""):
+        probs.append("캡션에 쇼츠 서버 필수 글(음악 출처) 없음")
     return probs
 
 
@@ -608,11 +729,30 @@ async def run_find(bot: Any, desk: Any, now: datetime, slot_idx: int, slot: str)
     return {**res, "queries": queries, "yt_units": used + units}
 
 
+def pending_jobs(db: Any) -> dict[str, dict[str, Any]]:
+    d = _kv_json(db, KV_JOBS, {})
+    return {str(k): v for k, v in d.items() if isinstance(v, dict)}
+
+
+def save_jobs(db: Any, jobs: dict[str, dict[str, Any]]) -> None:
+    _kv_put(db, KV_JOBS, jobs)
+
+
+def due_jobs(db: Any, now: datetime) -> list[str]:
+    at = now.isoformat(timespec="seconds")
+    return [jid for jid, j in pending_jobs(db).items() if str(j.get("next_poll_at") or "") <= at]
+
+
 async def tick(bot: Any, desk: Any, *, now: datetime | None = None) -> list[str]:
-    if not is_on(bot) or desk is None:
-        return []
     ran: list[str] = []
     now = now or datetime.now(UTC)
+    db = _db(bot)
+    # 쇼츠 서버 제작 일 확인 (30초 간격 · 뒤에서 — 자동을 꺼도 이미 맡긴 일은 끝까지 받아서 미리보기에 둠)
+    if desk is not None and db is not None and hasattr(desk, "start_job_poll") and due_jobs(db, now):
+        if desk.start_job_poll(now=now):
+            ran.append("reel_auto_jobs")
+    if not is_on(bot) or desk is None:
+        return ran
     try:
         if maybe_weekly_summary(bot, now):
             ran.append("reel_auto_week")

@@ -393,9 +393,10 @@ def check_owner_referral(
 
     if any(_host_matches(host, d) for d in TOSS_REF_HOSTS):
         path = parsed.path or ""
-        if (host == "toss.im" and path.startswith("/_m/")) or (host == "toss.shopping" and (path.startswith("/t/") or "share" in parsed.query.lower())):
+        # 12/29: 수익이 잡히는 건 쉐어링크 /_m/ (toss.im·toss.shopping 둘 다) — toss.shopping/t/ 는 그냥 상품 주소라 수익 추적이 없어 막음
+        if path.startswith("/_m/") and len(path) > len("/_m/"):
             return True, "toss"
-        return False, "토스 쉐어링크(toss.im/_m/ 또는 toss.shopping/t/)가 아니라서 막았어요"
+        return False, "토스 쉐어링크(toss.im/_m/ 또는 toss.shopping/_m/)가 아니라서 막았어요 — /t/ 상품 주소는 수익이 안 잡혀요"
 
     if any(_host_matches(host, d) for d in LINKPRICE_REF_HOSTS):
         aid = (linkprice_aid if linkprice_aid is not None else os.environ.get("LINKPRICE_AFFILIATE_ID") or "").strip()

@@ -53,7 +53,7 @@
   - 쇼츠 서버가 옛 판이면(답에 reel_format 없음) 옛 틀·'링크' 그대로 적는다. list 는 새 판에서만.
   POST /dashboard/api/dealreel/list_make        — 리스트 릴스(3개) 만들기 시작 (뒤에서 돎 → 미리보기 · state 의 list_job 으로 진행 표시)
 
-주인 12/28 (벤치마크 ig_shopping_reels_bench_1228 — reel_plan.py): OK 한 후보마다 만들기 전 '시험안 장면표'(상품 하나 6~15초 ·
+주인 12/28 (벤치마크 ig_shopping_reels_bench_1228 — reel_plan.py): OK 한 후보마다 만들기 전 '시험안 장면표'(상품 하나 12~15초 ·
   모음 3가지 25~30초 — OK 한 셋 모두 깨끗한 영상일 때만)를 후보 표 그 줄 밑에 보여 준다.
   POST /dashboard/api/dealreel/plan_request     — '이대로 제작 부탁' (kv dealreel:plan_requests + 보드 한 줄 · 받기 때 storyboard 칸으로 감)
   POST /dashboard/api/dealreel/plan_rewrite     — '다시 쓰기' (다음 변형 · format=single 이면 한 상품 틀)
@@ -464,7 +464,13 @@ def build_reel_caption(
     """@oneul_hot_deal 릴스 본문(캡션) — 첫 줄 광고 고지 + 가격·핵심 + 댓글→DM CTA + 영상 출처.
     12/24 형식 릴스(reel.reel_format = single·list)는 reel_copy.build_caption 틀(댓글 낱말·확인 시각·해시태그 5개까지)."""
     if reel and reel.get("reel_format") in reel_copy.REEL_FORMATS:
-        return reel_copy.build_caption({**reel, "deal": reel.get("deal") or deal, "source_credit": reel.get("source_credit") or source_credit})
+        cap = reel_copy.build_caption({**reel, "deal": reel.get("deal") or deal, "source_credit": reel.get("source_credit") or source_credit})
+        return reel_auto.with_caption_must(cap, reel)  # 쇼츠 약속 v2 caption_must_include (음악 출처) 그대로
+    cap = _build_plain_caption(deal, source_credit=source_credit, highlights=highlights)
+    return reel_auto.with_caption_must(cap, reel) if reel else cap
+
+
+def _build_plain_caption(deal: dict[str, Any], *, source_credit: str = "", highlights: list[str] | None = None) -> str:
     disc = str(deal.get("disclosure") or "").strip()
     if not disc:
         disc = _disclosure_for_mall(str(deal.get("shop") or ""), str(deal.get("mall") or "핫딜"))
@@ -576,6 +582,9 @@ LIST_TIMEOUT_NOTE = "쇼츠 서버가 아직 만드는 중이에요 — 몇 분 
 _ACCOUNT_WIDE_FAIL = ("하루 상한", "받기 멈춤", "쿠키 없음", "쿠키 만료", "로그인 필요")
 
 
+SHORTS_JOB_POLL_TIMEOUT_SEC = 15  # 일 확인 GET 한 번 (제작은 쇼츠 서버가 뒤에서 — 여기서 기다리지 않음)
+
+
 class ShortsTimeout(RuntimeError):
     """쇼츠 서버 답을 기다리다 시간이 넘음 (쇼츠 서버는 계속 만들고 있을 수 있다)."""
 
@@ -622,6 +631,9 @@ def _default_call_shorts_api(
         # error(안내문)를 살려서 그 후보만 실패로 표시하게 (12/24 검수: 예외로 던지면 make_list 가 failed_item 을 못 봄)
         if exc.code == 422 and isinstance(err_obj, dict) and (err_obj.get("download_failed") or "failed_item" in err_obj):
             return {**err_obj, "ok": False, "http_status": 422}
+        # 쇼츠 약속 v2: 영상이 깨끗하지 않으면(clean false) 422 + rejected:true — 영상은 안 만듦. 본문(까닭)을 그대로 돌려줌
+        if exc.code == 422 and isinstance(err_obj, dict) and err_obj.get("rejected") is True:
+            return {**err_obj, "ok": False, "rejected": True, "http_status": 422}
         if isinstance(err_obj, dict):
             msg = str(err_obj.get("detail") or err_obj.get("error") or raw_err)[:300]
         else:
@@ -635,6 +647,31 @@ def _default_call_shorts_api(
         raise RuntimeError(f"쇼츠 서버 연결 실패: {type(exc).__name__}") from exc
     except Exception as exc:  # noqa: BLE001
         raise RuntimeError(f"쇼츠 서버 연결 실패: {type(exc).__name__}") from exc
+
+
+def _default_poll_shorts_job(shorts_base: str, token: str, job_id: str) -> dict[str, Any]:
+    """쇼츠 약속 v2: GET /api/deal-reel/jobs/{job_id} — {status: queued|rendering|done|failed, ...} (동기 · 짧게 — to_thread 에서)."""
+    if not shorts_base or not token:
+        raise RuntimeError("쇼츠 서버 주소·토큰이 설정되지 않았어요")
+    if not re.fullmatch(r"[A-Za-z0-9_.:-]{1,80}", str(job_id or "")):
+        return {"status": "failed", "error": "job_id 꼴이 이상해요"}
+    url = shorts_base.rstrip("/") + "/api/deal-reel/jobs/" + urllib.parse.quote(str(job_id), safe="")
+    req = urllib.request.Request(url, headers={"X-Deal-Reel-Token": token, "Accept": "application/json"}, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=SHORTS_JOB_POLL_TIMEOUT_SEC) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+            return json.loads(raw) if raw else {}
+    except urllib.error.HTTPError as exc:
+        raw_err = exc.read(64 * 1024).decode("utf-8", errors="replace")
+        try:
+            err_obj = json.loads(raw_err)
+        except ValueError:
+            err_obj = None
+        if isinstance(err_obj, dict) and (exc.code in (404, 410, 422) or err_obj.get("status")):
+            return {"status": err_obj.get("status") or "failed", **err_obj, "http_status": exc.code}
+        raise RuntimeError(f"쇼츠 서버 일 확인 오류({exc.code})") from exc
+    except Exception as exc:  # noqa: BLE001
+        raise RuntimeError(f"쇼츠 서버 일 확인 실패: {type(exc).__name__}") from exc
 
 
 def list_selectable_deals(bot: Any, *, limit: int = 30, only_referral: bool = False) -> list[dict[str, Any]]:
@@ -790,6 +827,7 @@ class DealReelDesk:
         ig_delete_fn: Callable[[str], Any] | None = None,
         ig_search_fn: Callable[..., Any] | None = None,
         media_fetch_fn: Callable[[str], Any] | None = None,
+        shorts_job_fn: Callable[[str, str, str], dict[str, Any]] | None = None,
     ) -> None:
         self.api = api
         self.bot = api.bot
@@ -814,6 +852,8 @@ class DealReelDesk:
         self._auto_task: asyncio.Task[Any] | None = None  # 12/29 완전 자동 한 바퀴 (뒤에서 한 번에 하나)
         self._auto_job: dict[str, Any] = {}
         self._auto_last: datetime | None = None
+        self.shorts_job_fn = shorts_job_fn or _default_poll_shorts_job  # 쇼츠 약속 v2 제작 일 확인 (시험은 가짜)
+        self._job_task: asyncio.Task[Any] | None = None
 
     def _opt(self, name: str, default: Any = True) -> Any:
         return getattr(getattr(self.bot.settings, "deal_reel", None), name, default)
@@ -1148,8 +1188,12 @@ class DealReelDesk:
         keyword_hint: str = "",
         checked_hint: str = "",
         source_permission: str = "",
+        source_rights: dict[str, Any] | None = None,
+        async_job: bool = False,
     ) -> tuple[dict[str, Any] | None, tuple[int, str, str] | None]:
-        """쇼츠 서버 POST /api/deal-reel 호출 후 record 생성. 실패 시 (None, (status, code, msg))."""
+        """쇼츠 서버 POST /api/deal-reel 호출 후 record 생성. 실패 시 (None, (status, code, msg)).
+        async_job=True(쇼츠 약속 v2): 쇼츠 서버가 202 + job_id 를 주면 record 는 status 'rendering' + job_id 로 두고 돌아옴
+        (다 만들어졌는지는 poll_jobs 가 1분 tick 에서 30초 간격으로 확인 — 스레드를 기다리게 하지 않음)."""
         source_url = str(source_url or video_url or "").strip()
         # 1) 사진 릴스 금지 (영상만 허용)
         has_video = bool((video_file is not None and video_file.is_file()) or video_url)
@@ -1223,11 +1267,17 @@ class DealReelDesk:
             reel_auto.source_permission(None, channel_title=credit, product_title=str(deal.get("title") or "")))
         payload[reel_auto.SHORTS_CONTRACT["source_url_field"]] = source_url[:300]
         payload[reel_auto.SHORTS_CONTRACT["source_permission_field"]] = perm
-        # 12/28 시험안 장면표 — 주인이 '이대로 제작 부탁' 한 후보만 같이 보냄 (쇼츠 서버는 모르는 칸을 무시)
+        # 쇼츠 약속 v2: 원본 권리 {kind, note} — 모르면 공식 채널 = official_public · 그 밖 빈 값 (둘 다 자동 발행 안 함)
+        if not isinstance(source_rights, dict) or source_rights.get("kind") not in reel_pick.RIGHTS_KINDS:
+            source_rights = reel_auto.source_rights({"channel_title": credit, "deal": {"title": str(deal.get("title") or "")}})
+        rights = {"kind": str(source_rights.get("kind") or ""), "note": str(source_rights.get("note") or "")[:200]}
+        payload[reel_auto.SHORTS_CONTRACT["source_rights_field"]] = rights
+        # 12/28 시험안 장면표 — 주인이 '이대로 제작 부탁' 한 후보만 같이 보냄. 12/29 쇼츠 약속 v2 꼴(ver 2)만 — 자체 검사에 걸리면 안 보냄
         storyboard = reel_plan.storyboard_for(self.bot.db, candidate_id)
         if storyboard:
-            # 12/29: 장면표는 '참고' — 쇼츠 총괄 6 이 컷 길이·음악·글 모양을 바꿔도 됨 (칸 이름은 reel_auto.SHORTS_CONTRACT 한 곳)
-            payload[reel_auto.SHORTS_CONTRACT["storyboard_field"]] = {**storyboard, reel_auto.SHORTS_CONTRACT["storyboard_guide_flag"]: True}
+            payload[reel_auto.SHORTS_CONTRACT["storyboard_field"]] = storyboard
+        if async_job:
+            payload[reel_auto.SHORTS_CONTRACT["async_field"]] = True
         # 12/24 형식(single): 가격 확인 시각을 알 때만 — 모르면 옛 틀 그대로 (확인 시각을 지어내지 않음)
         checked_at = self._price_checked_at(deal, checked_hint)
         if checked_at:
@@ -1270,7 +1320,17 @@ class DealReelDesk:
                 self._mark_candidate_status(candidate_id, "failed", err_txt[:90] + IG_ANY_FAIL_TAIL, manual_upload_needed=True)
             return None, (502, "shorts_failed", err_txt)
 
-        if not isinstance(res, dict) or not res.get("ok"):
+        job_id = str(res.get(reel_auto.SHORTS_CONTRACT["job_id_field"]) or "").strip() if isinstance(res, dict) else ""
+        is_job = bool(async_job and job_id and res.get("ok") is not False and not res.get("rejected")
+                      and not str(res.get("mp4_url") or "").strip())
+        if isinstance(res, dict) and res.get("rejected") is True:
+            # 쇼츠 약속 v2: clean false → 422 + rejected — 영상 안 만듦. 그 후보는 버림(다시 보내지 않음)
+            if ig_src:
+                self._note_ig_failed(video_url, stop_day=False)
+                self._ig_fetch_end(video_url)
+            why = " · ".join(str(x) for x in (res.get("clean_reasons") or [])[:3] if x) or str(res.get("error") or res.get("reason") or "")
+            return None, (422, "shorts_rejected", ("쇼츠 서버가 영상을 거절함(깨끗하지 않음)" + (f": {why}" if why else ""))[:240])
+        if not is_job and (not isinstance(res, dict) or not res.get("ok")):
             res_code = str((res or {}).get("code") or "")
             msg = str((res or {}).get("error") or (res or {}).get("detail") or "딜 릴스 만들기에 실패했어요")
             if ig_src:
@@ -1286,26 +1346,18 @@ class DealReelDesk:
 
         if ig_src:
             self._ig_fetch_end(video_url)
-        mp4_url = str(res.get("mp4_url") or "").strip()
-        if mp4_url.startswith("/") and shorts_base:
-            mp4_url = shorts_base.rstrip("/") + mp4_url
-
         reel_id = f"rl_{secrets.token_hex(6)}"
         now_iso = datetime.now(UTC).isoformat(timespec="seconds")
-        qc_obj = res.get("qc") if isinstance(res.get("qc"), dict) else {}
-        probe = qc_obj.get("probe") if isinstance(qc_obj.get("probe"), dict) else {}
-        # 쇼츠 서버가 실제로 그린 형식·댓글 낱말만 적는다 (옛 판 서버는 reel_format 을 안 돌려줌 → 옛 틀 · '링크')
-        fmt = "single" if (checked_at and str(res.get("reel_format") or "") == "single") else ""
         record = {
             "id": reel_id,
             "status": "made",
-            "reel_format": fmt,
-            "comment_keyword": (reel_copy.valid_keyword(res.get("comment_keyword")) or reel_copy.DEFAULT_KEYWORD) if fmt else reel_copy.DEFAULT_KEYWORD,
-            "price_checked_at": checked_at if fmt else "",
+            "reel_format": "",
+            "comment_keyword": reel_copy.DEFAULT_KEYWORD,
+            "price_checked_at": "",
             "track": track,
             "candidate_id": candidate_id,
             "source_video_id": source_video_id,
-            "fingerprint": fp or reel_finder.video_fingerprint(mp4_url=mp4_url),
+            "fingerprint": fp or "",
             "deal": {
                 "deal_id": payload["deal_id"],
                 "product_id": payload["product_id"],
@@ -1325,26 +1377,26 @@ class DealReelDesk:
                 "link_id": payload["link_id"],
                 "link_url": str(deal.get("link_url") or ""),
                 "referral_provider": ref_msg,
-                "price_checked_at": checked_at if fmt else "",
+                "price_checked_at": "",
             },
             "source_credit": credit,
             "source_channel_id": str(source_channel_id or "")[:64],
             "source_url": source_url[:300],
             "source_platform": "instagram" if is_instagram_url(source_url) else ("youtube" if _norm_source_url(source_url).startswith("youtube:") else ""),
+            "source_rights": rights,  # 쇼츠 약속 v2 — 자동 발행은 허락·라이선스 종류만 (reel_pick.rights_auto_ok)
             "card_bg_requested": card_bg,  # 상품 사진 배경을 부탁했는지
-            "card_bg_applied": res.get("card_bg_photo") if isinstance(res.get("card_bg_photo"), bool) else None,  # 쇼츠 서버가 실제로 깔았는지 (모르면 None)
+            "card_bg_applied": None,
             "video_mode": "upload" if video_file is not None else "url",
             "highlights": hl,
-            "mp4_url": mp4_url,
-            "duration_sec": float(res.get("duration_sec") or probe.get("duration_sec") or 10.5),
-            "width": int(probe.get("width") or res.get("width") or 1080),
-            "height": int(probe.get("height") or res.get("height") or 1920),
-            "rendered_price": str(res.get("rendered_price") or f"{payload['price']:,}원"),
-            "qc": qc_obj,
-            "qc_ok": bool(qc_obj.get("ok", True)),
-            # 12/29 완전 자동: 쇼츠 서버가 영상 깨끗함 검사 결과를 주면 그대로 적는다 (지금 판은 안 줌 — reel_auto.clean_verdict)
-            "clean_check": res.get("clean_check") if isinstance(res.get("clean_check"), (dict, bool)) else None,
-            "shorts_contract": reel_auto.contract_fields(res),  # 약속 칸(clean·reason·render_ready·storyboard_used — 있을 때만)
+            "mp4_url": "",
+            "duration_sec": 0.0,
+            "width": 0,
+            "height": 0,
+            "rendered_price": f"{payload['price']:,}원",
+            "qc": {},
+            "qc_ok": True,
+            "clean_check": None,
+            "shorts_contract": {},
             "storyboard_sent": bool(storyboard),
             "media_id": "",
             "dm_enabled": False,
@@ -1352,11 +1404,52 @@ class DealReelDesk:
             "published_at": "",
             "status_at": now_iso,
             "report_reason": "",
+            "_checked_at": checked_at,
         }
+        if is_job:
+            # 쇼츠 서버가 뒤에서 만듦 (202 + job_id) — 다 만들어지면 poll_jobs 가 같은 칸을 채움
+            record.update({"status": "rendering", "job_id": job_id[:80], "job_status": str(res.get("status") or "queued")[:20],
+                           "job_started_at": now_iso})
+        else:
+            self._apply_render_result(record, res, shorts_base=shorts_base)
         doc.setdefault("reels", []).insert(0, record)
         doc["reels"] = doc["reels"][:120]
         self._save(doc)
         return record, None
+
+    @staticmethod
+    def _apply_render_result(record: dict[str, Any], res: dict[str, Any], *, shorts_base: str) -> dict[str, Any]:
+        """쇼츠 서버가 다 만든 결과(바로 온 답 또는 일 확인 done 답)를 릴스 기록에 채운다 — 한 상품 릴스."""
+        mp4_url = str(res.get("mp4_url") or "").strip()
+        if mp4_url.startswith("/") and shorts_base:
+            mp4_url = shorts_base.rstrip("/") + mp4_url
+        qc_obj = res.get("qc") if isinstance(res.get("qc"), dict) else {}
+        probe = qc_obj.get("probe") if isinstance(qc_obj.get("probe"), dict) else {}
+        checked_at = str(record.pop("_checked_at", "") or "")
+        # 쇼츠 서버가 실제로 그린 형식·댓글 낱말만 적는다 (옛 판 서버는 reel_format 을 안 돌려줌 → 옛 틀 · '링크')
+        fmt = "single" if (checked_at and str(res.get("reel_format") or "") == "single") else ""
+        record.update({
+            "status": "made",
+            "reel_format": fmt,
+            "comment_keyword": (reel_copy.valid_keyword(res.get("comment_keyword")) or reel_copy.DEFAULT_KEYWORD) if fmt else reel_copy.DEFAULT_KEYWORD,
+            "price_checked_at": checked_at if fmt else "",
+            "fingerprint": str(record.get("fingerprint") or "") or reel_finder.video_fingerprint(mp4_url=mp4_url),
+            "card_bg_applied": res.get("card_bg_photo") if isinstance(res.get("card_bg_photo"), bool) else None,  # 쇼츠 서버가 실제로 깔았는지
+            "mp4_url": mp4_url,
+            "duration_sec": float(res.get("duration_sec") or probe.get("duration_sec") or 10.5),
+            "width": int(probe.get("width") or res.get("width") or 1080),
+            "height": int(probe.get("height") or res.get("height") or 1920),
+            "rendered_price": str(res.get("rendered_price") or record.get("rendered_price") or ""),
+            "qc": qc_obj,
+            "qc_ok": bool(qc_obj.get("ok", True)),
+            # 12/29 완전 자동: 쇼츠 서버가 영상 깨끗함 검사 결과를 주면 그대로 적는다 (reel_auto.clean_verdict)
+            "clean_check": res.get("clean_check") if isinstance(res.get("clean_check"), (dict, bool)) else None,
+            "shorts_contract": reel_auto.contract_fields(res),  # 약속 칸(clean·auto_publish_ok·caption_must_include·edit_style … 있을 때만)
+        })
+        record.setdefault("deal", {})["price_checked_at"] = checked_at if fmt else ""
+        for k in ("job_status",):
+            record.pop(k, None)
+        return record
 
     def _format_fields(
         self, deal: dict[str, Any], checked_at: str, *, comment_keyword: str = "", keyword_hint: str = "",
@@ -1458,6 +1551,8 @@ class DealReelDesk:
                 "price_history_count": block["price_history_count"], "image_url": str(deal.get("image_url") or ""),
                 "mall": block["mall"], "shop": block["shop"], "disclosure": block["disclosure"], "link_id": block["link_id"],
                 "source_credit": credit, "video_url": video_url,
+                # 쇼츠 약속 v2: 상품마다 원본 권리 {kind, note}
+                reel_auto.SHORTS_CONTRACT["source_rights_field"]: reel_auto.source_rights(c),
                 **self._format_fields({**deal, **basis}, checked_at, keyword_hint=str(c.get("keyword") or "")),
             }
             item.pop("comment_keyword", None)
@@ -1465,6 +1560,7 @@ class DealReelDesk:
             parts.append({
                 "deal": block, "source_credit": credit, "source_channel_id": src["source_channel_id"][:64],
                 "source_url": src["source_url"][:300], "source_video_id": vid, "candidate_id": cid,
+                "source_rights": item[reel_auto.SHORTS_CONTRACT["source_rights_field"]],
             })
 
         kw = reel_copy.valid_keyword(keyword) or "모음"
@@ -1482,12 +1578,23 @@ class DealReelDesk:
                    # 고정 id (후보 3개 id 를 정렬해 만든 값) — 시간 초과 뒤 다시 눌러도 쇼츠 서버의 같은 파일에 걸린다
                    "deal_id": reel_copy.list_deal_id([p["candidate_id"] for p in parts]), "reel_format": "list", "comment_keyword": kw,
                    "price_checked_at": oldest, "list_title": list_title, "items": items_payload, "force": False}
+        payload.pop(reel_auto.SHORTS_CONTRACT["source_rights_field"], None)  # 모음은 items 마다
+        # 쇼츠 약속 v2: 모음도 장면표(pack3)를 reel_format list + items 와 같이 보냄 (12/29 — 전에는 안 보냄)
+        sb = reel_plan.storyboard_v2(cands, reel_plan.FORMAT_PACK)
+        sb_probs = reel_plan.storyboard_problems(sb)
+        if sb_probs:
+            log.warning("dealreel: 모음 장면표 자체 검사 걸림 — 장면표 없이 보냄: %s", " · ".join(sb_probs[:3]))
+        else:
+            payload[reel_auto.SHORTS_CONTRACT["storyboard_field"]] = sb
         try:
             res = await asyncio.to_thread(self.shorts_call_fn, _shorts_base_url(), _shorts_api_token(), payload, None)
         except ShortsTimeout:
             return _fail(504, "shorts_timeout", LIST_TIMEOUT_NOTE)
         except Exception as exc:  # noqa: BLE001
             return _fail(502, "shorts_failed", str(exc)[:240])
+        if isinstance(res, dict) and res.get("rejected") is True:
+            why = " · ".join(str(x) for x in (res.get("clean_reasons") or [])[:3] if x) or str(res.get("error") or "")
+            return _fail(422, "shorts_rejected", ("쇼츠 서버가 영상을 거절했어요(깨끗하지 않음)" + (f": {why}" if why else ""))[:200])
         if not isinstance(res, dict) or not res.get("ok"):
             res = res if isinstance(res, dict) else {}
             # 주인에게는 안내문(error)을 보여 준다 — detail('yt-dlp exit 1' 같은 날것)은 화면에 싣지 않음
@@ -1542,6 +1649,8 @@ class DealReelDesk:
             "qc_ok": bool(qc_obj.get("ok", True)),
             # 12/29 완전 자동: 쇼츠 서버가 영상 깨끗함 검사 결과를 주면 그대로 적는다 (지금 판은 안 줌 — reel_auto.clean_verdict)
             "clean_check": res.get("clean_check") if isinstance(res.get("clean_check"), (dict, bool)) else None,
+            "shorts_contract": reel_auto.contract_fields(res),  # 쇼츠 약속 v2 칸 (모음도 — edit_style·caption_must_include)
+            "storyboard_sent": "storyboard" in payload,
             "media_id": "",
             "dm_enabled": False,
             "created_at": now_iso,
@@ -1716,6 +1825,9 @@ class DealReelDesk:
         problems = list(problems)
         if "최저가" in str(caption or ""):
             problems.append("캡션에 '최저가' 말이 들어 있음")
+        must = reel_auto.caption_must_include(target)
+        if must and must not in str(caption or ""):
+            problems.append("캡션에 쇼츠 서버 필수 글(음악 출처) 누락")
         fmt = str(target.get("reel_format") or "")
         if fmt in reel_copy.REEL_FORMATS:
             kw = reel_copy.valid_keyword(target.get("comment_keyword")) or reel_copy.DEFAULT_KEYWORD
@@ -1753,9 +1865,10 @@ class DealReelDesk:
 
     def _qc_base(self, target: dict[str, Any], caption: str, doc: dict[str, Any]) -> tuple[bool, list[str]]:
         fmt = str(target.get("reel_format") or "")
+        lo_hi = reel_auto.duration_range(target)  # edit_style story_v1 (쇼츠 약속 v2): 상품 하나 11.8~15.2초 · 모음 24.8~30.2초
         return reel_finder.pre_publish_qc(
-            max_duration_sec={"single": 25.5, "list": 60.5}.get(fmt),
-            min_duration_sec={"single": 14.5, "list": 39.5}.get(fmt),
+            max_duration_sec=lo_hi[1] if lo_hi else {"single": 25.5, "list": 60.5}.get(fmt),
+            min_duration_sec=lo_hi[0] if lo_hi else {"single": 14.5, "list": 39.5}.get(fmt),
             db=self.bot.db,
             deal=target.get("deal") or {},
             caption=caption,
@@ -1838,6 +1951,7 @@ class DealReelDesk:
         keyword_hint: str = "",
         checked_hint: str = "",
         source_permission: str = "",
+        source_rights: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """편집 → (주인 12/23) 미리보기에 두기. 주인이 '발행'을 눌러야 7항목 검사 → 발행 + 댓글→DM.
         PREVIEW_BEFORE_PUBLISH(코드 상수)가 켜져 있는 한 auto_publish 를 보내도 바로 발행하지 않는다 (설정으로 못 끔)."""
@@ -1856,6 +1970,7 @@ class DealReelDesk:
             keyword_hint=keyword_hint,
             checked_hint=checked_hint,
             source_permission=source_permission,
+            source_rights=source_rights,
         )
         if err_t is not None or rec is None:
             st, code, msg = err_t or (500, "failed", "릴스 생성 실패")
@@ -2158,8 +2273,14 @@ class DealReelDesk:
                 reel_auto.log_event(self.bot.db, "wait_contract", f"{title} — {vwhy}", reel_id=reel_id, now=now)
             self._auto_job = {"state": "waiting_contract", "text": vwhy, "at": now.isoformat(timespec="seconds")}
             return {"ok": False, "reel_id": reel_id, "code": "wait_contract"}
-        if verdict != "ok":
+        # 쇼츠 약속 v2: 원본 권리가 허락·라이선스가 아니거나(official_public·빈 값) clean null → 자동 발행 안 함 · 미리보기에만 (주인이 보고 발행)
+        # (쇼츠 서버는 그런 원본이면 auto_publish_ok=false 를 줌 — 그래도 버리지 않고 미리보기. 더러운 영상(clean=false)만 버림)
+        hold = reel_auto.preview_only_reasons(target)
+        dirty = ((target.get("shorts_contract") or {}).get("clean") is False)
+        if verdict == "no" and (dirty or not hold):
             return self._auto_reject(target, [vwhy], code="shorts_verdict", now=now)
+        if verdict != "ok" or hold:
+            return self._auto_hold_preview(target, hold or [vwhy], now=now)
         gate = reel_auto.publish_gate(target, caption)
         if gate:
             return self._auto_reject(target, gate, code="auto_gate", now=now)
@@ -2192,6 +2313,18 @@ class DealReelDesk:
             self._auto_drop_reel(reel_id)
             return {**self._auto_fail(cid, msg[:80], now=now, back_to_queue=True), "code": code}
         return self._auto_reject(target, [msg], code=code, now=now)
+
+    def _auto_hold_preview(self, target: dict[str, Any], reasons: list[str], *, now: datetime) -> dict[str, Any]:
+        """자동 발행은 안 되는 릴스 — 버리지 않고 미리보기에 둔다 (주인이 '발행'을 누르면 기존 검사 뒤 올라감).
+        자동 바퀴는 막지 않음(auto_pub_blocked) — 다음 후보는 하루·주 상한 안에서 그대로."""
+        rid = str(target.get("id") or "")
+        why = " · ".join(str(p) for p in reasons[:3])[:160]
+        if target.get("auto_pub_blocked") != why:
+            self._auto_update_reel(rid, auto_pub_blocked=why, auto_preview_only=True)
+            reel_auto.log_event(self.bot.db, "preview_only", f"미리보기만(자동 발행 안 함): {why}", reel_id=rid,
+                                cid=str(target.get("candidate_id") or ""), now=now)
+        self._auto_job = {"state": "idle", "text": f"미리보기에 둠 — {why}"[:160], "at": now.isoformat(timespec="seconds")}
+        return {"ok": False, "reel_id": rid, "code": "preview_only", "reasons": list(reasons)[:4]}
 
     def _auto_reject(self, target: dict[str, Any], problems: list[str], *, code: str, now: datetime) -> dict[str, Any]:
         """자동 발행 문에서 막힘 — 자동 릴스는 버리고 그 후보를 빼서 다음 후보로, 주인이 만든 미리보기는 그대로 두고 표시만."""
@@ -2253,6 +2386,8 @@ class DealReelDesk:
         if any(r.get("status") in ("preview", "made") and r.get("track") == reel_auto.AUTO_TRACK and not r.get("auto_pub_blocked")
                for r in doc.get("reels") or []):
             return {"skipped": "preview_waiting"}
+        if any(r.get("status") == "rendering" and r.get("track") == reel_auto.AUTO_TRACK for r in doc.get("reels") or []):
+            return {"skipped": "rendering"}  # 쇼츠 서버가 뒤에서 만드는 중 (poll_jobs 가 확인)
         if self._published_today(doc, now=now) >= self._daily_cap():
             return {"skipped": "daily_cap"}
         day = self._today_local(now)
@@ -2308,7 +2443,8 @@ class DealReelDesk:
         try:  # 장면표 — 자동은 한 상품 틀 → '제작 부탁' (받기 때 storyboard 칸으로 감)
             plans = reel_plan.load_plans(db)
             old = plans.get(cid) or {}
-            if old.get("format") != reel_plan.FORMAT_SINGLE or old.get("want") != reel_plan.FORMAT_SINGLE or old.get("state") != reel_plan.STATE_REQUESTED:
+            if (old.get("format") != reel_plan.FORMAT_SINGLE or old.get("want") != reel_plan.FORMAT_SINGLE
+                    or old.get("state") != reel_plan.STATE_REQUESTED or not old.get("storyboard_v2")):
                 approved = [x for x in cands if x.get("pick_state") == reel_pick.STATE_APPROVED]
                 plans[cid] = reel_plan.build_plan(cand, approved, want=reel_plan.FORMAT_SINGLE, now=now, tz_name=tz)
                 reel_plan.save_plans(db, plans)
@@ -2331,20 +2467,43 @@ class DealReelDesk:
             keyword_hint=str(cand.get("keyword") or ""),
             checked_hint=str(cand.get("created_at") or ""),
             source_permission=reel_auto.source_permission(cand),
+            source_rights=reel_auto.source_rights(cand),
+            async_job=True,  # 쇼츠 약속 v2: 202 + job_id → 다음 tick 들에서 확인 (옛 판 서버는 바로 다 만든 답)
             **self._cand_src(cand),
         )
         if err is not None or rec is None:
             _st, code, msg = err or (500, "failed", "릴스 생성 실패")
+            if code == "shorts_rejected":  # 깨끗하지 않음 → 영상 안 만듦 · 그 후보 버리고 다음 (다시 보내지 않음)
+                return {**self._auto_fail(cid, msg[:120], now=now), "code": "rejected"}
             # 쇼츠 서버 연결·시간 초과·하루 상한(429) 같은 잠깐 실패는 그 후보를 다시 줄에 (모두 3번까지 · 하루 시도 상한 그대로)
             if code == "shorts_failed" and tries < reel_auto.PUB_TRIES_MAX:
                 return self._auto_fail(cid, f"쇼츠 서버 잠깐 실패 {tries}/{reel_auto.PUB_TRIES_MAX}: {msg}"[:120], now=now, back_to_queue=True)
             return self._auto_fail(cid, f"제작 실패({code}): {msg}"[:120], now=now)
+        if rec.get("status") == "rendering":
+            jobs = reel_auto.pending_jobs(db)
+            jobs[str(rec["job_id"])] = {"reel_id": rec["id"], "cid": cid, "started_at": now.isoformat(timespec="seconds"),
+                                        "next_poll_at": (now + timedelta(seconds=reel_auto.JOB_POLL_SEC)).isoformat(timespec="seconds"),
+                                        "polls": 0, "errors": 0}
+            reel_auto.save_jobs(db, jobs)
+            self._mark_candidate_status(cid, "pending", "완전 자동 — 쇼츠 서버가 만드는 중", manual_upload_needed=False)
+            reel_auto.log_event(db, "job", f"쇼츠 서버에 맡김(job {str(rec['job_id'])[:24]}): {title}", cid=cid, reel_id=str(rec["id"]), now=now)
+            self._auto_job = {"state": "rendering", "candidate_id": cid, "title": title, "job_id": rec["job_id"],
+                              "text": f"쇼츠 서버에서 만드는 중(30초마다 확인): {title}", "at": now.isoformat(timespec="seconds")}
+            return {"candidate_id": cid, "reel_id": rec["id"], "job_id": rec["job_id"], "code": "rendering"}
+        return await self._auto_after_render(cid, rec, cand, now=now)
+
+    async def _auto_after_render(self, cid: str, rec: dict[str, Any], cand: dict[str, Any] | None, *, now: datetime) -> dict[str, Any]:
+        """다 만들어진 자동 릴스 — 깨끗함 → 미리보기 → 자동 발행 문 (바로 온 답·일 확인 done 둘 다)."""
+        db = self.bot.db
+        title = str((rec.get("deal") or {}).get("title") or cid)[:40]
+        cand = cand or {}
         if not reel_auto.render_ready({**(rec.get("shorts_contract") or {}), "ok": True, "mp4_url": rec.get("mp4_url")}):
             self._auto_drop_reel(str(rec["id"]))  # 쇼츠 서버가 '아직'이라 함 → 같은 후보를 다음 바퀴에 다시 (만든 것을 돌려받음)
             return {**self._auto_fail(cid, "쇼츠 서버가 아직 만드는 중", now=now, back_to_queue=True), "code": "not_ready"}
         reel_auto.note_clean_seen(db, rec, now=now)
-        self._auto_update_reel(str(rec["id"]), source_official=reel_auto.is_official(cand))
-        rec["source_official"] = reel_auto.is_official(cand)
+        official = bool(cand) and reel_auto.is_official(cand)
+        self._auto_update_reel(str(rec["id"]), source_official=official)
+        rec["source_official"] = official
         if reel_auto.clean_verdict(rec) is False:  # 쇼츠 서버가 '더러운 영상'이라 함 → 버리고 다음 후보
             self._auto_drop_reel(str(rec["id"]))
             return {**self._auto_fail(cid, "영상 깨끗함 불합격 — " + reel_auto.clean_reason(rec), now=now), "code": "dirty"}
@@ -2357,6 +2516,125 @@ class DealReelDesk:
         if self._auto_job.get("state") == "publishing":
             self._auto_job = {"state": "idle", "text": f"올리기 기다림: {title} ({res.get('code') or ''})", "at": now.isoformat(timespec="seconds")}
         return {"candidate_id": cid, "reel_id": rec["id"], "publish": res}
+
+    # ---------------------------------------------------------- 쇼츠 약속 v2 제작 일 확인 (202 + job_id → GET /api/deal-reel/jobs/{id})
+    def start_job_poll(self, *, now: datetime | None = None) -> bool:
+        """맡긴 제작 일 확인을 뒤에서 한 번 (이미 도는 중이면 안 함) — 1분 tick 을 붙잡지 않게."""
+        if self._job_task is not None and not self._job_task.done():
+            return False
+        self._job_task = asyncio.create_task(self.poll_jobs(now=now))
+        return True
+
+    async def poll_jobs(self, *, now: datetime | None = None) -> list[dict[str, Any]]:
+        cur = now or datetime.now(UTC)
+        out: list[dict[str, Any]] = []
+        for jid, j in list(reel_auto.pending_jobs(self.bot.db).items()):
+            if str(j.get("next_poll_at") or "") > cur.isoformat(timespec="seconds"):
+                continue
+            try:
+                out.append(await self._poll_one_job(jid, j, now=cur))
+            except Exception as exc:  # noqa: BLE001
+                log.exception("dealreel: 제작 일 확인 실패")
+                reel_auto.log_event(self.bot.db, "error", f"제작 일 확인 오류: {type(exc).__name__}", now=cur)
+        return out
+
+    def _job_done(self, jid: str) -> None:
+        jobs = reel_auto.pending_jobs(self.bot.db)
+        if jobs.pop(jid, None) is not None:
+            reel_auto.save_jobs(self.bot.db, jobs)
+
+    def _job_fail(self, jid: str, j: dict[str, Any], why: str, *, now: datetime, code: str) -> dict[str, Any]:
+        """제작 일이 실패·거절·시간 초과 — 릴스 기록을 버리고 그 후보는 자동에서 뺌 (다시 맡기지 않음)."""
+        rid, cid = str(j.get("reel_id") or ""), str(j.get("cid") or "")
+        self._job_done(jid)
+        doc = self._load()
+        rec = next((r for r in doc.get("reels") or [] if r.get("id") == rid), None)
+        if rec is not None and rec.get("status") == "rendering":
+            self._auto_drop_reel(rid)
+        if cid and (rec is None or rec.get("track") == reel_auto.AUTO_TRACK):
+            self._auto_fail(cid, why[:120], now=now)
+        elif cid:
+            self._mark_candidate_status(cid, "failed", why[:120])
+        return {"job_id": jid, "reel_id": rid, "candidate_id": cid, "code": code, "text": why}
+
+    async def _poll_one_job(self, jid: str, j: dict[str, Any], *, now: datetime) -> dict[str, Any]:
+        db = self.bot.db
+        rid, cid = str(j.get("reel_id") or ""), str(j.get("cid") or "")
+        doc = self._load()
+        rec = next((r for r in doc.get("reels") or [] if r.get("id") == rid), None)
+        if rec is None or rec.get("status") != "rendering":
+            self._job_done(jid)  # 주인이 버렸거나 이미 처리됨
+            return {"job_id": jid, "reel_id": rid, "code": "gone"}
+        try:
+            started = datetime.fromisoformat(str(j.get("started_at") or rec.get("job_started_at") or "").replace("Z", "+00:00"))
+            if started.tzinfo is None:
+                started = started.replace(tzinfo=UTC)
+        except ValueError:
+            started = now
+        elapsed_min = (now - started).total_seconds() / 60.0
+        title = str((rec.get("deal") or {}).get("title") or rid)[:40]
+        shorts_base = _shorts_base_url()
+        try:
+            res = await asyncio.to_thread(self.shorts_job_fn, shorts_base, _shorts_api_token(), jid)
+            res = res if isinstance(res, dict) else {}
+        except Exception as exc:  # noqa: BLE001 — 잠깐 못 닿음: 다음 확인에 다시 (시간 초과는 그대로 셈)
+            res = {"status": "unknown", "_error": str(exc)[:120]}
+            j["errors"] = int(j.get("errors") or 0) + 1
+        status = str(res.get(reel_auto.SHORTS_CONTRACT["job_status_field"]) or "").strip().lower()
+        if status == "done":
+            body = {**res, **(res.get("result") if isinstance(res.get("result"), dict) else {})}
+            if body.get("rejected") is True:
+                why = " · ".join(str(x) for x in (body.get("clean_reasons") or [])[:3] if x) or "깨끗하지 않음"
+                return self._job_fail(jid, j, f"쇼츠 서버가 영상을 거절함: {why}", now=now, code="rejected")
+            if not str(body.get("mp4_url") or "").strip():
+                return self._job_fail(jid, j, "쇼츠 서버 '다 됨'인데 영상 주소 없음", now=now, code="no_mp4")
+            self._apply_render_result(rec, {"ok": True, **body}, shorts_base=shorts_base)
+            for k in ("job_status",):
+                rec.pop(k, None)
+            rec["job_done_at"] = now.isoformat(timespec="seconds")
+            self._save(doc)
+            self._job_done(jid)
+            reel_auto.log_event(db, "job_done", f"쇼츠 서버 제작 끝({elapsed_min:.0f}분): {title}", cid=cid, reel_id=rid, now=now)
+            if rec.get("track") == reel_auto.AUTO_TRACK and reel_auto.is_on(self.bot):
+                cand = next((c for c in reel_finder.load_candidates(db) if c.get("id") == cid), None)
+                res2 = await self._auto_after_render(cid, rec, cand, now=now)
+                return {"job_id": jid, "reel_id": rid, "code": "done", "after": res2}
+            held = self._hold_preview(rid) or rec  # 자동이 꺼졌으면 미리보기에 둠 (주인이 발행)
+            if cid:
+                self._mark_candidate_status(cid, "preview", PREVIEW_NOTE, manual_upload_needed=False)
+            return {"job_id": jid, "reel_id": held.get("id"), "code": "done_preview"}
+        if status == "failed":
+            body = {**res, **(res.get("result") if isinstance(res.get("result"), dict) else {})}
+            if body.get("rejected") is True:
+                why = " · ".join(str(x) for x in (body.get("clean_reasons") or [])[:3] if x) or "깨끗하지 않음"
+                return self._job_fail(jid, j, f"쇼츠 서버가 영상을 거절함: {why}", now=now, code="rejected")
+            err = str(body.get("error") or body.get("detail") or "제작 실패")[:100]
+            return self._job_fail(jid, j, f"쇼츠 서버 제작 실패: {err}", now=now, code="failed")
+        if elapsed_min >= reel_auto.JOB_TIMEOUT_MIN:
+            out = self._job_fail(jid, j, f"쇼츠 서버가 {reel_auto.JOB_TIMEOUT_MIN}분 넘게 못 끝냄 — 그만둠", now=now, code="timeout")
+            await self._owner_alert(
+                "reel_unconfirmed",
+                f"⏱ 딜 릴스 제작이 {reel_auto.JOB_TIMEOUT_MIN}분 넘게 안 끝나서 그만뒀어요: {title}\n"
+                f"쇼츠 서버 제작 일 {jid[:24]} (상태 {status or '모름'}) — 올리지 않았고 다음 후보로 넘어가요.",
+                key=f"reel_job_timeout:{jid[:40]}", short="딜 릴스 제작 시간 초과", ttl_h=24,
+            )
+            return out
+        # queued·rendering·모름 → 30초 뒤 다시
+        j["polls"] = int(j.get("polls") or 0) + 1
+        j["next_poll_at"] = (now + timedelta(seconds=reel_auto.JOB_POLL_SEC)).isoformat(timespec="seconds")
+        j["status"] = status or "unknown"
+        jobs = reel_auto.pending_jobs(db)
+        if jid in jobs:
+            jobs[jid] = j
+            reel_auto.save_jobs(db, jobs)
+        if status in ("queued", "rendering") and rec.get("job_status") != status:
+            rec["job_status"] = status
+            self._save(doc)
+        if rec.get("track") == reel_auto.AUTO_TRACK:
+            self._auto_job = {"state": "rendering", "candidate_id": cid, "title": title, "job_id": jid,
+                              "text": f"쇼츠 서버에서 만드는 중({status or '확인 못 함'} · {elapsed_min:.0f}분): {title}",
+                              "at": now.isoformat(timespec="seconds")}
+        return {"job_id": jid, "reel_id": rid, "code": status or "unknown"}
 
     def _auto_view(self, doc: dict[str, Any], cands: list[dict[str, Any]]) -> dict[str, Any]:
         """딜 탭 '완전 자동' 칸 — 켜짐·꺼짐 · 줄(자동 OK 뒤 만들기 기다림) · 만드는 중 · 올리기 기다림 · 최근 올림 · 오늘·이번 주 숫자."""
@@ -2789,6 +3067,7 @@ class DealReelDesk:
             keyword_hint=str(cand.get("keyword") or ""),
             checked_hint=str(cand.get("created_at") or ""),
             source_permission=reel_auto.source_permission(cand),
+            source_rights=reel_auto.source_rights(cand),
             **self._cand_src(cand),
         )
         if not res.get("ok"):
@@ -2933,6 +3212,7 @@ class DealReelDesk:
             keyword_hint=str(cand.get("keyword") or ""),
             checked_hint=str(cand.get("created_at") or ""),
             source_permission=reel_auto.source_permission(cand),
+            source_rights=reel_auto.source_rights(cand),
             **self._cand_src(cand),
         )
         if not res.get("ok"):

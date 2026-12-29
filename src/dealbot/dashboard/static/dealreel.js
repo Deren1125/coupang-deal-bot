@@ -854,7 +854,8 @@ function renderTakedown(t) {
 function renderReelCard(r) {
   const deal = r.deal || {};
   const stMap = {made: '만듦', published: r.dm_enabled === false ? '올림 · 댓글DM 꺼짐' : '올림 · 댓글DM 켜짐',
-    published_unconfirmed: '발행 보냄 · 인스타에서 확인 필요 · 댓글DM 꺼짐', reported: '신고됨', deleted: '삭제됨'};
+    published_unconfirmed: '발행 보냄 · 인스타에서 확인 필요 · 댓글DM 꺼짐', reported: '신고됨', deleted: '삭제됨',
+    rendering: '쇼츠 서버에서 만드는 중'};
   const stTxt = stMap[r.status] || r.status;
   const trackTxt = (r.track === 'auto' || r.track === 'auto_pick') ? '완전 자동' : '공유·편집';
   const creditTxt = r.source_credit ? `영상: ${r.source_credit}` : '';

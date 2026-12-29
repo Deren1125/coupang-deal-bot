@@ -316,6 +316,69 @@ def channel_is_official(channel_name: str, product_title: str = "", brand: str =
     return ""
 
 
+# ---------------------------------------------------------------- 원본 영상 쓸 권리 (쇼츠 약속 v2 · 12/29 — source_rights {kind, note})
+# 자동 발행 되는 종류: 스톡 라이선스(Mixkit·Pexels 무료 라이선스 등)·우리 영상·브랜드 허락·만든 사람 허락·CC 라이선스.
+# 뒤 셋은 허락 근거 note 가 비면 안 됨. official_public(공식 채널 공개 영상 — 허락 증거 없음)·빈 값 = 자동 발행 절대 안 함(미리보기만).
+RIGHTS_AUTO_KINDS: tuple[str, ...] = ("stock_license", "own_footage", "brand_authorized", "creator_permission", "cc_license")
+RIGHTS_NOTE_KINDS: tuple[str, ...] = ("brand_authorized", "creator_permission", "cc_license")
+RIGHTS_OFFICIAL_PUBLIC = "official_public"
+RIGHTS_KINDS: tuple[str, ...] = (*RIGHTS_AUTO_KINDS, RIGHTS_OFFICIAL_PUBLIC)
+RIGHTS_OFFICIAL_NOTE = "공식 채널 공개 영상 — 허락 증거 없음"
+STOCK_LICENSES: dict[str, str] = {
+    "pexels_commercial_free": "Pexels License (상업 무료)", "pixabay_commercial_free": "Pixabay Content License (상업 무료)",
+    "mixkit_free": "Mixkit Free License",
+}
+
+
+def _cand_is_official(cand: dict[str, Any]) -> bool:
+    deal = cand.get("deal") if isinstance(cand.get("deal"), dict) else {}
+    facts = ((cand.get("pick") or {}).get("facts") or {}) if isinstance(cand.get("pick"), dict) else {}
+    name = str(cand.get("channel_title") or cand.get("source_credit") or "")
+    return bool(channel_is_official(name, str(deal.get("title") or ""), str(facts.get("brand") or "")))
+
+
+def source_rights(cand: dict[str, Any] | None) -> dict[str, str]:
+    """후보의 원본 영상 권리 {kind, note}. 후보에 근거가 적혀 있으면(source_rights — 스톡·판매자 제공 영상 등) 그것,
+    없으면 유튜브 공식 채널 = official_public, 그 밖 = 빈 값. 근거를 지어내지 않는다."""
+    if not isinstance(cand, dict):
+        return {"kind": "", "note": ""}
+    raw = cand.get("source_rights")
+    if isinstance(raw, dict):
+        kind = str(raw.get("kind") or "").strip()
+        note = re.sub(r"\s+", " ", str(raw.get("note") or "")).strip()[:200]
+        if kind in RIGHTS_KINDS:
+            return {"kind": kind, "note": note}
+    lic = str(cand.get("license") or "").strip().lower()
+    if lic in STOCK_LICENSES:  # 이미 있는 스톡 받기 길(reel_finder.fetch_stock_videos)이 적어 둔 라이선스
+        return {"kind": "stock_license", "note": STOCK_LICENSES[lic]}
+    if _cand_is_official(cand):
+        return {"kind": RIGHTS_OFFICIAL_PUBLIC, "note": RIGHTS_OFFICIAL_NOTE}
+    return {"kind": "", "note": ""}
+
+
+def rights_auto_ok(rights: dict[str, Any] | None) -> tuple[bool, str]:
+    """이 권리로 자동 발행해도 되나 → (됨, 안 되는 까닭)."""
+    r = rights if isinstance(rights, dict) else {}
+    kind, note = str(r.get("kind") or "").strip(), str(r.get("note") or "").strip()
+    if not kind:
+        return False, "원본 영상 권리 모름"
+    if kind == RIGHTS_OFFICIAL_PUBLIC:
+        return False, "공식 채널 공개 영상(허락 증거 없음) — 미리보기만"
+    if kind not in RIGHTS_AUTO_KINDS:
+        return False, f"원본 영상 권리 종류 모름({kind[:20]})"
+    if kind in RIGHTS_NOTE_KINDS and not note:
+        return False, f"{kind} 허락 근거(note) 없음"
+    return True, ""
+
+
+def rights_tier(cand: dict[str, Any] | None) -> int:
+    """순위 — 0: 허락·라이선스 있는 영상 · 1: 공식 채널 공개 영상 · 2: 모름 (작을수록 먼저)."""
+    r = source_rights(cand)
+    if rights_auto_ok(r)[0]:
+        return 0
+    return 1 if r["kind"] == RIGHTS_OFFICIAL_PUBLIC else 2
+
+
 def source_check(cand: dict[str, Any], cfg: dict[str, Any] | None = None, *, product_title: str = "",
                  brand: str = "") -> tuple[bool | None, str, str, float]:
     """출처 채널 → (ok, 표 글, 뺄 까닭 또는 '', 가점). ok: True(공식·설정 국가) · False(신뢰 낮음·설정 밖) · None(모름)."""
@@ -745,8 +808,10 @@ def build_table(cands: list[dict[str, Any]], db: Any, *, now: datetime | None = 
             "status": str(c.get("status") or ""),
         })
         rows[-1]["ok_n"] = sum(1 for v in rows[-1]["checks"].values() if isinstance(v, dict) and v.get("ok") is True)
-    # ✓ 가 많은 후보 먼저 (같으면 점수) — 12/28
-    rows.sort(key=lambda r: (0 if r["state"] == STATE_APPROVED else 1, -r["ok_n"], -r["score"]))
+        rows[-1]["rights_kind"] = source_rights(c)["kind"]
+        rows[-1]["rights_tier"] = rights_tier(c)
+    # 허락·라이선스 있는 영상 먼저 (12/29 쇼츠 약속 v2) → ✓ 가 많은 후보 → 점수 — 12/28
+    rows.sort(key=lambda r: (0 if r["state"] == STATE_APPROVED else 1, r["rights_tier"], -r["ok_n"], -r["score"]))
     approved_rows = [r for r in rows if r["state"] == STATE_APPROVED]
     table_rows = [r for r in rows if r["state"] == STATE_TABLE][:TABLE_SIZE]
     used = len(approvals_this_week(db, now=now, tz_name=tz_name))

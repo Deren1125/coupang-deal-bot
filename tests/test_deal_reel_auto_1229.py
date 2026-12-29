@@ -28,6 +28,7 @@ pytestmark = [pytest.mark.pick_gate, pytest.mark.reel_auto]
 API = "/dashboard/api/dealreel"
 KST = ZoneInfo("Asia/Seoul")
 SEEN = (datetime.now(UTC) - timedelta(hours=2)).isoformat(timespec="seconds")
+MUSIC_CREDIT = "🎵 Music: Calm Morning — Mixkit Free License"
 
 
 def _deal(n: int, title: str, price: int, **over: Any) -> dict[str, Any]:
@@ -50,6 +51,8 @@ def _cand(n: int, title: str = "필립스 전동 청소솔 욕실 물때 제거 
         "source_url": f"https://www.youtube.com/shorts/ytAuto0000{n}", "score": 70.0, "has_referral": True,
         "status": "pending", "note": "", "keyword": "전동 청소솔", "video_category": "cleaning", "created_at": SEEN,
         "duration_sec": 20.0, "deal": _deal(n, title, price),
+        # 쇼츠 약속 v2 (12/29): 허락 근거가 있는 원본만 자동 발행 — 시험 기본은 브랜드 허락
+        "source_rights": {"kind": "brand_authorized", "note": "브랜드 허락 메일 12/29"},
     }
     base["deal"].update(deal_over or {})
     base.update(over)
@@ -96,8 +99,11 @@ def _shorts(calls: list[dict[str, Any]], *, dirty_vids: tuple[str, ...] = (), co
         }
         dirty = any(v in str(payload.get("video_url") or "") for v in dirty_vids)
         if contract:
-            perm_ok = payload.get("source_url") and payload.get("source_permission") not in (None, "", "unknown")
+            rights = payload.get("source_rights") or {}
+            perm_ok = payload.get("source_url") and rights.get("kind") in reel_pick.RIGHTS_AUTO_KINDS
             res["clean"] = not dirty
+            res["edit_style"] = "story_v1"
+            res["caption_must_include"] = MUSIC_CREDIT
             res["clean_reasons"] = ["효과음·남의 자막 많음"] if dirty else []
             res["auto_publish_ok"] = bool(perm_ok and not dirty)
             res["reason"] = "" if res["auto_publish_ok"] else ("영상 깨끗하지 않음" if dirty else "원본 근거 없음")
@@ -255,11 +261,15 @@ async def test_full_auto_makes_and_publishes_without_tap_and_notifies(bot: DealB
     res = await desk.auto_cycle(now=now)
     assert len(calls) == 1 and len(pub_log) == 1, res
     payload = calls[0]
-    assert payload["storyboard"]["format"] == "single" and payload["storyboard"]["overlay_top"] == "광고"   # 장면표 칸으로
-    assert payload["storyboard"]["guide_only"] is True                                  # 장면표는 참고 (쇼츠 총괄 6 이 바꿔도 됨)
+    sb = payload["storyboard"]
+    assert sb["ver"] == 2 and sb["format"] == "single" and sb["shots"][0]["role"] == "pain"   # 쇼츠 약속 v2 장면표
+    assert reel_plan.storyboard_problems(sb) == [] and set(sb) == {"ver", "format", "shots"}
     assert payload["source_url"].startswith("https://www.youtube.com/shorts/") and payload["source_permission"] == "official_brand_channel"
+    assert payload["source_rights"] == {"kind": "brand_authorized", "note": "브랜드 허락 메일 12/29"}
+    assert payload["async_job"] is True
     cap = pub_log[0][1]
     assert cap.splitlines()[0].startswith("광고") and not reel_plan.has_banned(cap)
+    assert MUSIC_CREDIT in cap                                                          # caption_must_include 그대로
     doc = desk._load()
     rec = doc["reels"][0]
     assert rec["status"] == "published" and rec["track"] == reel_auto.AUTO_TRACK and rec["dm_enabled"] is True
@@ -461,19 +471,21 @@ async def test_only_official_sources_auto_and_gate_on_auto_publish_ok(bot: DealB
     pub_log: list[tuple[str, str]] = []
     desk.shorts_call_fn = _shorts(calls)
     desk.publish_fn = _publisher(pub_log)
-    plain = _cand(1, channel_title="Clean Home Studio")                                  # 미국 채널 ✓ 이지만 공식 브랜드 아님 → 근거 unknown
+    plain = _cand(1, channel_title="Clean Home Studio", source_rights=None)              # 미국 채널 ✓ 이지만 공식 브랜드 아님 → 근거 unknown
     reel_finder.save_candidates(bot.db, [plain])
     now = datetime.now(UTC)
     res = await desk.auto_cycle(now=now)
     assert res["produced"]["skipped"] == "no_candidate" and calls == []                 # 쇼츠가 어차피 false → 만들지 않음
     assert reel_auto.source_permission(plain) == "unknown" and reel_auto.source_permission(_cand(2)) == "official_brand_channel"
-    # 판정 칸: true 만 올림 · false·null 은 안 올림 · 없음 = 기다림
+    # 판정 칸: true 만 올림 · false·null 은 안 올림 · 없음 = 기다림 · clean null = 미리보기만
     base = {"track": reel_auto.AUTO_TRACK}
-    assert reel_auto.contract_verdict({**base, "shorts_contract": {"auto_publish_ok": True}})[0] == "ok"
-    assert reel_auto.contract_verdict({**base, "shorts_contract": {"auto_publish_ok": False, "reason": "근거 없음"}}) == (
+    assert reel_auto.contract_verdict({**base, "shorts_contract": {"clean": True, "auto_publish_ok": True}})[0] == "ok"
+    assert reel_auto.contract_verdict({**base, "shorts_contract": {"clean": True, "auto_publish_ok": False, "reason": "근거 없음"}}) == (
         "no", "쇼츠 서버 판정 auto_publish_ok=false — 근거 없음")
-    assert reel_auto.contract_verdict({**base, "shorts_contract": {"auto_publish_ok": None}})[0] == "no"
+    assert reel_auto.contract_verdict({**base, "shorts_contract": {"clean": True, "auto_publish_ok": None}})[0] == "no"
+    assert reel_auto.contract_verdict({**base, "shorts_contract": {"clean": None, "auto_publish_ok": True}})[0] == "preview"
     assert reel_auto.contract_verdict({**base, "shorts_contract": {"clean": True}})[0] == "missing"
+    assert reel_auto.contract_verdict({**base, "shorts_contract": {"auto_publish_ok": True}})[0] == "missing"
     assert reel_auto.contract_fields({"auto_publish_ok": None, "clean": None})["auto_publish_ok"] is None
     assert reel_auto.contract_fields({"auto_publish_ok": "yes"})["auto_publish_ok"] is None   # 정확히 true 만
 

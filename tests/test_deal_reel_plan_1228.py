@@ -265,7 +265,8 @@ async def test_ok_makes_plan_then_request_and_rewrite(bot: DealBot) -> None:
     # 받기 때 장면표가 storyboard 칸으로 같이 감
     st, d, _ = await post_json(bot, f"{API}/candidate_fetch", {"candidate_id": "rc_q1"}, h)
     assert st == 200 and len(calls) == 1
-    assert calls[0]["storyboard"]["format"] == "single" and calls[0]["storyboard"]["overlay_top"] == "광고"
+    assert calls[0]["storyboard"]["format"] == "single" and calls[0]["storyboard"]["ver"] == 2   # 쇼츠 약속 v2 꼴 (12/29)
+    assert calls[0]["storyboard"]["shots"][0]["role"] == "pain"
 
     # 다시 쓰기 → 부탁 거둠
     st, d, _ = await post_json(bot, f"{API}/plan_rewrite", {"candidate_id": "rc_q1"}, h)
