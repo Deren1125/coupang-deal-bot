@@ -38,6 +38,10 @@ log = logging.getLogger(__name__)
 
 FORCE_OFF = False  # 시험 전용 — conftest 가 옛 흐름 테스트에서 켠다 (@pytest.mark.reel_auto 테스트만 자동이 돎). 서버에서는 늘 False
 AUTO_TRACK = "auto_pick"
+# 주인 12/30 — 새 틀 전까지 멈춤: 쇼핑 릴스 자동 발행(인스타에 올리기)만 멈춘다. 후보 찾기·자동 OK·제작·미리보기는 그대로.
+# 코드 상수 — 설정(deal_reel.auto.enabled)·대시보드 '자동 다시 켜기'로 못 푼다 (서버 설정이 이기지 않게). 미리보기 '발행'(주인 누름)은 그대로.
+REEL_AUTO_PUBLISH_PAUSED = True
+PUBLISH_PAUSED_NOTE = "자동 발행 멈춤(주인 12/30) — 새 틀이 정해질 때까지 · 후보 찾기·미리보기 만들기는 그대로, 올리려면 미리보기에서 '발행'으로 직접"
 KV_OFF = "dealreel:auto_off"              # 주인 '자동 끄기' {off, at}
 KV_FIND_SLOTS = "dealreel:auto_find_slots"  # {날짜: [찾은 시각표 칸]}
 KV_YT_UNITS = "dealreel:auto_yt_units"      # {날짜: 쓴 유튜브 몫}
@@ -355,6 +359,11 @@ def owner_off(db: Any) -> dict[str, Any]:
 def set_owner_off(db: Any, off: bool, *, now: datetime | None = None) -> None:
     at = (now or datetime.now(UTC)).isoformat(timespec="seconds")
     _kv_put(db, KV_OFF, {"off": bool(off), "at": at})
+
+
+def publish_paused() -> bool:
+    """자동 발행 멈춤(주인 12/30)이 켜져 있나 — 코드 상수만 본다 (설정·kv 로 못 바꿈)."""
+    return bool(REEL_AUTO_PUBLISH_PAUSED)
 
 
 def is_on(bot: Any) -> bool:

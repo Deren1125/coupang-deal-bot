@@ -722,13 +722,15 @@ function renderAuto(a) {
       a.on ? el('button', {class: 'dr-btn dn', type: 'button', disabled: autoBusy, onclick: () => autoSwitch(false)}, autoBusy ? '바꾸는 중…' : '자동 끄기')
         : (a.cfg_enabled ? el('button', {class: 'dr-btn go', type: 'button', disabled: autoBusy, onclick: () => autoSwitch(true)}, autoBusy ? '바꾸는 중…' : '자동 다시 켜기') : null)),
     el('div', {class: 'dr-meta', text: String(a.text || '')}),
+    // 주인 12/30 — 새 틀 전까지 자동 발행 멈춤 (서버 코드 상수 · 후보 찾기·미리보기는 그대로)
+    a.publish_paused ? el('div', {class: 'dr-warn dr-pub-paused', text: '⏸ ' + String(a.paused_text || '자동 발행 멈춤(주인 12/30)')}) : null,
     lines,
     a.on ? el('div', {class: 'dr-meta', text: `다음 찾기 ${a.next_find || '-'} · 오늘 자동 OK ${(a.today || {}).approved || 0}/${(a.today || {}).max || 0} · 제작 시도 ${(a.today || {}).attempts || 0}/${(a.today || {}).attempts_max || 0} · 이번 주 ${(a.week || {}).used || 0}/${(a.week || {}).cap || 0} · 유튜브 몫 ${(a.today || {}).yt_units || 0}/${(a.today || {}).yt_cap || 0}`}) : null,
     q.length ? el('div', {class: 'dr-lbl'}, `만들기 줄 (${q.length})`, el('ul', {}, q.map(x => el('li', {text: `${x.title} · ${fmtWon(x.price)}${x.status === 'preview' ? ' — 만들어짐, 올리기 기다림' : ''}`})))) : null,
     // 12/29 쇼츠 총괄 6 약속: 쇼츠 판정 auto_publish_ok === true 일 때만 자동 발행 — 칸이 없으면 '쇼츠 약속 기다림'
     (a.contract && a.contract.state === 'waiting') ? el('div', {class: 'dr-warn dr-wait-contract', text: '⏳ ' + String(a.contract.text || '쇼츠 서버 약속 칸 기다림')})
       : (a.contract && a.contract.text ? el('div', {class: 'dr-meta', text: String(a.contract.text)}) : null),
-    rd.length ? el('div', {class: 'dr-lbl'}, `올리기 기다림 (${rd.length})`, el('ul', {}, rd.map(x => el('li', {text: `${x.title}${x.wait_contract ? ' — 쇼츠 약속 칸 기다림 (직접 올리려면 "발행")' : ''}${x.blocked ? ' — 자동 발행 막힘: ' + x.blocked : (x.wait_day ? ' — 하루 상한, 내일 올림' : (x.next_at ? ' — 잠시 뒤 다시' : ' — 검사 뒤 곧 올림'))}`})))) : null,
+    rd.length ? el('div', {class: 'dr-lbl'}, `올리기 기다림 (${rd.length})`, el('ul', {}, rd.map(x => el('li', {text: x.paused ? `${x.title} — 자동 발행 멈춤(주인 12/30), 올리려면 "발행"` : `${x.title}${x.wait_contract ? ' — 쇼츠 약속 칸 기다림 (직접 올리려면 "발행")' : ''}${x.blocked ? ' — 자동 발행 막힘: ' + x.blocked : (x.wait_day ? ' — 하루 상한, 내일 올림' : (x.next_at ? ' — 잠시 뒤 다시' : ' — 검사 뒤 곧 올림'))}`})))) : null,
     pub.length ? el('div', {class: 'dr-lbl'}, '최근 자동으로 올린 것', el('ul', {}, pub.map(x => el('li', {},
       `${fmtAt(x.published_at)} ${x.title} `,
       x.permalink ? el('a', {href: x.permalink, target: '_blank', rel: 'noopener noreferrer'}, '보기') : null)))) : null,
@@ -823,7 +825,7 @@ function renderPreviewCard(r) {
     el('div', {class: 'dr-lbl'}, '캡션', el('div', {class: 'dr-cap', text: r.caption || ''})),
     probs.length
       ? el('div', {class: 'dr-warn', text: '자동 검사에서 걸린 것 (이대로는 발행이 막혀요): ' + probs.slice(0, 4).join(' · ')})
-      : el('div', {class: 'dr-ok', text: (data && data.auto && data.auto.on) ? '완전 자동 — 검사 7가지 통과, 곧 저절로 올라가요 (지금 올리려면 "발행")' : '자동 검사 7가지 통과 — "발행"을 누르면 한 번 더 검사하고 올려요'}),
+      : el('div', {class: 'dr-ok', text: (data && data.auto && data.auto.on && !data.auto.publish_paused) ? '완전 자동 — 검사 7가지 통과, 곧 저절로 올라가요 (지금 올리려면 "발행")' : '자동 검사 7가지 통과 — "발행"을 누르면 한 번 더 검사하고 올려요'}),
     el('div', {class: 'dr-row'},
       el('button', {
         class: 'dr-btn go',
@@ -1011,10 +1013,10 @@ function draw() {
       data && data.last_share_notice ? el('div', {class: 'dr-ok', text: data.last_share_notice}) : null,
       takedowns.map(renderTakedown),
       renderAuto(data && data.auto),
-      el('p', {class: 'dr-sub', text: (data && data.auto && data.auto.on)
+      el('p', {class: 'dr-sub', text: (data && data.auto && data.auto.on && !data.auto.publish_paused)
         ? '영상만 올림 · 레퍼럴 없는 물건 자동 차단 · 완전 자동: 만들어지면 검사(광고 고지·안 쓰는 말·레퍼럴·7가지) 뒤 저절로 올라가요 · 올릴 때마다 알림("내리기")'
         : '영상만 올림 · 레퍼럴 없는 물건 자동 차단 · 받기·편집이 끝나면 미리보기 → "발행"을 눌러야 올라갑니다 · 원본 저장 뒤 "공유 → Deren" 하면 해당 후보에 자동 연결돼요'}),
-      previews.length ? el('div', {class: 'dr-lbl'}, (data && data.auto && data.auto.on) ? `미리보기 — 검사 뒤 저절로 올라감 (${previews.length})` : `미리보기 — 확인 뒤 발행 (${previews.length})`) : null,
+      previews.length ? el('div', {class: 'dr-lbl'}, (data && data.auto && data.auto.on && !data.auto.publish_paused) ? `미리보기 — 검사 뒤 저절로 올라감 (${previews.length})` : `미리보기 — 확인 뒤 발행 (${previews.length})`) : null,
       capTxt ? el('div', {class: (cap.used >= cap.cap ? 'dr-warn' : 'dr-meta') + ' dr-cap', text: capTxt}) : null,
       // 12/23: 오늘 인스타 받기가 한 번 막힘 → 내일까지 인스타 영상은 서버로 안 받음 (서버 글 그대로 한 줄)
       (data && data.ig_day_stop && data.ig_day_stop.on) ? el('div', {class: 'dr-warn dr-igstop', text: String(data.ig_day_stop.text || '')}) : null,

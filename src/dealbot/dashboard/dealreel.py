@@ -2247,7 +2247,7 @@ class DealReelDesk:
                 continue
             one = await self._auto_publish_one(str(r.get("id") or ""), now=now)
             res.append(one)
-            if one.get("code") == "daily_cap":
+            if one.get("code") in ("daily_cap", "paused"):
                 break
         return res
 
@@ -2295,6 +2295,8 @@ class DealReelDesk:
 
     async def _auto_publish_one(self, reel_id: str, *, now: datetime) -> dict[str, Any]:
         """미리보기 하나를 주인 누름 없이 올린다 — 자동 발행 문(publish_gate) + 기존 7항목 검사·하루 2편·가격·레퍼럴 그대로."""
+        if reel_auto.publish_paused():  # 주인 12/30 — 새 틀 전까지 자동 발행 멈춤 (코드 상수) · 미리보기에 '멈춤'으로 남김
+            return self._auto_pub_paused(reel_id, now=now)
         doc = self._load()
         target = next((r for r in doc.get("reels") or [] if r.get("id") == reel_id), None)
         if target is None:
@@ -2406,6 +2408,18 @@ class DealReelDesk:
                                 cid=str(target.get("candidate_id") or ""), now=now)
         self._auto_job = {"state": "idle", "text": f"미리보기에 둠 — {why}"[:160], "at": now.isoformat(timespec="seconds")}
         return {"ok": False, "reel_id": rid, "code": "preview_only", "reasons": list(reasons)[:4]}
+
+    def _auto_pub_paused(self, reel_id: str, *, now: datetime) -> dict[str, Any]:
+        """자동 발행 멈춤(주인 12/30) — 인스타에 올리지 않고 미리보기에 '멈춤' 표시만 (버리지 않음 · 멈춤이 풀리면 그대로 이어서)."""
+        note = reel_auto.PUBLISH_PAUSED_NOTE
+        doc = self._load()
+        target = next((r for r in doc.get("reels") or [] if r.get("id") == reel_id), None)
+        if target is not None and target.get("auto_pub_paused") != note:
+            self._auto_update_reel(reel_id, auto_pub_paused=note)
+            title = str((target.get("deal") or {}).get("title") or reel_id)[:40]
+            reel_auto.log_event(self.bot.db, "paused", f"자동 발행 멈춤(주인 12/30) — 미리보기에 둠: {title}", reel_id=reel_id, now=now)
+        self._auto_job = {"state": "paused", "text": note, "at": now.isoformat(timespec="seconds")}
+        return {"ok": False, "reel_id": reel_id, "code": "paused", "reason": note}
 
     def _auto_reject(self, target: dict[str, Any], problems: list[str], *, code: str, now: datetime) -> dict[str, Any]:
         """자동 발행 문에서 막힘 — 자동 릴스는 버리고 그 후보를 빼서 다음 후보로, 주인이 만든 미리보기는 그대로 두고 표시만."""
@@ -2753,6 +2767,8 @@ class DealReelDesk:
             "cfg_enabled": bool(c.get("enabled")),
             "owner_off": bool(off),
             "text": text,
+            "publish_paused": reel_auto.publish_paused(),  # 주인 12/30 — 새 틀 전까지 자동 발행 멈춤
+            "paused_text": reel_auto.PUBLISH_PAUSED_NOTE if reel_auto.publish_paused() else "",
             "job": job,
             "queue": [
                 {"id": str(x.get("id") or ""), "title": str((x.get("deal") or {}).get("title") or "")[:60],
@@ -2764,7 +2780,8 @@ class DealReelDesk:
                 {"reel_id": str(r.get("id") or ""), "title": str((r.get("deal") or {}).get("title") or "")[:60],
                  "track": str(r.get("track") or ""), "blocked": str(r.get("auto_pub_blocked") or ""),
                  "wait_day": str(r.get("auto_wait_day") or ""), "next_at": str(r.get("auto_pub_next_at") or ""),
-                 "wait_contract": bool(r.get("auto_wait_contract")) and reel_auto.contract_verdict(r)[0] == "missing"}
+                 "wait_contract": bool(r.get("auto_wait_contract")) and reel_auto.contract_verdict(r)[0] == "missing",
+                 "paused": reel_auto.publish_paused()}
                 for r in reels if r.get("status") in ("preview", "made")
             ][:6],
             "published": [

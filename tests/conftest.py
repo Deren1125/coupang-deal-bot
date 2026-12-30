@@ -119,6 +119,17 @@ def _no_reel_auto(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatc
     monkeypatch.setattr(reel_auto, "FORCE_OFF", True)
 
 
+@pytest.fixture(autouse=True)
+def _reel_pub_unpaused(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """쇼핑 릴스 자동 발행 멈춤(주인 12/30 — 코드 상수 REEL_AUTO_PUBLISH_PAUSED)은 자동 발행 흐름을 보는 옛 테스트에서는 푼다.
+    멈춤 자체를 보는 테스트는 @pytest.mark.reel_pub_paused 로 (tests/test_deal_reel_pause_1230.py)."""
+    if request.node.get_closest_marker("reel_pub_paused"):
+        return
+    from dealbot.dashboard import reel_auto
+
+    monkeypatch.setattr(reel_auto, "REEL_AUTO_PUBLISH_PAUSED", False)
+
+
 @pytest.fixture
 def settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Settings:
     monkeypatch.setenv("DEALBOT_DATA_DIR", str(tmp_path / "data"))
