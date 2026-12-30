@@ -24,6 +24,7 @@
   GET  /dashboard/api/logins            로그인 관리 칸 (logins.view — 연결 탭을 열 때만, 첫 상태 값 예산 밖 · no-store)
   GET  /dashboard/api/routine           오늘 할 일 칸 (routine.view — 할 일 탭을 열 때만, 첫 상태 값 예산 밖 · no-store)
   GET  /dashboard/api/uploads           올리기 할 일 칸 (uploadplan.view — SNS 탭 '올리기'를 열 때만 · no-store)
+  GET  /dashboard/api/shorts_todo       영상 올린 뒤 할 일 (shtodo.view — 쇼츠 총괄 link/state.json 고정 주소 읽기만 · 2분 기억 · no-store) · …/thumb?id= 썸네일 중계
   GET  /dashboard/api/accounts          계정 정리 표 (accounts_map.view — 연결 탭 '계정 정리 (구글·인스타)'를 펼칠 때만 · 상수 · 쓰임만, 주소·비밀 없음)
   GET  /dashboard/api/dashacct          대시보드 로그인 칸 (dashacct.py — 아이디만 · no-store) · POST …/reveal (비밀번호 10초 보기, 1분 5번) · POST …/save (바꾸기)
   GET  /dashboard/api/kkumi_api         에디터 길(하루치 v20) 켜기·끄기 화면 · POST 같은 주소 on=1|0 → kv kkumi_api (주인 12/26 밤 — 로그인 아래 · kkumi.switch_page)
@@ -308,6 +309,8 @@ class DashApi:
         web.route(f"{API}/accounts", self.accounts)
         web.route(f"{API}/routine", self.routine)
         web.route(f"{API}/uploads", self.uploads_plan)
+        web.route(f"{API}/shorts_todo", self.shorts_todo)  # 영상 올린 뒤 할 일 (12/30 — shtodo.py · 고정 주소 하나만 읽기)
+        web.route(f"{API}/shorts_todo/thumb", self.shorts_todo_thumb)
         web.route(f"{API}/kkumi", self.kkumi)
         web.route(f"{API}/kkumi_api", self.kkumi_api)  # 에디터 길(하루치 v20) 켜기·끄기 화면 (주인 12/26 밤 — 사파리에서 주소로 · kkumi.switch_page)
         web.route_post(f"{API}/kkumi_api", self.kkumi_api_set, max_body=200)
@@ -754,6 +757,24 @@ class DashApi:
     async def uploads_plan(self, query: dict[str, str]) -> Any:
         """올리기 할 일 (주인 11/08) — 쇼츠 서버 일정(10분마다 읽어 둔 것) + 체크 (읽기만, 쇼츠 서버에 쓰지 않음)."""
         return jresp(200, self.bot.dash_state.uploads(), {"Cache-Control": "no-store"})
+
+    async def shorts_todo(self, query: dict[str, str]) -> Any:
+        """영상 올린 뒤 할 일 (주인 12/30) — 쇼츠 총괄 목록 link/state.json 을 고정 주소로 읽어 거른 것 (쿼리는 안 씀 · 쇼츠 서버에 쓰지 않음)."""
+        from zoneinfo import ZoneInfo
+
+        from dealbot.dashboard import shtodo
+
+        return jresp(200, await shtodo.view(ZoneInfo(self.bot.settings.app.timezone)), {"Cache-Control": "no-store"})
+
+    async def shorts_todo_thumb(self, query: dict[str, str]) -> Any:
+        """그 목록 영상의 썸네일만 같은 출처로 (CSP img-src 'self') — id 만 받고 주소는 받지 않음."""
+        from dealbot.dashboard import shtodo
+
+        vid = str((query or {}).get("id") or "")
+        got = await shtodo.thumb(vid) if shtodo.ID_RE.fullmatch(vid) else None
+        if got is None:
+            return err(404, "not_found", "썸네일이 없어요")
+        return 200, got[0], got[1], {"Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff"}
 
     async def kkumi(self, query: dict[str, str]) -> Any:
         """'꾸미기' 책갈피 코드 (주인 10/27 — 네이버 글쓰기에 붙여 넣은 글의 링크 카드를 주인 아이패드에서 만듦 · 바깥 요청 없는 코드)."""

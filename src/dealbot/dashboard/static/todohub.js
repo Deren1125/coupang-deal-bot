@@ -100,19 +100,20 @@ function draw() {
   const xs = CATS.map(c => [c, ...count(c)]), last = LS.g(), sg = el('div', {class: 'seg sg2', role: 'group', 'aria-label': '할 일 종류'},
     xs.map(([c, n, u]) => el('button', {class: n ? '' : 'z', type: 'button', 'aria-pressed': c[0] === p ? 'true' : 'false', onclick: () => go(c[0])},
       c[1], u ? el('i', {class: 'rd', 'aria-hidden': 'true'}) : null, badge(n, u))));
+  const R = W.SBRoutine, sx = (p === 'hub' || p === 'shorts') && R && R.sht ? R.sht() : null;  // 영상 올린 뒤 할 일 (12/30 — routine.js 칸 · 맨 위 · 접지 않음)
   if (p === 'hub') {
     const row = ([c, n, u, s]) => el('button', {class: 'row2' + (n ? '' : ' z'), type: 'button', 'data-cat': c[0], onclick: () => go(c[0])},
       el('span', {class: 'dt', style: `background:${DOT[c[0]]}`}),
       el('span', {class: 'nm'}, el('b', {}, c[1], u ? el('i', {class: 'rd', 'aria-label': '급한 것 있음'}) : null, c[0] === last ? el('em', {class: 'rc'}, '최근') : null),
         el('span', {}, s)), badge(n, u), el('span', {class: 'cv2', 'aria-hidden': 'true'}, '›'));
-    box.replaceChildren(...notes(p), el('div', {class: 'box tl'}, xs.map(row)), sg,
+    box.replaceChildren(...(sx ? [sx] : []), ...notes(p), el('div', {class: 'box tl'}, xs.map(row)), sg,
       el('p', {class: 'note em sg2'}, xs.some(x => x[1]) ? '종류를 누르면 그 할 일만 보여요' : '오늘 할 일 없어요 ✓'));
     return;
   }
   const c = CATS.find(x => x[0] === p), [n, u, t] = count(c), m = D.getElementById('main');
-  const empty = c[2] != null && c[0] !== 'etc' && m && ![...m.children].some(x => x.getAttribute && x.getAttribute('data-k') === c[2]);
+  const empty = c[2] != null && c[0] !== 'etc' && m && ![...m.children].some(x => x.getAttribute && x.getAttribute('data-k') === c[2]) && !(sx && R.sleft());
   box.replaceChildren(el('div', {class: 'bk2'}, el('button', {class: 'lnk', type: 'button', onclick: back}, '‹ 할 일'), el('b', {}, c[1]),
-    badge(n, u), c[0] === 'ev' ? null : el('span', {class: 's'}, t)), sg, ...notes(p), empty ? el('p', {class: 'empty em'}, '할 일 없어요 ✓') : '');
+    badge(n, u), c[0] === 'ev' ? null : el('span', {class: 's'}, t)), sg, ...(sx ? [sx] : []), ...notes(p), empty ? el('p', {class: 'empty em'}, '할 일 없어요 ✓') : '');
 }
 
 // #main 을 app.js 가 다시 그리면 맨 위에 다시 붙임 (routine.js·ssalmuk.js 는 이 칸 다음에 붙음)

@@ -298,7 +298,7 @@ class E {
   set textContent(v) { this._t = String(v); this.children = []; }
   get textContent() { return this._t + this.children.map(c => c.textContent).join(''); }
   setAttribute(k, v) { this.attrs[k] = v; }
-  addEventListener() {}
+  addEventListener(n, f) { if (n === 'click') this.onclick = f; }  // 12/30: '오늘 올린 영상' 접기 단추를 눌러 봄
   append(...cs) { cs.forEach(c => this.children.push(c.nodeType ? c : new T(String(c)))); }
   prepend() {} replaceChildren(...cs) { this.children = []; this.append(...cs); }
   all(f, a = []) { for (const c of this.children) if (c.nodeType === 1) { if (f(c)) a.push(c); c.all(f, a); } return a; }
@@ -328,7 +328,12 @@ global.fetch = async url => {
   out.hot = p.length ? p[0].all(c => c.className === 'hu').map(c => c.textContent) : [];
   out.auto = p.length ? p[0].all(c => c.attrs['data-id'] === 'sh-auto').map(c => c.textContent) : [];
   out.todos = p.length ? p[0].all(c => (c.attrs['data-id'] || '').startsWith('up:')).map(c => c.textContent) : [];
-  out.pubs = p.length ? p[0].all(c => (c.attrs['data-id'] || '').startsWith('pub')).map(c => [c.attrs['data-id'], c.textContent,
+  const fold = p.length ? p[0].all(c => c.tagName === 'BUTTON' && c.className === 'sl') : [];  // 12/30 주인: '오늘 올린 영상' 기본 접힘
+  out.fold = fold.map(c => [c.textContent, c.attrs['aria-expanded']]);
+  out.shut = p.length ? p[0].all(c => (c.attrs['data-id'] || '').startsWith('pub')).length : 0;
+  if (fold.length) fold[0].onclick();
+  const q = fold.length ? R.part('shorts', '숏폼·롱폼', [], []) : p;
+  out.pubs = q.length ? q[0].all(c => (c.attrs['data-id'] || '').startsWith('pub')).map(c => [c.attrs['data-id'], c.textContent,
     ...c.all(a => a.tagName === 'A').map(a => [a.attrs.href, a.attrs.target, a.attrs.rel])]) : [];
   console.log(JSON.stringify(out)); process.exit(0);
 })();
@@ -344,7 +349,8 @@ def test_shorts_back_in_todo_tab(bot: DealBot) -> None:
     out = subprocess.run([node, "-e", YT_SHIM, str(STATIC / "routine.js"), json.dumps(view, ensure_ascii=False)], capture_output=True, text=True, timeout=30)
     assert out.returncode == 0, out.stderr
     got = json.loads(out.stdout)
-    assert got["urls"] == ["/dashboard/api/routine", "/dashboard/api/uploads"] and got["parts"] == 1 and got["n"] == 1 and got["hot"] == ["급함 1"]
+    # 12/30: 할 일 탭 맨 위 '영상 올린 뒤 할 일' 목록도 받음 (shtodo — 고정 주소 하나)
+    assert got["urls"] == ["/dashboard/api/routine", "/dashboard/api/uploads", "/dashboard/api/shorts_todo"] and got["parts"] == 1 and got["n"] == 1 and got["hot"] == ["급함 1"]
 
 
 def test_published_24h_list_server_and_todo_tab(bot: DealBot) -> None:
@@ -375,19 +381,21 @@ def test_published_24h_list_server_and_todo_tab(bot: DealBot) -> None:
         pytest.skip("node 없음")
     out = subprocess.run([node, "-e", YT_SHIM, str(STATIC / "routine.js"), json.dumps(v, ensure_ascii=False)], capture_output=True, text=True, timeout=30)
     assert out.returncode == 0, out.stderr
-    rows = json.loads(out.stdout)["pubs"]
+    got = json.loads(out.stdout)
+    assert got["fold"] == [["▸ 오늘 올린 영상 (24시간)3개", "false"]] and got["shut"] == 0  # 12/30 주인: 기본 접힘 (누르면 펼침)
+    rows = got["pubs"]
     assert [r[0] for r in rows] == ["pub:r1", "pub:s1", "pub:l1"]
     assert rows[0][1] == f"▶룩북 릴스14:00 · {r1['ch']} · 인스타 · 숏폼" and len(rows[0]) == 2  # 주소 없으면 단추 없음
     assert rows[1][1].startswith("▶고양이 쇼츠12:30 · ") and rows[1][1].endswith(" · 유튜브 · 숏폼보기 ↗")
     assert rows[1][2] == ["https://youtu.be/abcdefghijk", "_blank", "noopener noreferrer"]
-    # 비었으면 '오늘 올린 영상 없음' (칸은 그대로 보임)
+    # 비었으면 접힌 줄에 '없음' (칸은 그대로 보임 — 12/30 접힘)
     put(bot, [{"id": "wait", "when": iso(now - timedelta(hours=1)), "platform": "youtube_shorts", "title": "아직 대기", "status": "대기"}])
     v = uploadplan.view(bot, now=now.timestamp())
     assert v["published_24h"] == []
     out = subprocess.run([node, "-e", YT_SHIM, str(STATIC / "routine.js"), json.dumps(v, ensure_ascii=False)], capture_output=True, text=True, timeout=30)
     assert out.returncode == 0, out.stderr
     got = json.loads(out.stdout)
-    assert got["parts"] == 1 and got["pubs"] == [["pub-none", "오늘 올린 영상 없음"]]
+    assert got["parts"] == 1 and got["fold"] == [["▸ 오늘 올린 영상 (24시간)없음", "false"]] and got["pubs"] == []
 
 
 def _yt_view(bot: DealBot, raw: dict | None) -> dict:
@@ -771,7 +779,7 @@ def test_redesigned_shorts_todo_tab_excludes_auto_yt_and_pin_comment_keeps_real_
         assert "고마운 이야기 목소리 고르기" in joined_todos and "업로드 실패 쇼츠" in joined_todos
         assert "자동 공개 완료 쇼츠" not in joined_todos and "자동 예약 대기 쇼츠" not in joined_todos and "검수 대기 쇼츠" not in joined_todos
         assert got["auto"] and "오늘 공개 1 · 자동 예약 2 · 검수 중 1" in got["auto"][0]
-        assert "고정댓글은 알림만" in got["auto"][0]
+        assert "고정댓글은 알림만" not in got["auto"][0]  # 12/30 주인: 낡은 글 지움 (고정댓글은 맨 위 '영상 올린 뒤 할 일' 칸에서)
 
 
 async def _noop_async() -> None:

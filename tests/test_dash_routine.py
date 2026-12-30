@@ -472,7 +472,8 @@ def test_todo_tab_has_video_box() -> None:
     rt = (STATIC / "routine.js").read_text(encoding="utf-8")
     app = (STATIC / "app.js").read_text(encoding="utf-8")
     assert "fetch('/dashboard/api/uploads'" in rt and "action: 'uploads.done'" in rt
-    assert "'지금 내가 할 일'" in rt and "'자동 발행 현황'" in rt and "고정댓글은 알림만" in rt
+    # 12/30 주인: 고정댓글·관련 영상은 맨 위 '영상 올린 뒤 할 일' 칸(쇼츠 총괄 목록)에서 할 일로 — 낡은 '할일에 넣지 않아요 (고정댓글은 알림만)' 글은 지움
+    assert "'지금 내가 할 일'" in rt and "'자동 발행 현황'" in rt and "고정댓글은 알림만" not in rt and "'영상 올린 뒤 할 일'" in rt
     # 12/11 오후 주인 '숏폼 롱폼도 넣어는 줘야지' — 숏폼·롱폼 칸 다시 · /api/uploads 다시 받음 (블로그별 보기일 때)
     assert "['shorts', '숏폼·롱폼']" in app and "i.kind !== 'uploads'" in app and "if (by()) { const u = await fetch('/dashboard/api/uploads'" in rt
 

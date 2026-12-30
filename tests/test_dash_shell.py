@@ -406,6 +406,10 @@ ROUTINE_JS_GZIP_MAX += 192
 ROUTINE_JS_MAX += 768
 # 12/23: 할 일 탭 '🎨 대표 시안 보기 (n편)' 한 줄 → /dashboard/cover_preview/ (coverprev.py — app.js 무접촉) +133 B
 ROUTINE_JS_MAX += 256
+# 12/30: 할 일 탭 맨 위 '영상 올린 뒤 할 일' 칸 (주인 12/30 '대시보드 안에서 대시보드 디자인으로' — shtodo.py 목록 · 썸네일·단추·보고 답할 것)
+# + '할 일 N개'·탭 숫자에 남은 일 더함 + '오늘 올린 영상' 접기 (app.js 무접촉) → 40824 B / 13886 B
+ROUTINE_JS_MAX += 5120
+ROUTINE_JS_GZIP_MAX += 1408
 
 
 def test_asset_budgets() -> None:
