@@ -683,7 +683,7 @@ class DealReelConfig(BaseModel):
     # 완전 자동 (주인 12/29 — 찾기·고르기·제작·발행 모두 · 끄기 스위치 있음)
     auto: DealReelAutoConfig = Field(default_factory=DealReelAutoConfig)
     # 스톡(Pexels·Pixabay)·브랜드 허락 공식 영상 '완전 자동' 갈래는 설정이 없다 — 코드 상수 dealreel.STOCK_AUTO_ENABLED
-    # (주인 12/30: 켬 — 12/15·12/23 '접음' 바꿈. 키가 없으면 조용히 건너뜀 · 라이선스 확인·광고 고지·레퍼럴·하루 2편 그대로)
+    # (주인 12/30 10:28: 다시 끔 — 스톡 영상은 AI 티, 실제 물건 영상만. 아침 fdc89b7 켬을 되돌림)
 
 
 class InstagramUnitConfig(BaseModel):

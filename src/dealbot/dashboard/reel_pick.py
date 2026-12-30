@@ -68,6 +68,29 @@ STATE_EXCLUDED = "excluded"
 
 GATE_NOTE = "새 기준 후보 표에서 주인이 'OK' 한 후보만 릴스로 만들어요 (주인 12/25)"
 
+# 원본 영상 영구 제외 (영상 id → 까닭). 서버 DB 를 손으로 못 고치니 코드로 막는다 — 후보 표·자동 OK·제작(쇼츠 서버 부탁)·자동 발행 입구 모두.
+# 신고 출처 제외(reported_sources)는 채널 단위라, 채널은 멀쩡하고 그 영상만 안 맞을 때 여기에 적는다.
+BLOCKED_SOURCE_IDS: dict[str, str] = {
+    # 주인 12/30 확인 — 영상 속 물건(철사·나무 손잡이 긁개)과 연결 상품(글리너 스위프트)이 다름
+    "9tY04vLj_yg": "영상·상품 물건 다름(영상 철사·나무 손잡이 긁개 ↔ 상품 글리너 스위프트) — 주인 12/30",
+}
+
+
+def blocked_source_why(cand: dict[str, Any] | None = None, *, video_id: str = "", urls: tuple[str, ...] = ()) -> str:
+    """제외 목록에 있는 원본 영상이면 까닭, 아니면 ''. 후보(video_id·source_url·video_url) 또는 id·주소를 직접 받는다."""
+    ids: list[str] = [str(video_id or "").strip()]
+    texts: list[str] = [str(u or "") for u in urls]
+    if isinstance(cand, dict):
+        ids += [str(cand.get("video_id") or "").strip(), str(cand.get("source_video_id") or "").strip()]
+        texts += [str(cand.get("source_url") or ""), str(cand.get("video_url") or "")]
+    for bid, why in BLOCKED_SOURCE_IDS.items():
+        if bid in ids:
+            return why
+        pat = re.compile(r"(?<![A-Za-z0-9_-])" + re.escape(bid) + r"(?![A-Za-z0-9_-])")
+        if any(t and pat.search(t) for t in texts):
+            return why
+    return ""
+
 
 def cfg_from(bot: Any) -> dict[str, Any]:
     """설정 deal_reel.pick → 기준 값 (없거나 깨지면 기본값)."""
@@ -606,6 +629,9 @@ def evaluate(cand: dict[str, Any], cfg: dict[str, Any] | None = None) -> dict[st
     mm = types_mismatch(vtitle, title, vdesc, kw)
     if mm:
         excluded.insert(0, f"영상·상품 물건 다름(영상 {mm[0]} ↔ 상품 {mm[1]})")
+    b_why = blocked_source_why(cand)
+    if b_why:
+        excluded.insert(0, f"원본 영상 제외 목록: {b_why}")
 
     # 출처 채널 — 공식·신뢰 채널 우선 (국가 설정)
     s_ok, s_text, s_why, s_bonus = source_check(cand, c, product_title=title, brand=brand)
@@ -671,6 +697,12 @@ def annotate(cands: list[dict[str, Any]], cfg: dict[str, Any] | None = None) -> 
             c["pick"] = evaluate(c, cfg)
             changed = True
         st = c.get("pick_state")
+        if blocked_source_why(c):  # 제외 목록 영상은 주인·자동 OK 가 있어도 표에서 뺀다 (옛 판 pick 도)
+            if c["pick"].get("ok") or st != STATE_EXCLUDED:
+                c["pick"] = evaluate(c, cfg)
+                c["pick_state"] = STATE_EXCLUDED
+                changed = True
+            continue
         if st in (STATE_APPROVED, STATE_SKIPPED):
             continue
         want = STATE_TABLE if c["pick"].get("ok") else STATE_EXCLUDED
@@ -684,6 +716,8 @@ def gate_ok(cand: dict[str, Any] | None) -> bool:
     """이 후보로 릴스를 만들어도 되나 — 주인이 OK 한 후보만.
     pick_state 가 아직 없는 옛 후보(새 기준을 안 본 것)는 상태 화면을 열 때 매겨지므로, 매겨진 뒤에는 OK 가 있어야 한다."""
     if not isinstance(cand, dict):
+        return False
+    if blocked_source_why(cand):
         return False
     if not GATE_ENABLED:
         return True

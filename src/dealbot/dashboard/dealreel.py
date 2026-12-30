@@ -39,8 +39,8 @@
 12/23 2차 검수 (코드로 잠금):
   - 인스타 후보는 한 번 실패하면(까닭 무관) 영구 '폰에서 저장' — 버리기·실패 표시 지우기로 안 풀림, 그 주소는 어느 길로도 쇼츠 서버에 다시 안 감.
   - 게시물 번호는 지어내지 않는다 — 인스타가 번호를 안 주면 published_unconfirmed (DM 안 켬 · 다시 발행 안 됨 · 급한 알림).
-  - 스톡 '완전 자동' 갈래(run_auto_legal · auto_run)는 STOCK_AUTO_ENABLED 코드 상수 — 주인 12/30 켬 (12/15·12/23 접음을 바꿈).
-    Pexels·Pixabay 키 또는 브랜드 허락 공식 영상이 없으면 조용히 건너뜀. 라이선스(STOCK_LICENSES·brand_authorized)가 확인된 영상만.
+  - 스톡 '완전 자동' 갈래(run_auto_legal · auto_run)는 STOCK_AUTO_ENABLED 코드 상수 — 주인 12/30 10:28 다시 끔 (아침 fdc89b7 켬을 되돌림:
+    스톡 영상은 AI 티가 나서 사고 싶지 않다 — 실제 신박한 물건을 실제로 쓰는 영상만). 켜면 키·공식 영상 없을 때 건너뜀·라이선스 확인 영상만 (코드는 남김).
   - 신고 처리 순서: 상태 저장 → DM 끔 → 출처 영구 제외 → 같은 출처 후보·미리보기 버림 → 인스타 지우기 (지우기가 실패해도 앞의 것은 끝나 있음).
     같은 출처로 올린 다른 릴스는 알림(reel_takedown · 급함 · 게시물 링크)에 적는다.
   - 발행은 하루 DAILY_PUBLISH_CAP(2)편까지, 24시간 넘었거나 가격이 바뀐 미리보기는 발행 안 됨.
@@ -135,10 +135,11 @@ RANGE_CHUNK = 4 * 1024 * 1024
 TAKEDOWN_MANUAL = "manual_needed"
 # 주인 12/23 (2차 검수): 하루 발행 상한 — 코드로 막는다 (설정 deal_reel.daily_publish_cap 은 낮추기만 됨)
 DAILY_PUBLISH_CAP = 2
-# 스톡(Pexels·Pixabay)·브랜드 허락 공식 영상 '완전 자동' 갈래 — 주인 12/30 '무료 허가 영상 자동으로 써' 로 켬 (12/15·12/23 접음을 바꿈).
+# 스톡(Pexels·Pixabay)·브랜드 허락 공식 영상 '완전 자동' 갈래 — 주인 12/30 10:28 — 스톡 영상은 AI 티, 실제 물건 영상만 → 다시 끔
+# (12/30 아침 fdc89b7 '무료 허가 영상 자동으로 써' 켬을 되돌림 · 12/15·12/23 접음과 같음). 아래 켰을 때의 규칙은 코드에 남김 (꺼져 있어 안 돎).
 # 코드 상수 (설정으로 켜고 끄는 칸 없음). 키가 없으면 조용히 건너뜀 · 상업 이용 라이선스가 확인된 영상만(rights stock_license·brand_authorized) ·
 # 레퍼럴 상품만 · 미리보기 → (완전 자동이 켜져 있으면) 자동 발행 문(광고 고지·안 쓰는 말·쇼츠 깨끗함·하루 2편·발행 시각 창) 그대로.
-STOCK_AUTO_ENABLED = True
+STOCK_AUTO_ENABLED = False
 STOCK_NO_KEY_NOTE = "무료 영상 키(Pexels·Pixabay)도 브랜드 허락 공식 영상도 없어 건너뛰었어요"
 STOCK_AUTO_OFF_NOTE = "완전 자동(스톡 영상) 갈래는 접었어요 — 후보에서 '서버로 받기'나 저장 영상 올리기로 만들어 주세요"
 KV_IG_FAILED_URLS = "dealreel:ig_failed_urls"  # 한 번이라도 받기에 실패한 인스타 주소 (다시 쇼츠 서버로 보내지 않음 — 지우는 길 없음)
@@ -1233,6 +1234,11 @@ class DealReelDesk:
         if not ok_ref:
             return None, (400, "no_referral", f"레퍼럴 확인 실패: {ref_msg}")
 
+        # 2-1) 원본 영상 제외 목록 (reel_pick.BLOCKED_SOURCE_IDS — 영상·상품 물건 다름 등) — 어느 길로 와도 쇼츠 서버로 안 보냄
+        b_why = reel_pick.blocked_source_why(video_id=source_video_id, urls=(source_url, video_url))
+        if b_why:
+            return None, (409, "source_blocked", f"이 원본 영상은 쓰지 않아요 — {b_why}"[:240])
+
         # 3) 출처 필수 + 신고 출처 차단
         credit = normalize_credit(source_credit)
         if not credit:
@@ -2121,7 +2127,7 @@ class DealReelDesk:
     async def run_auto_legal(self) -> dict[str, Any]:
         """① 완전 자동 갈래: 합법 무료 영상(Pexels·Pixabay) 또는 브랜드 허락 공식 영상만 사용.
         퀄리티 기준 미달이거나 레퍼럴 상품이 없으면 올리지 않는다(하루 편수 강제 없음).
-        주인 12/30: 켬 (STOCK_AUTO_ENABLED — 12/15·12/23 접음을 바꿈). 키·공식 영상 목록이 없으면 조용히 건너뜀.
+        주인 12/30 10:28: 다시 끔 (STOCK_AUTO_ENABLED False — 스톡 영상은 AI 티, 실제 물건 영상만). 켜면 키·공식 영상 목록이 없을 때 조용히 건너뜀.
         상업 이용 라이선스가 확인된 영상만 (스톡 license 가 STOCK_LICENSES 안 · 공식 영상은 brand_authorized) — 권리 칸(source_rights)을
         쇼츠 서버에 그대로 보내고, 발행은 미리보기 → 자동 발행 문(광고 고지·안 쓰는 말·쇼츠 깨끗함·하루 2편·발행 시각 창) 그대로."""
         if not STOCK_AUTO_ENABLED:
@@ -2296,6 +2302,10 @@ class DealReelDesk:
         is_auto = target.get("track") == reel_auto.AUTO_TRACK
         cid = str(target.get("candidate_id") or "")
         title = str((target.get("deal") or {}).get("title") or reel_id)[:40]
+        b_why = reel_pick.blocked_source_why(video_id=str(target.get("source_video_id") or ""),
+                                             urls=(str(target.get("source_url") or ""), str(target.get("video_url") or "")))
+        if b_why:  # 제외 목록 영상으로 이미 만든 미리보기는 자동으로 올리지 않는다
+            return self._auto_reject(target, [f"원본 영상 제외 목록: {b_why}"], code="source_blocked", now=now)
         caption = build_reel_caption(target.get("deal") or {}, source_credit=str(target.get("source_credit") or ""),
                                      highlights=list(target.get("highlights") or []), reel=target)
         # 쇼츠 서버 최종 판정 auto_publish_ok === true 일 때만 (12/29 쇼츠 총괄 6 약속) — 칸이 없으면(옛 판) 미리보기에서 기다림
@@ -2465,7 +2475,14 @@ class DealReelDesk:
         if reel_auto._day_count(db, reel_auto.KV_ATTEMPTS, day) >= int(c["attempts_day"]):
             return {"skipped": "attempts_day"}
         cands = reel_finder.load_candidates(db)
-        if reel_pick.annotate(cands, pick_cfg):
+        changed = reel_pick.annotate(cands, pick_cfg)
+        for x in cands:  # 제외 목록 영상이 이미 자동 OK 됐으면 OK 를 거둔다 (한 주 상한에서도 빠짐)
+            if isinstance(x, dict) and x.get("auto_approved") and reel_pick.blocked_source_why(x):
+                x["auto_approved"] = False
+                x["auto_skip"] = "원본 영상 제외 목록"
+                reel_pick.drop_approval(db, str(x.get("id") or ""))
+                changed = True
+        if changed:
             reel_finder.save_candidates(db, cands)
         resume = [x for x in cands if x.get("auto_approved") and x.get("pick_state") == reel_pick.STATE_APPROVED
                   and x.get("status") == "pending" and not x.get("auto_skip")]

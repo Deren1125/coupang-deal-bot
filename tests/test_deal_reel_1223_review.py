@@ -307,7 +307,43 @@ async def test_dry_run_and_legacy_fake_ids_are_never_used(bot: DealBot, monkeypa
     assert alerts[-1]["kind"] == "reel_takedown"
 
 
-# ---------------------------------------------------------------- (4) 스톡 '완전 자동' 갈래 — 주인 12/30 켬 (12/15·12/23 접음 바꿈)
+# ---------------------------------------------------------------- (4) 스톡 '완전 자동' 갈래는 코드로 꺼짐 — 주인 12/30 10:28 다시 끔 (아침 fdc89b7 켬 되돌림 · 스톡 영상은 AI 티)
+async def test_stock_auto_path_is_off_even_with_api_keys(bot: DealBot, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PEXELS_API_KEY", "px-key-later")
+    monkeypatch.setenv("PIXABAY_API_KEY", "pb-key-later")
+    monkeypatch.delenv("YOUTUBE_API_KEY", raising=False)
+    desk = bot.dashboard.api.dealreel  # type: ignore[union-attr]
+    h = session_headers(bot)
+    queued(bot, product_id="coupang:spin1", name="전동 청소솔 무선 브러시", shop="coupang", price=19900,
+           affiliate_url="https://link.coupang.com/a/bSpin1")
+    bot.db.kv_set(reel_finder.KV_OFFICIAL_VIDEOS, json.dumps([{"product_id": "coupang:spin1", "video_url": "https://brand.example/v.mp4"}]))
+    shorts_calls: list[dict[str, Any]] = []
+    stock_calls: list[str] = []
+    pub_log: list[tuple[str, str]] = []
+
+    async def stock(kw: str) -> dict[str, Any]:
+        stock_calls.append(kw)
+        return {"video_url": "https://videos.pexels.com/high.mp4", "source_credit": "Pexels/X", "source_video_id": "px1", "quality_score": 95.0}
+
+    desk.stock_fetch_fn = stock
+    desk.shorts_call_fn = _ok_shorts(shorts_calls)
+    desk.publish_fn = _publisher(pub_log)
+    assert dealreel.STOCK_AUTO_ENABLED is False
+    assert not hasattr(DealReelConfig(), "stock_auto_enabled")  # 설정으로 켜는 칸이 없다
+    res = await desk.run_auto_legal()
+    assert res["published"] is False and res["disabled"] is True
+    st, d, _ = await post_json(bot, f"{API}/auto_run", {}, h)
+    assert st == 200 and d["disabled"] is True and "접었" in d["reason"]
+    # 1분 주기 tick 이 낮 시간에 돌아도 자동 갈래는 아무것도 안 함
+    ran = await reel_finder.tick(bot, now=datetime(2026, 12, 23, 3, 0, tzinfo=UTC))  # 12:00 KST
+    assert not any(str(x).startswith("reel_auto") for x in ran)
+    assert bot.db.kv_get(reel_finder.KV_LAST_AUTO_AT) is None
+    assert stock_calls == [] and shorts_calls == [] and pub_log == [] and desk._load()["reels"] == []
+    js = (STATIC_DIR / "dealreel.js").read_text(encoding="utf-8")
+    assert "data.stock_auto" in js
+
+
+# ---------------------------------------------------------------- (4-1) 상수를 켠 시험에서만 (운영 코드는 꺼짐)
 # 켜졌어도 상업 이용 라이선스가 확인 안 된 영상(license 없음)·brand_authorized 표시 없는 공식 영상은 쓰지 않는다.
 async def test_stock_auto_on_but_unlicensed_videos_never_used(bot: DealBot, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PEXELS_API_KEY", "px-key-later")
@@ -329,8 +365,7 @@ async def test_stock_auto_on_but_unlicensed_videos_never_used(bot: DealBot, monk
     desk.stock_fetch_fn = stock
     desk.shorts_call_fn = _ok_shorts(shorts_calls)
     desk.publish_fn = _publisher(pub_log)
-    assert dealreel.STOCK_AUTO_ENABLED is True
-    assert not hasattr(DealReelConfig(), "stock_auto_enabled")  # 설정으로 켜고 끄는 칸은 없다 (코드 상수)
+    monkeypatch.setattr(dealreel, "STOCK_AUTO_ENABLED", True)  # 주인 12/30 10:28 다시 끔 — 켰을 때 규칙만 시험
     res = await desk.run_auto_legal()
     assert res["published"] is False and not res.get("disabled") and "preview" not in res
     st, d, _ = await post_json(bot, f"{API}/auto_run", {}, h)

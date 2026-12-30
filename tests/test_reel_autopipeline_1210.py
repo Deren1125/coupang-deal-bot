@@ -255,12 +255,17 @@ async def test_viral_finder_pwa_share_target_and_legal_auto_track(bot: DealBot, 
         }
 
     desk.stock_fetch_fn = high_quality_stock
-    # 주인 12/30: 스톡 '완전 자동' 갈래 켬 (12/15·12/23 접음 바꿈) — 상업 이용 라이선스가 적혀 있지 않은 영상은 좋아도 쓰지 않는다
-    assert dealreel.STOCK_AUTO_ENABLED is True
+    # 주인 12/30 10:28: 스톡 '완전 자동' 갈래 다시 끔 (스톡 영상은 AI 티) — 좋은 영상이 있어도 쇼츠 서버를 부르지 않고 아무것도 안 만든다
+    st_off, res_off, _ = await post_json(bot, "/dashboard/api/dealreel/auto_run", {}, h)
+    assert st_off == 200 and res_off["published"] is False and res_off["disabled"] is True and "preview" not in res_off
+    assert dealreel.STOCK_AUTO_ENABLED is False and len(pub_log) == 1
+    _st_s, d_s, _ = await get_json(bot, "/dashboard/api/dealreel/state", h)
+    assert d_s["stock_auto"] is False and not [r for r in d_s["reels"] if r["track"] == "auto"]
+    # (켰을 때의 '라이선스 없는 영상 안 씀 · 미리보기까지만' 은 상수를 켠 시험에서만 확인 — 운영 코드는 꺼짐)
+    monkeypatch.setattr(dealreel, "STOCK_AUTO_ENABLED", True)
     st_nolic, res_nolic, _ = await post_json(bot, "/dashboard/api/dealreel/auto_run", {}, h)
     assert st_nolic == 200 and res_nolic["published"] is False and "preview" not in res_nolic
-    _st_s, d_s, _ = await get_json(bot, "/dashboard/api/dealreel/state", h)
-    assert d_s["stock_auto"] is True and not [r for r in d_s["reels"] if r["track"] == "auto"] and len(pub_log) == 1
+    assert len(pub_log) == 1
 
     async def licensed_stock(kw: str) -> dict[str, Any]:
         return {**(await high_quality_stock(kw)), "license": "pexels_commercial_free"}

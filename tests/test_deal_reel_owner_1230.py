@@ -205,9 +205,10 @@ def test_card_bg_not_blurred_defaults(bot: DealBot) -> None:
     assert "흐리게·어둡게" not in js
 
 
-# ---------------------------------------------------------------- 무료 허가 영상 자동 갈래 켬
-async def test_stock_auto_on_skips_quietly_without_key(bot: DealBot) -> None:
-    assert dealreel.STOCK_AUTO_ENABLED is True
+# ---------------------------------------------------------------- 무료 허가 영상 자동 갈래 — 주인 12/30 10:28 다시 끔
+# (운영 코드는 꺼짐 — tests/test_deal_reel_stockoff_1230.py. 아래는 상수를 켰을 때의 규칙만)
+async def test_stock_auto_on_skips_quietly_without_key(bot: DealBot, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(dealreel, "STOCK_AUTO_ENABLED", True)
     desk = A._desk(bot)
     calls: list[dict[str, Any]] = []
     desk.shorts_call_fn = A._shorts(calls)
@@ -222,6 +223,7 @@ async def test_stock_auto_on_skips_quietly_without_key(bot: DealBot) -> None:
 
 
 async def test_stock_licensed_video_goes_through_auto_gate_with_credit(bot: DealBot, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(dealreel, "STOCK_AUTO_ENABLED", True)
     monkeypatch.setenv("PEXELS_API_KEY", "px-test")
     desk = A._desk(bot)
     calls: list[dict[str, Any]] = []
