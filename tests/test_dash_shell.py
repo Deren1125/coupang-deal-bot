@@ -410,6 +410,9 @@ ROUTINE_JS_MAX += 256
 # + '할 일 N개'·탭 숫자에 남은 일 더함 + '오늘 올린 영상' 접기 (app.js 무접촉) → 40824 B / 13886 B
 ROUTINE_JS_MAX += 5120
 ROUTINE_JS_GZIP_MAX += 1408
+# 12/30 오후: 그 칸 아래 '좋아요 누를 댓글 N개' 접는 칸 (쇼츠 총괄 6 likes — 열기·눌렀어요 → POST …/like_done · 할 일 수에 안 셈) → 42448 B / 14326 B
+ROUTINE_JS_MAX += 1536
+ROUTINE_JS_GZIP_MAX += 384
 
 
 def test_asset_budgets() -> None:

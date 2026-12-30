@@ -25,6 +25,7 @@
   GET  /dashboard/api/routine           오늘 할 일 칸 (routine.view — 할 일 탭을 열 때만, 첫 상태 값 예산 밖 · no-store)
   GET  /dashboard/api/uploads           올리기 할 일 칸 (uploadplan.view — SNS 탭 '올리기'를 열 때만 · no-store)
   GET  /dashboard/api/shorts_todo       영상 올린 뒤 할 일 (shtodo.view — 쇼츠 총괄 link/state.json 고정 주소 읽기만 · 2분 기억 · no-store) · …/thumb?id= 썸네일 중계
+  POST /dashboard/api/shorts_todo/like_done  좋아요 누를 댓글 '눌렀어요' {id} → kv (shtodo.like_done — 같은 사이트 + X-Dash-Token · 최근 500개 · 할 일 수에 안 셈)
   GET  /dashboard/api/accounts          계정 정리 표 (accounts_map.view — 연결 탭 '계정 정리 (구글·인스타)'를 펼칠 때만 · 상수 · 쓰임만, 주소·비밀 없음)
   GET  /dashboard/api/dashacct          대시보드 로그인 칸 (dashacct.py — 아이디만 · no-store) · POST …/reveal (비밀번호 10초 보기, 1분 5번) · POST …/save (바꾸기)
   GET  /dashboard/api/kkumi_api         에디터 길(하루치 v20) 켜기·끄기 화면 · POST 같은 주소 on=1|0 → kv kkumi_api (주인 12/26 밤 — 로그인 아래 · kkumi.switch_page)
@@ -219,6 +220,7 @@ class DashApi:
         self.today_rate = RateWindow(30, 60.0)
         self.upload_rate = RateWindow(60, 600.0)
         self.sub_rate = RateWindow(10, 3600.0)
+        self.like_rate = RateWindow(60, 60.0)  # 좋아요 '눌렀어요' (12/30)
         self.cmtcap_rate = RateWindow(120, 600.0)  # 독자 댓글 (11/27 — 통계 보내기와 같은 한도 · 책갈피는 하루 한 번 블로그 셋)
         self.statscap_rate = RateWindow(120, 600.0)  # 통계 보내기 (손님마다 10분에 120번 — 11/12 한 번 누르면 40개까지)
         self.ablyrank_rate = RateWindow(20, 600.0)  # Ably 랭킹 보내기 (손님마다 10분에 20번)
@@ -311,6 +313,7 @@ class DashApi:
         web.route(f"{API}/uploads", self.uploads_plan)
         web.route(f"{API}/shorts_todo", self.shorts_todo)  # 영상 올린 뒤 할 일 (12/30 — shtodo.py · 고정 주소 하나만 읽기)
         web.route(f"{API}/shorts_todo/thumb", self.shorts_todo_thumb)
+        web.route_json(f"{API}/shorts_todo/like_done", self.shorts_todo_like_done, max_body=512)  # 좋아요 누를 댓글 '눌렀어요' (12/30 — kv)
         web.route(f"{API}/kkumi", self.kkumi)
         web.route(f"{API}/kkumi_api", self.kkumi_api)  # 에디터 길(하루치 v20) 켜기·끄기 화면 (주인 12/26 밤 — 사파리에서 주소로 · kkumi.switch_page)
         web.route_post(f"{API}/kkumi_api", self.kkumi_api_set, max_body=200)
@@ -764,7 +767,26 @@ class DashApi:
 
         from dealbot.dashboard import shtodo
 
-        return jresp(200, await shtodo.view(ZoneInfo(self.bot.settings.app.timezone)), {"Cache-Control": "no-store"})
+        v = await shtodo.view(ZoneInfo(self.bot.settings.app.timezone))
+        return jresp(200, shtodo.with_likes(self.bot.db, v), {"Cache-Control": "no-store"})
+
+    async def shorts_todo_like_done(self, body: dict[str, Any], headers: dict[str, str]) -> Any:
+        """좋아요 누를 댓글 '눌렀어요' {id} (쇼츠 총괄 6 12/30) → 대시보드 kv (같은 사이트 + X-Dash-Token · id 모양만 · 최근 500개)."""
+        from dealbot.dashboard import shtodo
+
+        g = self.guard(headers)
+        if len(g) == 4:
+            return g
+        caller = g[0]  # type: ignore[index]
+        if not self.like_rate.hit(caller.session):
+            return err(429, "rate", "너무 자주 눌렀어요 — 잠시 뒤 다시")
+        vid = body.get("id")
+        ok = shtodo.like_done(self.bot.db, vid)
+        self.audit(session8=caller.session, client8=caller.client8, action="shorts_todo.like_done", target=vid[:64] if ok else "", args={},
+                   code="done" if ok else "bad_args", action_id=None)
+        if not ok:
+            return err(400, "bad_args", "잘못된 id 예요")
+        return jresp(200, {"status": "ok"}, {"Cache-Control": "no-store"})
 
     async def shorts_todo_thumb(self, query: dict[str, str]) -> Any:
         """그 목록 영상의 썸네일만 같은 출처로 (CSP img-src 'self') — id 만 받고 주소는 받지 않음."""

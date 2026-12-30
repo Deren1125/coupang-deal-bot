@@ -100,10 +100,10 @@ function recount() {
   }
 }
 
-async function send(body) {
+async function send(body, u) {
   let r = null, d = {};
   try {
-    r = await fetch('/dashboard/api/action', {method: 'POST', credentials: 'same-origin', cache: 'no-store',
+    r = await fetch(u || '/dashboard/api/action', {method: 'POST', credentials: 'same-origin', cache: 'no-store',
       headers: {'Content-Type': 'application/json', 'X-Dash-Token': csrf()}, body: JSON.stringify(body)});
     d = await r.json().catch(() => ({}));
   } catch (x) { r = null; }
@@ -420,6 +420,23 @@ function svid(v) {
 }
 const sask = a => el('div', {class: 'it mi', 'data-id': 'ask:' + a.id}, el('span', {class: 'cb', style: 'opacity:.35'}, '?'),
   el('div', {class: 'grow'}, el('span', {class: 't'}, a.title || a.note), a.title && a.note ? el('span', {class: 's'}, a.note) : null, a.url ? el('div', {class: 'bt'}, ext(a.url, '열기 ↗')) : null));
+// 좋아요 누를 댓글 (쇼츠 총괄 6 12/30 — API 로 못 누름, 주인이 유튜브에서 직접) · 기본 접힘 · '눌렀어요' → 그 줄 빠짐 (kv) · 할 일 수에 안 셈
+let lkO = false;
+const lkd = new Set();
+const slk = () => sok() && Array.isArray(sq.likes) ? sq.likes.filter(x => x && x.id && x.url && !lkd.has(x.id)) : [];
+async function lkdone(x) {
+  lkd.add(x.id); sht();
+  const [st, d] = await send({id: x.id}, '/dashboard/api/shorts_todo/like_done');
+  if (!(st === 200 && d.status === 'ok')) { lkd.delete(x.id); sht(); toast(why(st, d, '저장하지 못했어요 — 잠시 뒤 다시')); }
+}
+function slikes() {
+  const ls = slk();
+  return ls.length ? [el('div', {class: 'box', id: 'shl', style: 'margin:-12px 0 20px'}, el('button', {class: 'sl', type: 'button', 'aria-expanded': lkO ? 'true' : 'false', onclick: () => { lkO = !lkO; sht(); }},
+    el('b', {}, `${lkO ? '▾' : '▸'} 좋아요 누를 댓글 ${ls.length}개`), el('span', {}, lkO ? '접기' : '유튜브에서 직접')),
+  lkO ? ls.map(x => el('div', {class: 'it mi', 'data-id': 'lk:' + x.id}, el('span', {class: 'cb', style: 'opacity:.35'}, '👍'),
+    el('div', {class: 'grow'}, el('span', {class: 't'}, x.title || '(제목 없음)'), x.channel ? el('span', {class: 's'}, x.channel) : null,
+      el('div', {class: 'bt'}, ext(x.url, '열기 ↗', ' ac'), el('button', {class: 'sm', type: 'button', role: 'checkbox', 'aria-checked': 'false', onclick: () => lkdone(x)}, '☐ 눌렀어요'))))) : null)] : [];  // sbx.replaceChildren 에 펼쳐 넣음 (null 은 글자로 들어감)
+}
 function sht() {
   if (!sq) return null;
   if (!sbx) sbx = el('section', {id: 'sht', class: 'rt', 'aria-label': '영상 올린 뒤 할 일'});
@@ -427,7 +444,7 @@ function sht() {
   sbx.replaceChildren(el('div', {class: 'top', style: 'margin:4px 0 6px'}, el('h2', {}, '영상 올린 뒤 할 일' + (n ? ` ${n}개` : '')),
     sq.at ? el('span', {class: 'sub', style: 'flex:none'}, sq.at) : null, el('button', {class: 'lnk', type: 'button', onclick: load}, '다시 보기')),
     el('div', {class: 'box'}, !sok() ? el('p', {class: 'note', style: 'margin:10px 0'}, `목록을 못 읽었어요 (${sq.hm})`)
-      : vs.length || as.length ? [vs.map(svid), as.length ? [sh('보고 답할 것', as.length), as.map(sask)] : null] : el('p', {class: 'note', style: 'margin:10px 0'}, '할 일 없음 ✓')));
+      : vs.length || as.length ? [vs.map(svid), as.length ? [sh('보고 답할 것', as.length), as.map(sask)] : null] : el('p', {class: 'note', style: 'margin:10px 0'}, '할 일 없음 ✓')), ...slikes());
   return sbx;
 }
 function pat(id, f) {  // app.js 가 쓴 글(b)에 더한 글(x) — app.js 가 다시 쓰면 그 글에 다시 더함
@@ -452,7 +469,7 @@ function draw() {
   const ok = !!(data && data.slots && data.total), ab = ably(), top = by() ? null : rising(), st = data && data.stats && el('p', {class: 'note'}, '📊 ' + data.stats),
     sd = data && data.stale_dropped && el('p', {class: 'note'}, '🧹 ' + data.stale_dropped),
     cv = data && data.cv && el('p', {class: 'note'}, '🎨 ', el('a', {class: 'lnk', href: data.cv.url}, data.cv.label));
-  const sx = !(W.SBHub && W.SBHub.page && W.SBHub.page()) && (sleft() || (sok() && sq.ask.length)) ? sht() : null;  // 시간대별 보기: 이 칸 맨 위 (할 일 있을 때만)
+  const sx = !(W.SBHub && W.SBHub.page && W.SBHub.page()) && (sleft() || (sok() && sq.ask.length) || slk().length) ? sht() : null;  // 시간대별 보기: 이 칸 맨 위 (할 일 있을 때만)
   box.hidden = !ok && !ab.length && !top && !st && !sd && !cv && !sx;
   if (box.hidden) { box.replaceChildren(); return; }
   const bar = el('i');
