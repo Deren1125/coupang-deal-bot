@@ -685,6 +685,26 @@ async function autoSwitch(turnOn) {
   draw();
 }
 
+// 주인 12/30 계정 보호 — 인스타 저작권·커뮤니티 경고를 받으면 '경고 받음' 한 번 → 자동 발행 멈춤 (서버 kv · 주인만 지움)
+async function strikeAct(action) {
+  if (autoBusy) return;
+  const ask = action === 'clear'
+    ? '인스타 경고 기록을 지울까요? (경고가 풀렸을 때만 — 지우면 자동 발행 멈춤 하나가 풀려요)'
+    : '인스타에서 저작권·커뮤니티 경고를 받았나요? 기록하면 자동 발행을 멈춰요 (미리보기는 그대로)';
+  if (!W.confirm(ask)) return;
+  autoBusy = true;
+  draw();
+  try {
+    const {s, d} = await postJson('strike', {action, kind: 'other'});
+    toast(s === 200 && d.ok ? (d.text || '바꿨어요') : (d.text || '바꾸지 못했어요'));
+    await load();
+  } catch (e) {
+    toast('인터넷 연결을 확인해 주세요');
+  }
+  autoBusy = false;
+  draw();
+}
+
 // 알림 '내리기' → #/deal/takedown/<릴스 번호> : 한 번 확인 뒤 기존 '삭제됨' 처리 (댓글DM 끔 · 출처 제외 · 인스타 지우기 시도)
 async function takedownFromHash() {
   const m = /^#\/deal\/takedown\/(rl_[a-z0-9]{8,32})$/.exec(location.hash || '');
@@ -724,6 +744,11 @@ function renderAuto(a) {
     el('div', {class: 'dr-meta', text: String(a.text || '')}),
     // 주인 12/30 — 새 틀 전까지 자동 발행 멈춤 (서버 코드 상수 · 후보 찾기·미리보기는 그대로)
     a.publish_paused ? el('div', {class: 'dr-warn dr-pub-paused', text: '⏸ ' + String(a.paused_text || '자동 발행 멈춤(주인 12/30)')}) : null,
+    // 주인 12/30 계정 보호 — 인스타 경고 기록 (한 번이라도 있으면 자동 발행 멈춤)
+    a.strike ? el('div', {class: 'dr-warn dr-strike', text: String(a.strike_text || '⛔ 인스타 경고 기록됨 — 자동 발행 멈춤')}) : null,
+    el('div', {class: 'dr-row'},
+      a.strike ? el('button', {class: 'dr-btn', type: 'button', disabled: autoBusy, onclick: () => strikeAct('clear')}, '경고 기록 지우기')
+        : el('button', {class: 'dr-btn dn', type: 'button', disabled: autoBusy, onclick: () => strikeAct('record')}, '인스타 경고 받음')),
     lines,
     a.on ? el('div', {class: 'dr-meta', text: `다음 찾기 ${a.next_find || '-'} · 오늘 자동 OK ${(a.today || {}).approved || 0}/${(a.today || {}).max || 0} · 제작 시도 ${(a.today || {}).attempts || 0}/${(a.today || {}).attempts_max || 0} · 이번 주 ${(a.week || {}).used || 0}/${(a.week || {}).cap || 0} · 유튜브 몫 ${(a.today || {}).yt_units || 0}/${(a.today || {}).yt_cap || 0}`}) : null,
     q.length ? el('div', {class: 'dr-lbl'}, `만들기 줄 (${q.length})`, el('ul', {}, q.map(x => el('li', {text: `${x.title} · ${fmtWon(x.price)}${x.status === 'preview' ? ' — 만들어짐, 올리기 기다림' : ''}`})))) : null,
@@ -758,6 +783,7 @@ function renderPickTable(pt) {
   return el('div', {class: 'dr-pick'},
     el('strong', {text: '★ ' + String(pt.text || '새 기준 후보 표')}),
     el('div', {class: 'dr-meta', text: (pt.criteria || []).join(' · ')}),
+    pt.criteria_1230 ? el('div', {class: 'dr-meta', text: String(pt.criteria_1230)}) : null,
     capFull ? el('div', {class: 'dr-warn', text: `이번 주 OK ${pt.approved_week}/${pt.cap} — 다음 주(월요일)부터 다시 OK 할 수 있어요`}) : null,
     rows.length ? rows.map(r => {
       const ok = r.state === 'approved';
@@ -777,6 +803,10 @@ function renderPickTable(pt) {
           const mark = c.ok === true ? '✓' : (c.ok === false ? '✗' : '?');
           return el('span', {class: cls, text: `${mark} ${lbl}: ${c.text || ''}`});
         })),
+        // 12/30 — 영상 속 물건 = 연결 상품 근거 · 앞 3초 '불편→해결' · 같은 출처 계정 되풀이
+        r.match ? el('div', {class: 'dr-meta dr-pmatch', text: `${r.match.ok === true ? '✓' : (r.match.ok === false ? '✗' : '?')} 영상 물건 = 상품: ${r.match.text || ''}`}) : null,
+        r.hook ? el('div', {class: 'dr-meta dr-phook', text: `${r.hook.ok === true ? '✓' : '?'} 앞 3초 불편→해결: ${r.hook.text || ''}`}) : null,
+        r.repeat_block ? el('div', {class: 'dr-warn', text: r.repeat_block}) : null,
         (r.flags && r.flags.length) ? el('div', {class: 'dr-meta', text: '참고: ' + r.flags.join(' · ')}) : null,
         ok ? renderPlan(r.plan, r.id) : null,
         el('div', {class: 'dr-row'},

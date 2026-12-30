@@ -612,6 +612,10 @@ class DealReelPickConfig(BaseModel):
         "CH", "AT", "ES", "IT", "PT", "KR", "JP", "TW", "SG"])
     source_country_strict: bool = True
     source_min_subs: int = Field(10000, ge=0)     # 채널 국가를 모르고 구독자가 이보다 적으면 뺌 (구독자도 모르면 '?')
+    # 계정 보호 (주인 12/30 — 쇼핑 릴스 원본은 실제 사용 영상을 퍼오되 한 출처 계정 되풀이 금지): 같은 출처 계정(채널·인스타 계정)
+    # 영상은 최근 repeat_source_days 일에 repeat_source_max 편까지 — 넘으면 후보 단계에서 뺌 (0 = 안 봄)
+    repeat_source_days: int = Field(14, ge=0, le=365)
+    repeat_source_max: int = Field(1, ge=0, le=20)
 
 
 class DealReelAutoConfig(BaseModel):

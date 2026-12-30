@@ -28,6 +28,7 @@ from __future__ import annotations
 import json
 import logging
 import random
+import re
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -42,6 +43,17 @@ AUTO_TRACK = "auto_pick"
 # 코드 상수 — 설정(deal_reel.auto.enabled)·대시보드 '자동 다시 켜기'로 못 푼다 (서버 설정이 이기지 않게). 미리보기 '발행'(주인 누름)은 그대로.
 REEL_AUTO_PUBLISH_PAUSED = True
 PUBLISH_PAUSED_NOTE = "자동 발행 멈춤(주인 12/30) — 새 틀이 정해질 때까지 · 후보 찾기·미리보기 만들기는 그대로, 올리려면 미리보기에서 '발행'으로 직접"
+# 주인 12/30 계정 보호: 인스타 경고(저작권·커뮤니티 규정)가 한 번이라도 기록되면 자동 발행 멈춤 — kv 라 배포해도 그대로, 주인만 지움.
+# 기록 길: 대시보드 '경고 받음' 단추(주인) · 인스타 발행 오류 글에 저작권·지식재산·커뮤니티 규정 말이 보이면 자동.
+KV_STRIKE = "dealreel:ig_strike"          # {at, kind, note, by, n}
+STRIKE_KINDS: dict[str, str] = {"copyright": "저작권 경고", "community": "커뮤니티 규정 경고", "ig_error": "인스타 발행 오류(저작권·규정)",
+                                "other": "인스타 경고"}
+STRIKE_NOTE = "인스타 경고 기록됨 — 자동 발행 멈춤 (주인 12/30 계정 보호 · 주인이 '경고 기록 지우기'를 누를 때까지)"
+_STRIKE_ERR_RE = re.compile(
+    r"copyright|intellectual\s+property|infring|community\s+(?:guidelines|standards)|violat\w*\s+(?:our\s+)?(?:terms|policies)|"
+    r"저작권|지식\s*재산|커뮤니티\s*(?:가이드|규정|규칙)|권리\s*침해",
+    re.IGNORECASE,
+)
 KV_OFF = "dealreel:auto_off"              # 주인 '자동 끄기' {off, at}
 KV_FIND_SLOTS = "dealreel:auto_find_slots"  # {날짜: [찾은 시각표 칸]}
 KV_YT_UNITS = "dealreel:auto_yt_units"      # {날짜: 쓴 유튜브 몫}
@@ -104,7 +116,16 @@ SHORTS_CONTRACT: dict[str, Any] = {
     "music_field": "music",
     "edit_style_field": "edit_style",
     "required_fields": ("auto_publish_ok", "clean"),  # 둘 중 하나라도 없으면 옛 판 → '쇼츠 약속 기다림' (미리보기에 둠)
+    # ---- 주인 12/30 '그냥 퍼오는걸로' — 실제 사용 영상을 퍼와 우리 자막·효과를 얹을 때 쇼츠 서버가 지킬 것 (보내는 칸 · 쇼츠 서버가 처리)
+    "source_audio_field": "source_audio",        # "mute" — 원본 소리 끔 (우리 BGM 만)
+    "credit_overlay_field": "source_credit_overlay",  # True — 화면에 '영상: 출처' 표기 (캡션 '영상: …' 은 우리가 그대로 넣음)
 }
+SOURCE_AUDIO_MUTE = "mute"
+
+
+def source_handling_fields() -> dict[str, Any]:
+    """쇼츠 서버로 보내는 원본 다루기 칸 — 원본 소리 끔 · 화면 출처 표기 (단일·모음 모두 · 주인 12/30)."""
+    return {SHORTS_CONTRACT["source_audio_field"]: SOURCE_AUDIO_MUTE, SHORTS_CONTRACT["credit_overlay_field"]: True}
 EDIT_STYLE_STORY = "story_v1"
 # edit_style story_v1 길이 (쇼츠 약속 v2: 상품 하나 12~15초 · 모음 25~30초 — 0.2초 여유)
 STORY_SINGLE_RANGE = (11.8, 15.2)
@@ -366,6 +387,64 @@ def publish_paused() -> bool:
     return bool(REEL_AUTO_PUBLISH_PAUSED)
 
 
+def strike_state(db: Any) -> dict[str, Any]:
+    """인스타 경고 기록 ({} = 없음)."""
+    if db is None:
+        return {}
+    d = _kv_json(db, KV_STRIKE, {})
+    return d if d.get("at") else {}
+
+
+def strike_text(st: dict[str, Any] | None) -> str:
+    if not st:
+        return ""
+    kind = STRIKE_KINDS.get(str(st.get("kind") or ""), "인스타 경고")
+    when = str(st.get("at") or "")[:16].replace("T", " ")
+    note = str(st.get("note") or "").strip()
+    n = int(st.get("n") or 1)
+    return (f"⛔ {kind} 기록됨({when} UTC{' · ' + str(n) + '번' if n > 1 else ''}{' · ' + note[:60] if note else ''}) — "
+            "자동 발행 멈춤 (주인이 '경고 기록 지우기'를 누를 때까지 · 미리보기 '발행'은 주인이 직접)")
+
+
+def record_strike(db: Any, *, kind: str = "other", note: str = "", by: str = "owner", now: datetime | None = None) -> dict[str, Any]:
+    """경고를 기록한다 (주인 12/30 — 한 번이라도 기록되면 자동 발행 멈춤). 이미 있으면 횟수만 늘리고 첫 시각은 그대로."""
+    cur = strike_state(db)
+    at = (now or datetime.now(UTC)).isoformat(timespec="seconds")
+    doc = {
+        "at": str(cur.get("at") or at),
+        "last_at": at,
+        "kind": kind if kind in STRIKE_KINDS else "other",
+        "note": re.sub(r"\s+", " ", str(note or "")).strip()[:120],
+        "by": "auto" if by == "auto" else "owner",
+        "n": int(cur.get("n") or 0) + 1,
+    }
+    _kv_put(db, KV_STRIKE, doc)
+    log_event(db, "strike", f"인스타 경고 기록({STRIKE_KINDS[doc['kind']]}{' · ' + doc['note'][:60] if doc['note'] else ''}) — 자동 발행 멈춤",
+              now=now)
+    return doc
+
+
+def clear_strike(db: Any, *, now: datetime | None = None) -> None:
+    if not strike_state(db):
+        return
+    _kv_put(db, KV_STRIKE, {})
+    log_event(db, "strike_clear", "주인이 인스타 경고 기록을 지움 — 자동 발행 멈춤 풀림(다른 멈춤은 그대로)", now=now)
+
+
+def strike_from_error(text: Any) -> bool:
+    """인스타 발행 오류 글이 저작권·지식재산·커뮤니티 규정 경고로 보이나."""
+    return bool(_STRIKE_ERR_RE.search(str(text or "")))
+
+
+def auto_publish_block(db: Any) -> str:
+    """자동 발행을 막는 까닭 ('' = 안 막음) — 코드 상수 멈춤(주인 12/30) 먼저, 그다음 인스타 경고 기록(kv)."""
+    if publish_paused():
+        return PUBLISH_PAUSED_NOTE
+    if strike_state(db):
+        return STRIKE_NOTE
+    return ""
+
+
 def is_on(bot: Any) -> bool:
     """완전 자동이 지금 켜져 있나 — 설정 enabled 이고 주인이 대시보드에서 끄지 않았을 때 (시험은 FORCE_OFF)."""
     if FORCE_OFF:
@@ -601,6 +680,8 @@ def auto_check(cand: dict[str, Any], *, reported_hit_fn: Any = None, published_f
     vid = str(cand.get("video_id") or "")
     if published_fps and vid and f"vid:{vid}" in published_fps:
         why.append("이미 올린 영상")
+    if cand.get("repeat_block"):  # 같은 출처 계정 되풀이 (주인 12/30 계정 보호 — reel_pick.repeat_source_why)
+        why.append(str(cand["repeat_block"])[:80])
     if reported_hit_fn is not None and reported_hit_fn(cand):
         why.append("신고된 출처")
     return why

@@ -35,8 +35,9 @@ from zoneinfo import ZoneInfo
 
 from dealbot.publisher import ig_dm
 
-PICK_VER = 4  # 3: 12/28 — 브랜드·판매처 '모름'은 빼지 않고 ④ '?' (나쁜 신호가 보일 때만 뺌)
+PICK_VER = 5  # 3: 12/28 — 브랜드·판매처 '모름'은 빼지 않고 ④ '?' (나쁜 신호가 보일 때만 뺌)
 #               4: 12/28 22:4x — 출처 채널(공식·신뢰 채널 우선, 국가 설정) + 영상·상품 물건 종류가 같아야 함
+#               5: 12/30 — 앞 3초 '불편→해결' 가점(hook) · 물건 맞춤 근거(match) · 신박 가점 · '예쁜 영상'만이면 감점
 GATE_ENABLED = True  # 코드 상수 — 서버에서는 늘 켬 (옛 흐름 테스트만 conftest 가 끔) · 설정으로 못 끔
 PRICE_SWEET = (15_000, 50_000)
 # 설정이 없을 때의 기본값 (config.DealReelPickConfig 와 같음 — 12/28 벤치마크)
@@ -55,6 +56,9 @@ DEFAULTS: dict[str, Any] = {
                          "CH", "AT", "ES", "IT", "PT", "KR", "JP", "TW", "SG"],
     "source_country_strict": True,   # 채널 국가가 알려졌고 설정 밖이면 뺌 (공식 브랜드 채널은 예외) · 끄면 ✗ 표시만
     "source_min_subs": 10000,        # 채널 국가를 모르고 구독자가 이보다 적으면 뺌 (구독자도 모르면 '?')
+    # 계정 보호 (주인 12/30 — 쇼핑 릴스 원본은 실제 사용 영상을 퍼오되 한 출처 계정 되풀이 금지)
+    "repeat_source_days": 14,        # 같은 출처 계정(채널·인스타 계정) 영상은 최근 이 날 수 안에
+    "repeat_source_max": 1,          # 이 편 수까지 (넘으면 후보 단계에서 뺌)
 }
 TABLE_SIZE = 6
 MIN_TABLE_SCORE = 45.0
@@ -190,6 +194,202 @@ _BAD_SELLER_RE = re.compile(
     r"\b(?:no[\s-]?brand|unbranded|generic\s+brand|oem\s+bulk|wholesale|refurbished|aliexpress|temu|wish\.com)\b",
     re.IGNORECASE,
 )
+
+
+# 앞 3초 '불편 → 해결' (주인 12/30 — 영상 분석은 못 하니 제목·설명 앞부분·자막 앞부분·쇼츠 서버 장면 정보에서) · 가산만
+_HOOK_PAIN_RE = re.compile(
+    r"불편|귀찮|번거|짜증|힘들|고민|골치|답답|"
+    r"\b(?:tired\s+of|annoying|struggle|struggling|hate\s+when|problem|hassle|no\s+more|sick\s+of|frustrat\w*)\b",
+    re.IGNORECASE,
+)
+_HOOK_FIX_RE = re.compile(
+    r"꿀팁|이렇게|한\s*번에|한번에|해결|간단하게|쉽게|순식간|단숨에|전후|비포|"
+    r"\b(?:before\s*(?:and|&|/)?\s*after|hack|trick|easy|easily|instantly|in\s+seconds|fix(?:ed|es)?|solved?|"
+    r"game[\s-]?changer)\b",
+    re.IGNORECASE,
+)
+HOOK_DESC_HEAD = 120     # 설명 앞부분 (글자)
+HOOK_TRANSCRIPT_HEAD = 160  # 자막·트랜스크립트 앞부분 (≈ 앞 3초 말)
+HOOK_SCENE_SEC = 3.0     # 쇼츠 서버 장면 정보 — 이 초 안 장면만
+HOOK_MAX_BONUS = 10.0
+# 신박함 먼저 (주인 12/25 '신박하면서' · 12/30 '신박함 먼저')
+_NOVEL_RE = re.compile(
+    r"신박|처음\s*보는|이런\s*게\s*있|몰랐던|발명|아이디어\s*(?:상품|제품)|"
+    r"\b(?:genius|clever|invention|didn'?t\s+know|never\s+seen|why\s+didn'?t\s+i)\b",
+    re.IGNORECASE,
+)
+# '예쁜 영상' (브이로그·감성·하울·언박싱·룸투어 — 물건이 무엇을 푸는지 안 보임) · ASMR 은 ⑥ 요란한 영상에서 이미 뺌
+_PRETTY_RE = re.compile(
+    r"브이로그|감성|하울|언박싱|룸\s*투어|집\s*꾸미기|모닝\s*루틴|일상\s*기록|살림\s*일상|리스탁|"
+    r"\b(?:vlog|aesthetic|haul|unboxing|room\s+tour|grwm|get\s+ready\s+with\s+me|morning\s+routine|"
+    r"day\s+in\s+(?:my|the)\s+life|cozy|restock|asmr)\b",
+    re.IGNORECASE,
+)
+PRETTY_ONLY_PENALTY = 15.0   # 예쁜 영상 낱말만 있고 불편·해결·신박 신호가 없으면
+PRETTY_MIXED_PENALTY = 5.0   # 예쁜 영상 낱말이 있지만 불편·해결 신호도 있으면
+NOVEL_BONUS = 6.0
+
+
+def _scene_texts(cand: dict[str, Any], max_sec: float = HOOK_SCENE_SEC) -> list[str]:
+    """쇼츠 서버가 준 장면 정보(scenes · scene_info — [{t|start, text|label|caption|role}])에서 앞 max_sec 초 안 글."""
+    out: list[str] = []
+    raw = cand.get("scenes") if isinstance(cand.get("scenes"), list) else cand.get("scene_info")
+    if not isinstance(raw, list):
+        return out
+    for sc in raw[:40]:
+        if not isinstance(sc, dict):
+            continue
+        t = _float_or_none(sc.get("t") if sc.get("t") is not None else sc.get("start"))
+        if t is None or t < 0 or t >= max_sec:
+            continue
+        out.append(_txt(sc.get("text"), sc.get("label"), sc.get("caption"), sc.get("role")).strip())
+    return [x for x in out if x]
+
+
+def hook_check(cand: dict[str, Any]) -> tuple[dict[str, Any], float]:
+    """앞 3초 '불편 → 해결' 신호 (주인 12/30) → (표 칸 {ok, text, src}, 가점). 확실치 않으면 감점 없이 ok None · 가점 0.
+    보는 글: 영상 제목 · 설명 앞 120자 · 자막/트랜스크립트 앞 160자(있으면) · 쇼츠 서버 장면 정보 앞 3초(있으면)."""
+    srcs: list[tuple[str, str]] = [
+        ("제목", str(cand.get("title") or "")),
+        ("설명 앞부분", str(cand.get("description") or "")[:HOOK_DESC_HEAD]),
+    ]
+    tr = cand.get("transcript_head") or cand.get("transcript") or cand.get("captions")
+    if isinstance(tr, list):
+        tr = " ".join(str(x.get("text") if isinstance(x, dict) else x) for x in tr[:20])
+    if tr:
+        srcs.append(("자막 앞부분", str(tr)[:HOOK_TRANSCRIPT_HEAD]))
+    scenes = _scene_texts(cand)
+    if scenes:
+        srcs.append(("장면 앞 3초", " · ".join(scenes)[:200]))
+    pain = fix = None
+    pain_src = fix_src = ""
+    for name, text in srcs:
+        if pain is None:
+            m = _HOOK_PAIN_RE.search(text)
+            if m:
+                pain, pain_src = m.group(0).strip(), name
+        if fix is None:
+            m = _HOOK_FIX_RE.search(text)
+            if m:
+                fix, fix_src = m.group(0).strip(), name
+    bonus = 0.0
+    bits: list[str] = []
+    if pain:
+        bonus += 4.0
+        bits.append(f"불편 '{pain}'({pain_src})")
+    if fix:
+        bonus += 4.0
+        bits.append(f"해결 '{fix}'({fix_src})")
+    if pain and fix:
+        bonus += 2.0
+    if scenes and (pain_src == "장면 앞 3초" or fix_src == "장면 앞 3초"):
+        bonus += 2.0
+    bonus = min(HOOK_MAX_BONUS, bonus)
+    if not bits:
+        return {"ok": None, "text": "앞 3초 '불편→해결' 신호를 글에서 못 찾음 (감점 없음 — 원본 열어 확인)", "src": ""}, 0.0
+    ok = True if (pain and fix) else None
+    return {"ok": ok, "text": " → ".join(bits) + ("" if ok else " (한쪽만 — 원본 확인)"), "src": " · ".join(dict.fromkeys(x for x in (pain_src, fix_src) if x))}, bonus
+
+
+def match_check(video_title: Any, product_text: Any, video_desc: Any = "", video_kw: Any = "") -> dict[str, Any]:
+    """영상 속 물건 = 연결 상품 판정 근거 (주인 12/30 — 후보 행에 남김). 어긋남(ok False)은 evaluate 가 탈락(gate)으로 쓴다."""
+    vt, pt = video_types(video_title, video_desc, video_kw), product_types(product_text)
+    name = lambda ts: "·".join(TYPE_LABELS.get(t, t) for t in sorted(ts))  # noqa: E731
+    if not vt or not pt:
+        miss = "영상" if not vt else "상품"
+        return {"ok": None, "text": f"{miss} 물건 종류를 글에서 못 잡음 — 원본 열어 확인 (상품 맞춤 검사는 찾기 때 함)",
+                "video": name(vt), "product": name(pt)}
+    mm = types_mismatch(video_title, product_text, video_desc, video_kw)
+    if mm:
+        return {"ok": False, "text": f"영상 {mm[0]} ≠ 상품 {mm[1]} — 탈락", "video": name(vt), "product": name(pt)}
+    same = vt & pt
+    txt = f"영상 {name(same)} = 상품 {name(same)}" if same else f"영상 {name(vt)} ≈ 상품 {name(pt)} (같은 물건으로 보는 짝)"
+    return {"ok": True, "text": txt, "video": name(vt), "product": name(pt)}
+
+
+# ---------------------------------------------------------------- 같은 출처 계정 되풀이 금지 (주인 12/30 계정 보호)
+def _acct_norm(raw: Any) -> str:
+    s = re.sub(r"\s+", " ", str(raw or "")).strip()
+    s = re.sub(r"^영상\s*[:：]\s*", "", s).strip()[:40].lower()
+    return s.lstrip("@").strip()
+
+
+def source_account_keys(credit: Any = "", channel_id: Any = "") -> frozenset[str]:
+    """출처 계정 열쇠 — 채널 ID(ch:… · 인스타는 ig:…) + 표시 이름(cr:…). 둘 중 하나라도 겹치면 같은 계정."""
+    keys: set[str] = set()
+    cid = str(channel_id or "").strip()
+    if cid:
+        keys.add(cid.lower() if cid.lower().startswith("ig:") else f"ch:{cid}")
+    ck = _acct_norm(credit)
+    if ck:
+        keys.add(f"cr:{ck}")
+    return frozenset(keys)
+
+
+def cand_account_keys(cand: dict[str, Any]) -> frozenset[str]:
+    return source_account_keys(cand.get("source_credit") or cand.get("channel_title"), cand.get("channel_id"))
+
+
+def _reel_time(r: dict[str, Any]) -> datetime | None:
+    for k in ("published_at", "created_at", "status_at"):
+        raw = str(r.get(k) or "")
+        if not raw:
+            continue
+        try:
+            d = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        return d if d.tzinfo else d.replace(tzinfo=UTC)
+    return None
+
+
+def _reel_parts(r: dict[str, Any]) -> list[dict[str, Any]]:
+    items = [p for p in (r.get("items") or []) if isinstance(p, dict)]
+    return items or [r]
+
+
+def repeat_source_why(cand: dict[str, Any], reels: list[dict[str, Any]] | None, cfg: dict[str, Any] | None = None,
+                      *, now: datetime | None = None) -> str:
+    """같은 출처 계정 영상을 최근 repeat_source_days 일 안에 repeat_source_max 편 넘게 쓰면 뺄 까닭, 아니면 ''.
+    셈: 우리 릴스 기록(만드는 중·미리보기·올림·신고·삭제 모두 — 버린 것은 기록이 없어 안 셈) · 이 후보 자신으로 만든 릴스는 안 셈."""
+    c = _cfg(cfg)
+    days, cap = int(c.get("repeat_source_days") or 0), int(c.get("repeat_source_max") or 0)
+    if days <= 0 or cap <= 0 or not isinstance(cand, dict) or not reels:
+        return ""
+    keys = cand_account_keys(cand)
+    if not keys:
+        return ""
+    since = (now or datetime.now(UTC)) - timedelta(days=days)
+    cid, vid = str(cand.get("id") or ""), str(cand.get("video_id") or "")
+    used = 0
+    for r in reels:
+        if not isinstance(r, dict):
+            continue
+        at = _reel_time(r)
+        if at is None or at < since:
+            continue
+        for p in _reel_parts(r):
+            if (cid and str(p.get("candidate_id") or r.get("candidate_id") or "") == cid) or \
+                    (vid and str(p.get("source_video_id") or r.get("source_video_id") or "") == vid):
+                continue
+            pk = source_account_keys(p.get("source_credit"), p.get("source_channel_id") or p.get("channel_id"))
+            if pk & keys:
+                used += 1
+                break
+    if used < cap:
+        return ""
+    name = str(cand.get("source_credit") or cand.get("channel_title") or "").strip()[:30]
+    return f"같은 출처 계정 되풀이({name + ' — ' if name else ''}최근 {days}일 {used}편 · {cap}편까지 · 주인 12/30 계정 보호)"
+
+
+def reels_from_db(db: Any) -> list[dict[str, Any]]:
+    """딜 릴스 기록 (kv dealreel:store 사본 — 최근 120편). 못 읽으면 []."""
+    try:
+        doc = json.loads(db.kv_get("dealreel:store") or "{}")
+    except Exception:  # noqa: BLE001
+        return []
+    reels = doc.get("reels") if isinstance(doc, dict) else None
+    return [r for r in reels if isinstance(r, dict)] if isinstance(reels, list) else []
 
 
 # ---------------------------------------------------------------- 물건 종류 (주인 12/28 22:4x)
@@ -559,6 +759,25 @@ def evaluate(cand: dict[str, Any], cfg: dict[str, Any] | None = None) -> dict[st
     else:
         c_wow = _check(None, "3초 안에 보이는 효과인지 원본 확인")
 
+    # 앞 3초 '불편 → 해결' (주인 12/30 — 글에서 본 신호 · 가산만)
+    hook, hook_bonus = hook_check(cand)
+    score += hook_bonus
+    # 신박함 먼저 · '예쁜 영상'만이면 감점 (주인 12/30)
+    m_novel = _NOVEL_RE.search(blob_all)
+    if m_novel:
+        score += NOVEL_BONUS
+        flags.append(f"신박 신호('{m_novel.group(0).strip()}')")
+    m_pretty = _PRETTY_RE.search(_txt(blob_video, channel))
+    if m_pretty:
+        pw = m_pretty.group(0).strip()
+        solves = bool(_PROBLEM_RE.search(blob_all) or hook.get("ok") or _HOOK_FIX_RE.search(blob_video))
+        if solves or m_novel:
+            score -= PRETTY_MIXED_PENALTY
+            flags.append(f"예쁜 영상 낱말('{pw}') — 감점 조금")
+        else:
+            score -= PRETTY_ONLY_PENALTY
+            flags.append(f"예쁜 영상('{pw}')만 — 불편 해결·신박 신호 없음, 감점")
+
     # ② 검증 (후기 수·평점)
     rv = _int_or_none(deal.get("review_count") if deal.get("review_count") is not None else cand.get("review_count"))
     rt = _float_or_none(deal.get("rating") if deal.get("rating") is not None else cand.get("rating"))
@@ -629,6 +848,7 @@ def evaluate(cand: dict[str, Any], cfg: dict[str, Any] | None = None) -> dict[st
     mm = types_mismatch(vtitle, title, vdesc, kw)
     if mm:
         excluded.insert(0, f"영상·상품 물건 다름(영상 {mm[0]} ↔ 상품 {mm[1]})")
+    match = match_check(vtitle, title, vdesc, kw)  # 판정 근거 (후보 행에 남김 — 12/30)
     b_why = blocked_source_why(cand)
     if b_why:
         excluded.insert(0, f"원본 영상 제외 목록: {b_why}")
@@ -647,7 +867,7 @@ def evaluate(cand: dict[str, Any], cfg: dict[str, Any] | None = None) -> dict[st
     # 바이럴 점수 조금 (0~100 → 0~10)
     score += max(0.0, min(10.0, float(cand.get("score") or 0) / 10.0))
 
-    score = round(min(100.0, score), 1)
+    score = round(max(0.0, min(100.0, score)), 1)
     ok = not excluded and score >= MIN_TABLE_SCORE
     if not excluded and score < MIN_TABLE_SCORE:
         excluded.append(f"기준 점수 낮음({score:.0f} < {MIN_TABLE_SCORE:.0f})")
@@ -661,6 +881,9 @@ def evaluate(cand: dict[str, Any], cfg: dict[str, Any] | None = None) -> dict[st
         "ok": ok,
         "excluded": excluded,
         "flags": flags,
+        # 12/30 — 후보 행 근거: 영상 속 물건 = 연결 상품 (어긋나면 위 excluded 로 탈락) · 앞 3초 '불편→해결' (가산만)
+        "match": match,
+        "hook": hook,
         "checks": {
             "problem": c_problem,
             "verified": c_verified,
@@ -682,13 +905,17 @@ def _channel_changed(c: dict[str, Any], pk: dict[str, Any]) -> bool:
             or _int_or_none(c.get("channel_subs")) != f.get("channel_subs"))
 
 
-def annotate(cands: list[dict[str, Any]], cfg: dict[str, Any] | None = None) -> bool:
+def annotate(cands: list[dict[str, Any]], cfg: dict[str, Any] | None = None, *, reels: list[dict[str, Any]] | None = None,
+             now: datetime | None = None) -> bool:
     """pick 이 없거나 옛 판이면 새로 매긴다. pick_state 가 없으면 'table'(기준 통과) 또는 'excluded'.
-    주인이 정한 것(approved·skipped)은 그대로. 바뀐 게 있으면 True."""
+    주인이 정한 것(approved·skipped)은 그대로. 바뀐 게 있으면 True.
+    reels(우리 릴스 기록)를 주면 같은 출처 계정 되풀이(최근 14일 1편 — 12/30)를 다시 보고 repeat_block 을 적거나 지운다
+    (안 주면 전에 적힌 repeat_block 그대로)."""
     if not GATE_ENABLED:
         return False
     changed = False
-    sig = _cfg_sig(_cfg(cfg))
+    full = _cfg(cfg)
+    sig = _cfg_sig(full)
     for c in cands:
         if not isinstance(c, dict) or c.get("status") == "waiting":
             continue
@@ -703,9 +930,17 @@ def annotate(cands: list[dict[str, Any]], cfg: dict[str, Any] | None = None) -> 
                 c["pick_state"] = STATE_EXCLUDED
                 changed = True
             continue
+        if reels is not None:
+            rb = repeat_source_why(c, reels, full, now=now)
+            if rb != str(c.get("repeat_block") or ""):
+                if rb:
+                    c["repeat_block"] = rb
+                else:
+                    c.pop("repeat_block", None)
+                changed = True
         if st in (STATE_APPROVED, STATE_SKIPPED):
             continue
-        want = STATE_TABLE if c["pick"].get("ok") else STATE_EXCLUDED
+        want = STATE_TABLE if c["pick"].get("ok") and not c.get("repeat_block") else STATE_EXCLUDED
         if st != want:
             c["pick_state"] = want
             changed = True
@@ -813,6 +1048,8 @@ def build_table(cands: list[dict[str, Any]], db: Any, *, now: datetime | None = 
         if st == STATE_EXCLUDED:
             # 후보 하나 = 한 번 (첫 까닭으로) — 까닭별 수를 더하면 '뺀 후보 n개'와 꼭 같게 (12/28: 6개만 보여 41/48)
             whys = pk.get("excluded") or []
+            if pk.get("ok") and c.get("repeat_block"):
+                whys = [c["repeat_block"]]
             key = _reason_key(whys[0]) if whys else "까닭 기록 없음"
             excl[key] = excl.get(key, 0) + 1
             excl_n += 1
@@ -840,6 +1077,9 @@ def build_table(cands: list[dict[str, Any]], db: Any, *, now: datetime | None = 
             "facts": pk.get("facts") or {},
             "flags": list(pk.get("flags") or []),
             "status": str(c.get("status") or ""),
+            "match": pk.get("match") if isinstance(pk.get("match"), dict) else None,   # 12/30 영상 물건 = 상품 근거
+            "hook": pk.get("hook") if isinstance(pk.get("hook"), dict) else None,      # 12/30 앞 3초 '불편→해결'
+            "repeat_block": str(c.get("repeat_block") or ""),
         })
         rows[-1]["ok_n"] = sum(1 for v in rows[-1]["checks"].values() if isinstance(v, dict) and v.get("ok") is True)
         rows[-1]["rights_kind"] = source_rights(c)["kind"]
@@ -879,4 +1119,9 @@ def build_table(cands: list[dict[str, Any]], db: Any, *, now: datetime | None = 
             "⑤ 조잡·장난감·과장 광고 제외",
             "⑥ 깨끗한 공식·사용 영상 (효과음·남의 자막 많으면 탈락) · 공식·신뢰 채널 우선 (국가 설정) · 영상 속 물건 = 쿠팡 상품",
         ],
+        # 주인 12/30 — 쇼핑 릴스 원본 = 실제 그 상품을 쓰는 영상을 퍼와 우리 자막·효과 (스톡·AI 영상 금지)
+        "criteria_1230": (
+            f"+ 앞 3초 '불편→해결' 가점 · 신박함 먼저('예쁜 영상'만이면 감점) · 영상 속 물건 ≠ 상품이면 탈락 · "
+            f"같은 출처 계정은 {int(c['repeat_source_days'])}일에 {int(c['repeat_source_max'])}편까지 · 브랜드·판매자 공식 영상 먼저"
+        ),
     }

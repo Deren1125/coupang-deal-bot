@@ -2267,7 +2267,8 @@ async def refresh_candidates(
         await enrich_channel_info(bot.db, [c for c in merged if c.get("status") != "waiting"], now=now_dt)
     except Exception as exc:  # noqa: BLE001
         log.warning("reel_finder: channel info enrich failed: %s", exc)
-    reel_pick.annotate(merged, pick_cfg)  # 새 기준(주인 12/25) — 통과한 것만 '후보 표', 주인 OK 뒤에만 릴스
+    # 새 기준(주인 12/25) — 통과한 것만 '후보 표', 주인 OK 뒤에만 릴스 · 같은 출처 계정 되풀이(주인 12/30 — 14일 1편)도
+    reel_pick.annotate(merged, pick_cfg, reels=reel_pick.reels_from_db(bot.db), now=now_dt)
     pick_table_n = sum(1 for c in added if c.get("pick_state") == reel_pick.STATE_TABLE)
     save_candidates(bot.db, merged)
 
@@ -2583,7 +2584,8 @@ async def refresh_instagram_candidates(
         merged.sort(key=lambda c: (_status_ord.get(str(c.get("status") or ""), 3), -rank_score(c)))
         from dealbot.dashboard import reel_pick
 
-        reel_pick.annotate(merged, reel_pick.cfg_from(bot))  # 새 기준(주인 12/25) — 인스타 후보도 같은 표·같은 OK 문
+        # 새 기준(주인 12/25) — 인스타 후보도 같은 표·같은 OK 문 (12/30 같은 출처 계정 되풀이도)
+        reel_pick.annotate(merged, reel_pick.cfg_from(bot), reels=reel_pick.reels_from_db(bot.db))
         save_candidates(bot.db, merged)
     return {"ok": True, "ig_added": len(added), "ig_searched": searched, "ig_dropped_reported": dropped_reported}
 

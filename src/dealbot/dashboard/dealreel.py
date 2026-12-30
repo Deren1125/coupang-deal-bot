@@ -64,6 +64,11 @@
   → 주인 '발행' 누름 없이 발행 → 알림(릴스 주소 + '내리기'). 미리보기에 있는 다른 릴스도 검사 뒤 올린다.
   PREVIEW_BEFORE_PUBLISH 는 자동이 꺼졌을 때(설정 끔·주인 '자동 끄기') 그대로 돈다.
   POST /dashboard/api/dealreel/auto_switch      — '자동 끄기' / '자동 다시 켜기' {on} (kv dealreel:auto_off)
+
+주인 12/30 12:3x (쇼핑 릴스 원본 = 실제 그 상품을 쓰는 유튜브·인스타 영상을 퍼와 우리 자막·효과 · 스톡·AI 영상 금지):
+  후보 고르기는 reel_pick (앞 3초 '불편→해결' 가점 · 물건 맞춤 근거 · 신박 먼저·'예쁜 영상' 감점 · 같은 출처 계정 14일 1편).
+  쇼츠 서버로 원본 소리 끔(source_audio 'mute') · 화면 출처 표기(source_credit_overlay) — reel_auto.source_handling_fields.
+  POST /dashboard/api/dealreel/strike           — '경고 받음' / '경고 기록 지우기' (kv dealreel:ig_strike — 기록되면 자동 발행 멈춤)
 """
 
 from __future__ import annotations
@@ -1301,6 +1306,8 @@ class DealReelDesk:
             source_rights = reel_auto.source_rights({"channel_title": credit, "deal": {"title": str(deal.get("title") or "")}})
         rights = {"kind": str(source_rights.get("kind") or ""), "note": str(source_rights.get("note") or "")[:200]}
         payload[reel_auto.SHORTS_CONTRACT["source_rights_field"]] = rights
+        # 주인 12/30 '그냥 퍼오는걸로' — 원본 소리 끔 · 화면 출처 표기 (쇼츠 서버가 처리 · 캡션 '영상: 출처'는 우리가 그대로)
+        payload.update(reel_auto.source_handling_fields())
         # 12/28 시험안 장면표 — 주인이 '이대로 제작 부탁' 한 후보만 같이 보냄. 12/29 쇼츠 약속 v2 꼴(ver 2)만 — 자체 검사에 걸리면 안 보냄
         storyboard = reel_plan.storyboard_for(self.bot.db, candidate_id)
         if storyboard:
@@ -1604,6 +1611,7 @@ class DealReelDesk:
                    "deal_id": reel_copy.list_deal_id([p["candidate_id"] for p in parts]), "reel_format": "list", "comment_keyword": kw,
                    "price_checked_at": oldest, "list_title": list_title, "items": items_payload, "force": False}
         payload.pop(reel_auto.SHORTS_CONTRACT["source_rights_field"], None)  # 모음은 items 마다
+        payload.update(reel_auto.source_handling_fields())  # 주인 12/30 — 원본 소리 끔 · 화면 출처 표기 (모음도)
         # 쇼츠 약속 v2: 모음도 장면표(pack3)를 reel_format list + items 와 같이 보냄 (12/29 — 전에는 안 보냄)
         sb = reel_plan.storyboard_v2(cands, reel_plan.FORMAT_PACK)
         sb_probs = reel_plan.storyboard_problems(sb)
@@ -1788,6 +1796,11 @@ class DealReelDesk:
                 (getattr(pub_res, "error", None) if not isinstance(pub_res, dict) else pub_res.get("error"))
                 or "인스타 릴스 발행에 실패했어요"
             )
+            if reel_auto.strike_from_error(err_msg):  # 주인 12/30 — 저작권·규정 경고로 보이면 기록 → 자동 발행 멈춤
+                try:
+                    reel_auto.record_strike(self.bot.db, kind="ig_error", note=err_msg[:120], by="auto")
+                except Exception as exc:  # noqa: BLE001
+                    log.warning("dealreel: 인스타 경고 기록 실패: %s", type(exc).__name__)
             return None, (502, "publish_failed", err_msg[:200])
 
         mid_raw = getattr(pub_res, "message_id", None) if not isinstance(pub_res, dict) else pub_res.get("media_id") or pub_res.get("message_id")
@@ -2295,8 +2308,10 @@ class DealReelDesk:
 
     async def _auto_publish_one(self, reel_id: str, *, now: datetime) -> dict[str, Any]:
         """미리보기 하나를 주인 누름 없이 올린다 — 자동 발행 문(publish_gate) + 기존 7항목 검사·하루 2편·가격·레퍼럴 그대로."""
-        if reel_auto.publish_paused():  # 주인 12/30 — 새 틀 전까지 자동 발행 멈춤 (코드 상수) · 미리보기에 '멈춤'으로 남김
-            return self._auto_pub_paused(reel_id, now=now)
+        # 주인 12/30 — 새 틀 전까지 자동 발행 멈춤(코드 상수) · 인스타 경고가 한 번이라도 기록되면 멈춤(kv) — 미리보기에 '멈춤'으로 남김
+        block = reel_auto.auto_publish_block(self.bot.db)
+        if block:
+            return self._auto_pub_paused(reel_id, now=now, note=block)
         doc = self._load()
         target = next((r for r in doc.get("reels") or [] if r.get("id") == reel_id), None)
         if target is None:
@@ -2409,15 +2424,17 @@ class DealReelDesk:
         self._auto_job = {"state": "idle", "text": f"미리보기에 둠 — {why}"[:160], "at": now.isoformat(timespec="seconds")}
         return {"ok": False, "reel_id": rid, "code": "preview_only", "reasons": list(reasons)[:4]}
 
-    def _auto_pub_paused(self, reel_id: str, *, now: datetime) -> dict[str, Any]:
-        """자동 발행 멈춤(주인 12/30) — 인스타에 올리지 않고 미리보기에 '멈춤' 표시만 (버리지 않음 · 멈춤이 풀리면 그대로 이어서)."""
-        note = reel_auto.PUBLISH_PAUSED_NOTE
+    def _auto_pub_paused(self, reel_id: str, *, now: datetime, note: str = "") -> dict[str, Any]:
+        """자동 발행 멈춤(주인 12/30) — 인스타에 올리지 않고 미리보기에 '멈춤' 표시만 (버리지 않음 · 멈춤이 풀리면 그대로 이어서).
+        note: 코드 상수 멈춤(PUBLISH_PAUSED_NOTE) 또는 인스타 경고 기록(STRIKE_NOTE)."""
+        note = note or reel_auto.PUBLISH_PAUSED_NOTE
         doc = self._load()
         target = next((r for r in doc.get("reels") or [] if r.get("id") == reel_id), None)
         if target is not None and target.get("auto_pub_paused") != note:
             self._auto_update_reel(reel_id, auto_pub_paused=note)
             title = str((target.get("deal") or {}).get("title") or reel_id)[:40]
-            reel_auto.log_event(self.bot.db, "paused", f"자동 발행 멈춤(주인 12/30) — 미리보기에 둠: {title}", reel_id=reel_id, now=now)
+            head = "자동 발행 멈춤(인스타 경고 기록)" if note == reel_auto.STRIKE_NOTE else "자동 발행 멈춤(주인 12/30)"
+            reel_auto.log_event(self.bot.db, "paused", f"{head} — 미리보기에 둠: {title}", reel_id=reel_id, now=now)
         self._auto_job = {"state": "paused", "text": note, "at": now.isoformat(timespec="seconds")}
         return {"ok": False, "reel_id": reel_id, "code": "paused", "reason": note}
 
@@ -2489,7 +2506,7 @@ class DealReelDesk:
         if reel_auto._day_count(db, reel_auto.KV_ATTEMPTS, day) >= int(c["attempts_day"]):
             return {"skipped": "attempts_day"}
         cands = reel_finder.load_candidates(db)
-        changed = reel_pick.annotate(cands, pick_cfg)
+        changed = reel_pick.annotate(cands, pick_cfg, reels=list(doc.get("reels") or []), now=now)  # 같은 출처 계정 되풀이(12/30)도
         for x in cands:  # 제외 목록 영상이 이미 자동 OK 됐으면 OK 를 거둔다 (한 주 상한에서도 빠짐)
             if isinstance(x, dict) and x.get("auto_approved") and reel_pick.blocked_source_why(x):
                 x["auto_approved"] = False
@@ -2499,7 +2516,7 @@ class DealReelDesk:
         if changed:
             reel_finder.save_candidates(db, cands)
         resume = [x for x in cands if x.get("auto_approved") and x.get("pick_state") == reel_pick.STATE_APPROVED
-                  and x.get("status") == "pending" and not x.get("auto_skip")]
+                  and x.get("status") == "pending" and not x.get("auto_skip") and not x.get("repeat_block")]
         if resume:
             resume.sort(key=reel_auto.rank_key)
             return await self._auto_produce(resume[0]["id"], new=False, now=now)
@@ -2762,6 +2779,7 @@ class DealReelDesk:
         if self._auto_task is not None and not self._auto_task.done() and not job:
             job = {"state": "running", "text": "자동 한 바퀴 도는 중"}
         log_items = reel_auto._kv_json(db, reel_auto.KV_LOG, [])[-8:][::-1]
+        strike = reel_auto.strike_state(db)
         return {
             "on": on,
             "cfg_enabled": bool(c.get("enabled")),
@@ -2769,6 +2787,9 @@ class DealReelDesk:
             "text": text,
             "publish_paused": reel_auto.publish_paused(),  # 주인 12/30 — 새 틀 전까지 자동 발행 멈춤
             "paused_text": reel_auto.PUBLISH_PAUSED_NOTE if reel_auto.publish_paused() else "",
+            # 주인 12/30 계정 보호 — 인스타 경고가 한 번이라도 기록되면 자동 발행 멈춤 (대시보드 '경고 받음' · 발행 오류 글)
+            "strike": bool(strike),
+            "strike_text": reel_auto.strike_text(strike),
             "job": job,
             "queue": [
                 {"id": str(x.get("id") or ""), "title": str((x.get("deal") or {}).get("title") or "")[:60],
@@ -2781,7 +2802,7 @@ class DealReelDesk:
                  "track": str(r.get("track") or ""), "blocked": str(r.get("auto_pub_blocked") or ""),
                  "wait_day": str(r.get("auto_wait_day") or ""), "next_at": str(r.get("auto_pub_next_at") or ""),
                  "wait_contract": bool(r.get("auto_wait_contract")) and reel_auto.contract_verdict(r)[0] == "missing",
-                 "paused": reel_auto.publish_paused()}
+                 "paused": reel_auto.publish_paused() or bool(strike)}
                 for r in reels if r.get("status") in ("preview", "made")
             ][:6],
             "published": [
@@ -2826,6 +2847,30 @@ class DealReelDesk:
         doc = self._load()
         return _jresp(200, {"ok": True, "on": reel_auto.is_on(self.bot), "auto": self._auto_view(doc, reel_finder.load_candidates(self.bot.db)),
                             "text": "완전 자동을 다시 켰어요" if on else "완전 자동을 껐어요 — 미리보기는 '발행'을 눌러야 올라가요"})
+
+    async def api_strike(self, body: dict[str, Any], headers: dict[str, str]) -> Any:
+        """'경고 받음' / '경고 기록 지우기' (주인 12/30 계정 보호 — 인스타 저작권·커뮤니티 경고가 한 번이라도 기록되면 자동 발행 멈춤).
+        {action: 'record'|'clear', kind: copyright|community|other, note}. kv 라 배포해도 그대로."""
+        g = self.api.guard(headers)
+        if len(g) == 4:
+            return g
+        caller, _ident = g  # type: ignore[misc]
+        action = str(body.get("action") or "record").strip().lower()
+        if action not in ("record", "clear"):
+            return _err(400, "bad_args", "action 은 record 또는 clear 예요")
+        if action == "record":
+            kind = str(body.get("kind") or "other").strip().lower()
+            note = re.sub(r"\s+", " ", str(body.get("note") or "")).strip()[:120]
+            reel_auto.record_strike(self.bot.db, kind=kind if kind in reel_auto.STRIKE_KINDS else "other", note=note, by="owner")
+            text = "경고를 기록했어요 — 자동 발행을 멈췄어요 (미리보기는 그대로 · '발행'은 직접)"
+        else:
+            reel_auto.clear_strike(self.bot.db)
+            text = "경고 기록을 지웠어요" + (" — 자동 발행은 주인 12/30 멈춤으로 아직 멈춰 있어요" if reel_auto.publish_paused() else "")
+        self.api.audit(session8=caller.session, client8=caller.client8, action="dealreel.strike", target="auto",
+                       args={"action": action}, code="done", action_id=None)
+        doc = self._load()
+        return _jresp(200, {"ok": True, "strike": bool(reel_auto.strike_state(self.bot.db)),
+                            "auto": self._auto_view(doc, reel_finder.load_candidates(self.bot.db)), "text": text})
 
     # ---------------------------------------------------------- HTTP 핸들러
     def _prune_thumbs(self) -> None:
@@ -2903,7 +2948,7 @@ class DealReelDesk:
         raw_candidates = reel_finder.load_candidates(self.bot.db)
         # 새 기준(주인 12/25): 옛 후보도 여기서 한 번 매긴다 → 기준 통과는 '후보 표', 주인 OK 뒤에만 릴스
         pick_cfg = reel_pick.cfg_from(self.bot)
-        if reel_pick.annotate(raw_candidates, pick_cfg):
+        if reel_pick.annotate(raw_candidates, pick_cfg, reels=reels):  # 같은 출처 계정 되풀이(주인 12/30)도 여기서
             reel_finder.save_candidates(self.bot.db, raw_candidates)
         candidates: list[dict[str, Any]] = []
         for c in raw_candidates:
@@ -3076,14 +3121,14 @@ class DealReelDesk:
         cands = reel_finder.load_candidates(self.bot.db)
         pick_cfg = reel_pick.cfg_from(self.bot)
         cap = int(pick_cfg["weekly_cap"])
-        reel_pick.annotate(cands, pick_cfg)
+        reel_pick.annotate(cands, pick_cfg, reels=list(self._load().get("reels") or []))
         cand = next((c for c in cands if c.get("id") == cid), None)
         if cand is None:
             return _err(404, "not_found", "후보를 찾을 수 없어요")
         if cand.get("pick_state") == reel_pick.STATE_APPROVED:
             return _jresp(200, {"ok": True, "candidate_id": cid, "pick_state": reel_pick.STATE_APPROVED, "text": "이미 OK 한 후보예요"})
         if cand.get("pick_state") != reel_pick.STATE_TABLE:
-            why = " · ".join((cand.get("pick") or {}).get("excluded") or []) or "후보 표에 없는 후보"
+            why = " · ".join((cand.get("pick") or {}).get("excluded") or []) or str(cand.get("repeat_block") or "") or "후보 표에 없는 후보"
             return _err(409, "pick_not_in_table", f"새 기준에 안 맞아 OK 할 수 없어요: {why}"[:200])
         if cand.get("status") not in ("pending", "failed"):
             return _err(409, "pick_bad_status", "대기 중인 후보만 OK 할 수 있어요")
@@ -3943,4 +3988,5 @@ def register(
     web.route_json(f"{API_PREFIX}/plan_request", desk.api_plan_request, max_body=4 * 1024)
     web.route_json(f"{API_PREFIX}/plan_rewrite", desk.api_plan_rewrite, max_body=4 * 1024)
     web.route_json(f"{API_PREFIX}/auto_switch", desk.api_auto_switch, max_body=4 * 1024)
+    web.route_json(f"{API_PREFIX}/strike", desk.api_strike, max_body=4 * 1024)
     return desk
