@@ -83,6 +83,7 @@ def bot(settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):  #
     settings.dashboard.blogauto_metrics_path = str(tmp_path / "blogauto.json")
     b = DealBot(push_settings(settings))
     object.__setattr__(b.settings.secrets, "public_domain", "deal.example.test")
+    object.__setattr__(b.settings.deal_reel.auto, "pub_window", [])  # 발행 시각 창(주인 12/30 R6)은 test_deal_reel_owner_1230 이 봄
     b.notifier = FakeNotifier()  # type: ignore[assignment]
     yield b
     b.db.close()

@@ -2713,7 +2713,7 @@ async def tick(bot: Any, *, now: datetime | None = None) -> list[str]:
         ran.append(f"reel_retry:{retry_res.get('added', 0)}")
 
     # 3) ① 완전 자동 갈래 (Pexels/Pixabay 키 또는 브랜드 공식 영상이 있을 때, 6시간 간격 체크 — 퀄리티 미달 시 미발행)
-    #    주인 12/15·12/23: 이 갈래는 접음 — dealreel.STOCK_AUTO_ENABLED(코드 상수 False)라 키·공식 영상 목록이 생겨도 돌지 않는다
+    #    주인 12/30: 켬 (12/15·12/23 접음을 바꿈 — dealreel.STOCK_AUTO_ENABLED 코드 상수). 키·공식 영상 목록이 없으면 조용히 건너뜀
     from dealbot.dashboard import dealreel as _dealreel
 
     if not _dealreel.STOCK_AUTO_ENABLED:

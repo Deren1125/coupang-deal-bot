@@ -49,7 +49,7 @@ async def test_pack_items_get_card_bg_when_option_on(bot: DealBot) -> None:  # n
     for it, img in zip(p["items"], IMGS, strict=True):
         assert it["image_url"] == img
         assert it["card_bg_photo"] is True and it["card_bg_image_url"] == img
-        assert it["card_bg_blur"] == 18 and it["card_bg_dim"] == 0.55          # 주인 12/23 기본
+        assert it["card_bg_blur"] == 0 and it["card_bg_dim"] == 0.25           # 주인 12/30 기본 (흐리게 안 함 — 12/23 18·0.55 바꿈)
     assert not any(k in p for k in BG_KEYS)                                      # 맨 위에는 안 올림
 
 
@@ -83,6 +83,6 @@ async def test_pack_item_video_or_non_http_image_gets_no_card_bg(bot: DealBot, b
 def test_card_bg_helper_matches_single_rules(bot: DealBot) -> None:  # noqa: F811
     desk = _desk(bot)
     assert desk._card_bg_fields("https://x.example.test/a.jpg") == {
-        "card_bg_photo": True, "card_bg_image_url": "https://x.example.test/a.jpg", "card_bg_blur": 18, "card_bg_dim": 0.55}
+        "card_bg_photo": True, "card_bg_image_url": "https://x.example.test/a.jpg", "card_bg_blur": 0, "card_bg_dim": 0.25}
     assert desk._card_bg_fields("https://x.example.test/a.m4v") == {}
     assert desk._card_bg_fields(None) == {}

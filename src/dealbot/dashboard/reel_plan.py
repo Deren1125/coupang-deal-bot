@@ -58,6 +58,7 @@ LINK_PLACEHOLDER = "{주인 레퍼럴 링크}"
 CTA_TEXT = "댓글 '링크' → DM"
 CTA_SUB = "팔로우 안 해도 돼요"
 PRICE_NOTE = "가격은 바뀔 수 있어요"
+PRICE_BAND_TAIL = "(바뀔 수 있어요)"  # 믿음 카드 'N만원대(바뀔 수 있어요)' (주인 12/30 R5)
 STATE_DRAFT = "draft"
 STATE_REQUESTED = "requested"
 
@@ -177,6 +178,8 @@ def facts_of(cand: dict[str, Any]) -> dict[str, Any]:
     m = _COUNT_RE.search(title)
     out["count"] = f"{m.group(1)}{reel_copy._UNIT_NORM.get(m.group(2), m.group(2))}" if m else ""
     out["price"] = int(deal.get("price") or 0)
+    # 가격 확인됨 = 기준 ③ 가격 칸이 ✓ (쿠팡 표시가가 1~7만 원 안으로 확인된 것) — 믿음 카드 'N만원대' 줄은 이때만 (주인 12/30 R5)
+    out["price_ok"] = out["price"] > 0 and (checks.get("price") or {}).get("ok") is True
     return out
 
 
@@ -256,17 +259,32 @@ def _fact_lines(f: dict[str, Any]) -> list[str]:
     return lines
 
 
+def price_band_line(f: dict[str, Any]) -> str:
+    """믿음 카드 가격 한 줄 (주인 12/30 R5 — 리뷰 R5 '가격 N만원대(바뀔 수 있어요)'). 확인된 가격 숫자가 있을 때만, 아니면 빈 글.
+    '최저가'·'역대가' 같은 말은 쓰지 않는다 — 'N만원대' 만. 화면 글 14자 안이라 '가격' 낱말은 뺀다 (예: '3만원대(바뀔 수 있어요)')."""
+    price = int(f.get("price") or 0)
+    if not f.get("price_ok") or price <= 0:
+        return ""
+    band = f"{price // 10000}만원대" if price >= 10000 else f"{max(1, price // 1000)}천원대"
+    line = f"{band}{PRICE_BAND_TAIL}"
+    return line if len(line) <= TEXT_MAX else f"가격 {band}"
+
+
 def _trust_lines(f: dict[str, Any]) -> list[str]:
     lines: list[str] = []
     if f.get("review_count"):
         lines.append(f"후기 {int(f['review_count']):,}개")
     if f.get("rating"):
         lines.append(f"평점 {float(f['rating']):.1f}")
+    band = price_band_line(f)
+    if band:  # 확인된 가격이 있으면 브랜드보다 먼저 (믿음 카드 3줄 안)
+        lines.append(band)
     if f.get("brand"):
         lines.append(f"브랜드 {f['brand']}")
     elif f.get("is_rocket"):
         lines.append("로켓배송")
-    lines.append(PRICE_NOTE)
+    if not band:
+        lines.append(PRICE_NOTE)
     return lines[:3]
 
 
@@ -386,6 +404,9 @@ def storyboard_v2(cands: list[dict[str, Any]], fmt: str, *, variant: int = 0) ->
         if facts:
             shots.append(_sb_shot("fact", facts[:2], 0))
         trust = [x for x in _trust_lines(f) if x != PRICE_NOTE]
+        band = price_band_line(f)
+        if band and band not in trust[:2]:  # 확인된 가격 줄은 믿음 컷 두 줄 안에 꼭 (12/30 R5)
+            trust = [*[x for x in trust if x != band][:1], band]
         if trust:
             shots.append(_sb_shot("trust", trust[:2], 0))
     return {"ver": SB_VER, "format": FORMAT_PACK if fmt == FORMAT_PACK else FORMAT_SINGLE, "shots": [x for x in shots if x]}
@@ -590,6 +611,19 @@ def build_plan(cand: dict[str, Any], approved: list[dict[str, Any]] | None = Non
     }
 
 
+def shots_clip_ratio(shots: list[dict[str, Any]]) -> float:
+    """장면 목록에서 원본(퍼온 영상) 장면 시간 / 전체 길이."""
+    shots = [s for s in shots if isinstance(s, dict)]
+    if not shots:
+        return 0.0
+    try:
+        total = float(shots[-1].get("t1") or 0)
+        clip = sum(float(s.get("t1") or 0) - float(s.get("t0") or 0) for s in shots if s.get("clip"))
+    except (TypeError, ValueError):
+        return 1.0
+    return round(clip / total, 2) if total > 0 else 0.0
+
+
 def plan_problems(plan: dict[str, Any]) -> list[str]:
     """장면표 자체 검사 — 시험·화면 경고용 (빈 목록이면 통과)."""
     probs: list[str] = []
@@ -603,8 +637,11 @@ def plan_problems(plan: dict[str, Any]) -> list[str]:
         c = s.get("clip") or {}
         if c.get("start") is not None and float(c["end"]) - float(c["start"]) >= CLIP_MAX_SEC:
             probs.append(f"원본 구간 {s.get('range')} 4초 넘음")
-    if plan.get("format") == FORMAT_PACK and float(plan.get("clip_ratio") or 0) > PACK_CLIP_SHARE_MAX:
-        probs.append(f"모음 원본 비율 {float(plan.get('clip_ratio') or 0):.0%} — 50% 넘음")
+    if plan.get("format") == FORMAT_PACK:
+        # 모음 원본(퍼온 영상) 50% 아래 (12/14 원칙 · 주인 12/30 R2) — 적힌 clip_ratio 와 장면에서 다시 센 값 중 큰 것으로 본다
+        ratio = max(float(plan.get("clip_ratio") or 0), shots_clip_ratio(plan.get("shots") or []))
+        if ratio > PACK_CLIP_SHARE_MAX:
+            probs.append(f"모음 원본 비율 {ratio:.0%} — 50% 넘음")
     blob = json.dumps({k: plan.get(k) for k in ("shots", "caption", "dm_text", "hashtags")}, ensure_ascii=False)
     if has_banned(blob):
         probs.append("안 쓰는 말이 들어감")

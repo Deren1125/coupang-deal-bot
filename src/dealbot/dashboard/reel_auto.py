@@ -11,6 +11,8 @@
      한 주 weekly_cap(3)·하루 daily_max(1)·하루 제작 시도 attempts_day·하루 발행 상한(2) 안.
   ③ 장면표(reel_plan, 한 상품 틀) → '제작 부탁' 줄 → 기존 '서버로 받기' 길(storyboard 칸)로 쇼츠 서버 제작 →
      쇼츠 서버가 영상 깨끗함 결과를 주면 더러우면 버리고 다음 후보 → 7항목 검사·광고 고지·안 쓰는 말·레퍼럴을 다시 보고 자동 발행.
+     발행 시각 (주인 12/30 R6): 다 만들어지고 검사를 넘으면 바로 올리지 않고 pub_window(기본 18~21시) 안 무작위 시각을 정해
+     그때 올림 (매번 다른 시각 · 창이 지났으면 다음 날 창). 정한 시각에 검사·하루 2편·가격·레퍼럴을 다시 본다.
   ④ 올릴 때마다 주인 알림(릴스 주소 + '내리기' 한 번 — 대시보드 #/deal/takedown/<id> → 기존 신고·삭제 처리) · 일요일 저녁 한 줄.
 
 쇼츠 서버(Shorts-Auto)는 이 저장소에서 못 고친다. 쇼츠 약속 v2 (쇼츠 총괄 6 12/29 — SHORTS_CONTRACT 한 곳):
@@ -25,6 +27,7 @@ from __future__ import annotations
 
 import json
 import logging
+import random
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -48,12 +51,15 @@ YT_EXTRA_UNITS = 2       # videos.list 1 + channels.list 1
 PUB_RETRY_MIN = 30       # 잠깐 실패(인스타 오류 등)한 발행은 30분 뒤 다시 · 3번까지
 PUB_TRIES_MAX = 3
 WEEKLY_SUMMARY_HOUR = 20  # 일요일 20시 이후 한 번
+PUB_SLOT_EDGE_SEC = 60    # 발행 시각 창 끝 1분 전까지만 고름 (1분 tick 이 창 안에서 잡게)
+_SLOT_RNG = random.Random()  # 발행 시각 고르기 (시험은 바꿔 끼움)
 SCORE_BUCKETS: tuple[tuple[str, float, float], ...] = (
     ("30 아래", -1.0, 30.0), ("30~44", 30.0, 45.0), ("45~59", 45.0, 60.0), ("60~74", 60.0, 75.0), ("75 이상", 75.0, 101.0))
 
 DEFAULTS: dict[str, Any] = {
     "enabled": True, "find_times": ["09:10", "14:10", "20:10"], "queries_en": 4, "queries_ko": 2,
     "youtube_units_day": 3000, "weekly_cap": 3, "daily_max": 1, "attempts_day": 3, "notify": True, "weekly_summary": True,
+    "pub_window": ["18:00", "21:00"],
 }
 
 # ---------------------------------------------------------------- 쇼츠 서버와의 약속 칸 (한 곳 — 쇼츠 총괄 6 답에 맞춰 여기만 고침)
@@ -370,6 +376,52 @@ def _tz(bot: Any) -> ZoneInfo:
 
 def _day(bot: Any, now: datetime) -> str:
     return now.astimezone(_tz(bot)).date().isoformat()
+
+
+# ---------------------------------------------------------------- 발행 시각 창 (주인 12/30 R6 — 18~21시 안 매번 다른 시각)
+def pub_window(bot: Any) -> tuple[int, int] | None:
+    """설정 pub_window → (시작 분, 끝 분) · 없거나 틀리면 None (창 없음 = 바로 발행)."""
+    w = cfg_from(bot).get("pub_window") or []
+    try:
+        a, b = (int(x.split(":")[0]) * 60 + int(x.split(":")[1]) for x in w)
+    except (ValueError, TypeError, AttributeError):
+        return None
+    return (a, b) if 0 <= a < b <= 24 * 60 else None
+
+
+def in_pub_window(bot: Any, now: datetime) -> bool:
+    w = pub_window(bot)
+    if w is None:
+        return True
+    local = now.astimezone(_tz(bot))
+    m = local.hour * 60 + local.minute
+    return w[0] <= m < w[1]
+
+
+def pick_pub_slot(bot: Any, now: datetime, *, rng: random.Random | None = None) -> datetime | None:
+    """창 안 무작위 발행 시각(UTC). 오늘 창이 남았으면 (지금 ~ 끝 1분 전) 안에서, 지났으면 다음 날 창 안에서. 창이 없으면 None."""
+    w = pub_window(bot)
+    if w is None:
+        return None
+    tz = _tz(bot)
+    local = now.astimezone(tz)
+    r = rng or _SLOT_RNG
+    for add in (0, 1):
+        day = local.date() + timedelta(days=add)
+        base = datetime(day.year, day.month, day.day, tzinfo=tz)
+        lo = max(base + timedelta(minutes=w[0]), local)
+        hi = base + timedelta(minutes=w[1]) - timedelta(seconds=PUB_SLOT_EDGE_SEC)
+        if lo < hi:
+            span = int((hi - lo).total_seconds())
+            return (lo + timedelta(seconds=r.randint(0, span))).astimezone(UTC).replace(microsecond=0)
+    return None
+
+
+def window_text(bot: Any) -> str:
+    w = pub_window(bot)
+    if w is None:
+        return "창 없음"
+    return f"{w[0] // 60:02d}:{w[0] % 60:02d}~{w[1] // 60:02d}:{w[1] % 60:02d}"
 
 
 def _day_count(db: Any, key: str, day: str) -> int:

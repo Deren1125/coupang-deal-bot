@@ -493,7 +493,7 @@ async def test_price_card_photo_background_flag(bot: DealBot) -> None:
     assert st == 200
     p = calls[-1]
     assert p["card_bg_photo"] is True and p["card_bg_image_url"] == DEAL["image_url"]  # 그 딜에 저장된 상품 사진만
-    assert p["card_bg_blur"] == 18 and 0.3 <= p["card_bg_dim"] <= 0.9  # 흐리게·어둡게 (글자가 읽히게)
+    assert p["card_bg_blur"] == 0 and 0.2 <= p["card_bg_dim"] <= 0.3  # 주인 12/30: 흐리게 안 함 · 글자 읽힘용 살짝 어둡게만
     assert d["reel"]["card_bg_requested"] is True and d["reel"]["card_bg_applied"] is None
 
     st, d, _ = await post_json(bot, f"{API}/candidate_fetch", {"candidate_id": "rc_yt3"}, h)

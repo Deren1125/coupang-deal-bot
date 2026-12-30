@@ -307,8 +307,9 @@ async def test_dry_run_and_legacy_fake_ids_are_never_used(bot: DealBot, monkeypa
     assert alerts[-1]["kind"] == "reel_takedown"
 
 
-# ---------------------------------------------------------------- (4) 스톡 '완전 자동' 갈래는 코드로 꺼짐
-async def test_stock_auto_path_is_off_even_with_api_keys(bot: DealBot, monkeypatch: pytest.MonkeyPatch) -> None:
+# ---------------------------------------------------------------- (4) 스톡 '완전 자동' 갈래 — 주인 12/30 켬 (12/15·12/23 접음 바꿈)
+# 켜졌어도 상업 이용 라이선스가 확인 안 된 영상(license 없음)·brand_authorized 표시 없는 공식 영상은 쓰지 않는다.
+async def test_stock_auto_on_but_unlicensed_videos_never_used(bot: DealBot, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PEXELS_API_KEY", "px-key-later")
     monkeypatch.setenv("PIXABAY_API_KEY", "pb-key-later")
     monkeypatch.delenv("YOUTUBE_API_KEY", raising=False)
@@ -328,17 +329,17 @@ async def test_stock_auto_path_is_off_even_with_api_keys(bot: DealBot, monkeypat
     desk.stock_fetch_fn = stock
     desk.shorts_call_fn = _ok_shorts(shorts_calls)
     desk.publish_fn = _publisher(pub_log)
-    assert dealreel.STOCK_AUTO_ENABLED is False
-    assert not hasattr(DealReelConfig(), "stock_auto_enabled")  # 설정으로 켜는 칸이 없다
+    assert dealreel.STOCK_AUTO_ENABLED is True
+    assert not hasattr(DealReelConfig(), "stock_auto_enabled")  # 설정으로 켜고 끄는 칸은 없다 (코드 상수)
     res = await desk.run_auto_legal()
-    assert res["published"] is False and res["disabled"] is True
+    assert res["published"] is False and not res.get("disabled") and "preview" not in res
     st, d, _ = await post_json(bot, f"{API}/auto_run", {}, h)
-    assert st == 200 and d["disabled"] is True and "접었" in d["reason"]
-    # 1분 주기 tick 이 낮 시간에 돌아도 자동 갈래는 아무것도 안 함
+    assert st == 200 and d["published"] is False and "preview" not in d
+    # 1분 주기 tick 이 낮 시간에 돌면 갈래는 돌지만 (키 있음) 라이선스 없는 영상은 쇼츠 서버로 안 보냄
     ran = await reel_finder.tick(bot, now=datetime(2026, 12, 23, 3, 0, tzinfo=UTC))  # 12:00 KST
-    assert not any(str(x).startswith("reel_auto") for x in ran)
-    assert bot.db.kv_get(reel_finder.KV_LAST_AUTO_AT) is None
-    assert stock_calls == [] and shorts_calls == [] and pub_log == [] and desk._load()["reels"] == []
+    assert not any(str(x).startswith("reel_auto:") for x in ran)
+    assert bot.db.kv_get(reel_finder.KV_LAST_AUTO_AT) is not None
+    assert stock_calls and shorts_calls == [] and pub_log == [] and desk._load()["reels"] == []
     js = (STATIC_DIR / "dealreel.js").read_text(encoding="utf-8")
     assert "data.stock_auto" in js
 

@@ -801,7 +801,7 @@ function renderPreviewCard(r) {
   const fmtTxt = isList ? '3가지 리스트 (40~60초)' : (r.reel_format === 'single' ? '한 상품 (15~25초)' : '옛 틀');
   const kwTxt = `댓글 낱말 '${r.comment_keyword || '링크'}'${(r.comment_keyword && r.comment_keyword !== '링크') ? " (‘링크’도 받음)" : ''}`;
   const age = Number(r.price_check_age_h || 0);
-  const bgTxt = r.card_bg_applied === true ? '상품 사진 배경(흐리게·어둡게)'
+  const bgTxt = r.card_bg_applied === true ? '상품 사진 배경(선명하게)'
     : (r.card_bg_requested ? '상품 사진 배경 부탁함 (영상에서 확인)' : '단색 배경');
   return el('div', {class: 'dr-pv', 'data-rid': r.id, 'data-status': r.status},
     el('div', {class: 'dr-row'},
@@ -923,7 +923,7 @@ function draw() {
   // ② 릴스 후보 섹션
   const candBar = el('div', {class: 'dr-row'},
     el('button', {class: 'dr-btn pr', type: 'button', disabled: finding, onclick: findCandidates}, finding ? '바이럴 후보 찾는 중…' : '후보 새로 찾기'),
-    // '① 완전 자동 1회'(스톡 영상)는 접음 — 서버가 stock_auto 를 켰다고 할 때만 보임 (지금은 코드로 꺼져 있음, 주인 12/15·12/23)
+    // '① 완전 자동 1회'(무료 허가 영상) — 서버가 stock_auto 를 켰다고 할 때만 보임 (주인 12/30 켬 · 12/15·12/23 접음을 바꿈)
     (data && data.stock_auto) ? el('button', {class: 'dr-btn', type: 'button', disabled: autoRunning, onclick: runAutoLegal}, autoRunning ? '합법 영상 확인 중…' : '① 완전 자동 1회') : null,
     el('button', {class: 'dr-btn', type: 'button', onclick: () => { showDirect = !showDirect; draw(); }}, showDirect ? '직접 올리기 닫기' : '직접 영상 올리기'),
   );

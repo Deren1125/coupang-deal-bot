@@ -33,13 +33,14 @@
   (3) 신고 처리 때 인스타에서도 지운다 — API 가 안 되면(인스타 로그인 토큰은 미지원) 큰 알림 + 게시물 바로 가기.
       출처 제외는 표시 이름 + 채널 ID + 영상 주소로, store.json 과 kv 두 곳에.
   (4) 인스타 공개 릴스도 후보로 (로그인·쿠키 없음 · 막히면 다시 시도 없이 '폰에서 저장').
-  (5) 가격 카드 배경에 상품 사진(흐리게·어둡게) — 쇼츠 서버에 card_bg_* 로 넘긴다.
+  (5) 가격 카드 배경에 상품 사진 — 쇼츠 서버에 card_bg_* 로 넘긴다. (주인 12/30: 흐리게 하지 않음 · blur 0 · 어둡게 0.25)
   POST /dashboard/share                         — PWA Web Share Target(영상 파일 수신 → 후보 자동 연결→자동 발행)
 
 12/23 2차 검수 (코드로 잠금):
   - 인스타 후보는 한 번 실패하면(까닭 무관) 영구 '폰에서 저장' — 버리기·실패 표시 지우기로 안 풀림, 그 주소는 어느 길로도 쇼츠 서버에 다시 안 감.
   - 게시물 번호는 지어내지 않는다 — 인스타가 번호를 안 주면 published_unconfirmed (DM 안 켬 · 다시 발행 안 됨 · 급한 알림).
-  - 스톡 '완전 자동' 갈래(run_auto_legal · auto_run)는 STOCK_AUTO_ENABLED=False 로 꺼짐 (키가 생겨도 안 돎).
+  - 스톡 '완전 자동' 갈래(run_auto_legal · auto_run)는 STOCK_AUTO_ENABLED 코드 상수 — 주인 12/30 켬 (12/15·12/23 접음을 바꿈).
+    Pexels·Pixabay 키 또는 브랜드 허락 공식 영상이 없으면 조용히 건너뜀. 라이선스(STOCK_LICENSES·brand_authorized)가 확인된 영상만.
   - 신고 처리 순서: 상태 저장 → DM 끔 → 출처 영구 제외 → 같은 출처 후보·미리보기 버림 → 인스타 지우기 (지우기가 실패해도 앞의 것은 끝나 있음).
     같은 출처로 올린 다른 릴스는 알림(reel_takedown · 급함 · 게시물 링크)에 적는다.
   - 발행은 하루 DAILY_PUBLISH_CAP(2)편까지, 24시간 넘었거나 가격이 바뀐 미리보기는 발행 안 됨.
@@ -134,9 +135,11 @@ RANGE_CHUNK = 4 * 1024 * 1024
 TAKEDOWN_MANUAL = "manual_needed"
 # 주인 12/23 (2차 검수): 하루 발행 상한 — 코드로 막는다 (설정 deal_reel.daily_publish_cap 은 낮추기만 됨)
 DAILY_PUBLISH_CAP = 2
-# 스톡(Pexels·Pixabay)·공식 영상 '완전 자동' 갈래는 접음 (주인 12/15·12/23 — 영상 있는 상품 + 주인이 고른 출처만).
-# 설정·환경 키가 생겨도 켜지지 않게 코드 상수로 잠근다.
-STOCK_AUTO_ENABLED = False
+# 스톡(Pexels·Pixabay)·브랜드 허락 공식 영상 '완전 자동' 갈래 — 주인 12/30 '무료 허가 영상 자동으로 써' 로 켬 (12/15·12/23 접음을 바꿈).
+# 코드 상수 (설정으로 켜고 끄는 칸 없음). 키가 없으면 조용히 건너뜀 · 상업 이용 라이선스가 확인된 영상만(rights stock_license·brand_authorized) ·
+# 레퍼럴 상품만 · 미리보기 → (완전 자동이 켜져 있으면) 자동 발행 문(광고 고지·안 쓰는 말·쇼츠 깨끗함·하루 2편·발행 시각 창) 그대로.
+STOCK_AUTO_ENABLED = True
+STOCK_NO_KEY_NOTE = "무료 영상 키(Pexels·Pixabay)도 브랜드 허락 공식 영상도 없어 건너뛰었어요"
 STOCK_AUTO_OFF_NOTE = "완전 자동(스톡 영상) 갈래는 접었어요 — 후보에서 '서버로 받기'나 저장 영상 올리기로 만들어 주세요"
 KV_IG_FAILED_URLS = "dealreel:ig_failed_urls"  # 한 번이라도 받기에 실패한 인스타 주소 (다시 쇼츠 서버로 보내지 않음 — 지우는 길 없음)
 IG_FAILED_URLS_MAX = 500
@@ -580,6 +583,9 @@ SHORTS_LIST_WAIT_SEC = 1080.0
 LIST_TIMEOUT_NOTE = "쇼츠 서버가 아직 만드는 중이에요 — 몇 분 뒤 '리스트 릴스 만들기'를 다시 누르면 만들어 둔 것을 그대로 받아요 (영상을 다시 받지 않아요)"
 # 가격 카드 배경 칸 — 모음은 items 마다 (맨 위에는 안 올림)
 _CARD_BG_KEYS = ("card_bg_photo", "card_bg_image_url", "card_bg_blur", "card_bg_dim")
+# 주인 12/30: 쿠팡 상품 사진은 흐리게 하지 않음 (12/23 흐림 18 바꿈) · 글씨 읽힘용 어둡게만 0.25 (옛 0.55)
+CARD_BG_BLUR_DEFAULT = 0
+CARD_BG_DIM_DEFAULT = 0.25
 # 받기 실패가 그 영상 탓이 아닌 경우 (유튜브 하루 상한·막힘·쿠키) — 후보를 실패로 바꾸지 않는다 (다른 3개로 해도 똑같이 안 됨)
 _ACCOUNT_WIDE_FAIL = ("하루 상한", "받기 멈춤", "쿠키 없음", "쿠키 만료", "로그인 필요")
 
@@ -861,7 +867,7 @@ class DealReelDesk:
         return getattr(getattr(self.bot.settings, "deal_reel", None), name, default)
 
     def _card_bg_fields(self, image_url: Any) -> dict[str, Any]:
-        """가격 카드 배경 상품 사진 칸 (주인 12/23 결정 5 — 흐림 18·어둡게 0.55 기본). 단일·모음 상품 같은 조건:
+        """가격 카드 배경 상품 사진 칸 (주인 12/23 결정 5 · 12/30 '흐리게 하지 마' — 흐림 0·어둡게 0.25 기본). 단일·모음 상품 같은 조건:
         옵션이 켜져 있고 http(s) 이며 영상 주소가 아닐 때만 — 아니면 빈 dict."""
         img_u = str(image_url or "")
         img_path = urllib.parse.urlparse(img_u).path.lower()
@@ -871,8 +877,8 @@ class DealReelDesk:
         return {
             "card_bg_photo": True,
             "card_bg_image_url": img_u,
-            "card_bg_blur": int(self._opt("card_bg_blur", 18)),
-            "card_bg_dim": float(self._opt("card_bg_dim", 0.55)),
+            "card_bg_blur": int(self._opt("card_bg_blur", CARD_BG_BLUR_DEFAULT)),
+            "card_bg_dim": float(self._opt("card_bg_dim", CARD_BG_DIM_DEFAULT)),
         }
 
     def _kv_reported(self) -> dict[str, Any]:
@@ -1300,7 +1306,7 @@ class DealReelDesk:
         if checked_at:
             payload.update(self._format_fields({**deal, **price_basis}, checked_at, comment_keyword=comment_keyword, keyword_hint=keyword_hint))
             payload["reel_format"] = "single"
-        # 가격 카드 배경에 상품 사진 (주인 12/23 결정 5) — 그 딜에 이미 저장된 상품 사진만, 흐리게·어둡게 깔아 글자가 읽히게
+        # 가격 카드 배경에 상품 사진 (주인 12/23 결정 5 · 12/30 흐리게 안 함) — 그 딜에 이미 저장된 상품 사진만, 살짝 어둡게 깔아 글자가 읽히게
         bg_fields = self._card_bg_fields(payload["image_url"])
         card_bg = bool(bg_fields)
         payload.update(bg_fields)
@@ -2115,9 +2121,15 @@ class DealReelDesk:
     async def run_auto_legal(self) -> dict[str, Any]:
         """① 완전 자동 갈래: 합법 무료 영상(Pexels·Pixabay) 또는 브랜드 허락 공식 영상만 사용.
         퀄리티 기준 미달이거나 레퍼럴 상품이 없으면 올리지 않는다(하루 편수 강제 없음).
-        주인 12/15·12/23: 이 갈래는 접었다 — STOCK_AUTO_ENABLED(코드 상수)가 꺼져 있어 키·공식 영상 목록이 생겨도 아무것도 만들지 않는다."""
+        주인 12/30: 켬 (STOCK_AUTO_ENABLED — 12/15·12/23 접음을 바꿈). 키·공식 영상 목록이 없으면 조용히 건너뜀.
+        상업 이용 라이선스가 확인된 영상만 (스톡 license 가 STOCK_LICENSES 안 · 공식 영상은 brand_authorized) — 권리 칸(source_rights)을
+        쇼츠 서버에 그대로 보내고, 발행은 미리보기 → 자동 발행 문(광고 고지·안 쓰는 말·쇼츠 깨끗함·하루 2편·발행 시각 창) 그대로."""
         if not STOCK_AUTO_ENABLED:
             return {"ok": True, "published": False, "disabled": True, "reason": STOCK_AUTO_OFF_NOTE}
+        officials = reel_finder.list_official_videos(self.bot.db)
+        has_key = bool(os.environ.get("PEXELS_API_KEY", "").strip() or os.environ.get("PIXABAY_API_KEY", "").strip())
+        if not has_key and not officials and self.stock_fetch_fn is None:
+            return {"ok": True, "published": False, "skipped": "no_key", "reason": STOCK_NO_KEY_NOTE}
         if any(r.get("status") == "preview" and r.get("track") == "auto" for r in self._load().get("reels") or []):
             return {"ok": True, "published": False, "reason": "미리보기에 확인을 기다리는 자동 릴스가 있어요 — 먼저 발행하거나 버려 주세요"}
         deals = list_selectable_deals(self.bot, limit=25, only_referral=True)
@@ -2125,7 +2137,6 @@ class DealReelDesk:
             return {"ok": True, "published": False, "reason": "레퍼럴이 확인된 상품이 없어요"}
 
         seen_fps = reel_finder._load_fingerprints(self.bot.db)
-        officials = reel_finder.list_official_videos(self.bot.db)
         stock_fn = self.stock_fetch_fn or reel_finder.fetch_legal_stock_video
 
         for deal in deals[:8]:
@@ -2143,6 +2154,10 @@ class DealReelDesk:
                             "source_credit": str(ov.get("source_credit") or deal.get("mall") or "공식 브랜드"),
                             "source_video_id": vid_id,
                             "quality_score": float(ov.get("quality_score") or 85.0),
+                            # list_official_videos 는 brand_authorized=True 인 것만 — 그 표시를 근거로 적는다 (지어내지 않음)
+                            "source_rights": {"kind": "brand_authorized", "note": (
+                                f"공식 영상 목록 brand_authorized · {str(ov.get('note') or ov.get('permission_note') or ov.get('source_credit') or '')}"
+                            ).strip(" ·")[:200]},
                         }
                         break
 
@@ -2153,8 +2168,11 @@ class DealReelDesk:
                 if cand_vid and float(cand_vid.get("quality_score") or 0) >= reel_finder.MIN_AUTO_QUALITY_SCORE:
                     v_u = str(cand_vid.get("video_url") or "").strip()
                     vid_id = str(cand_vid.get("source_video_id") or "")
-                    if v_u.startswith(("http://", "https://")) and not reel_finder.looks_like_image_url(v_u) and (not vid_id or f"vid:{vid_id}" not in seen_fps):
-                        matched_vid = cand_vid
+                    rights = reel_pick.source_rights({"license": cand_vid.get("license")})
+                    if not reel_pick.rights_auto_ok(rights)[0]:  # 상업 이용 라이선스가 확인 안 된 영상은 안 씀 (12/30)
+                        log.info("dealreel: 무료 영상 라이선스 확인 안 됨 — 건너뜀 (%s)", str(cand_vid.get("license") or "없음")[:40])
+                    elif v_u.startswith("https://") and not reel_finder.looks_like_image_url(v_u) and (not vid_id or f"vid:{vid_id}" not in seen_fps):
+                        matched_vid = {**cand_vid, "source_rights": rights}
 
             if matched_vid is None:
                 continue
@@ -2170,9 +2188,11 @@ class DealReelDesk:
                 track="auto",
                 source_video_id=str(matched_vid.get("source_video_id") or ""),
                 source_url=str(matched_vid["video_url"]),
+                source_rights=dict(matched_vid.get("source_rights") or {}),
             )
             if res.get("preview"):
-                res["reason"] = "편집까지 끝났어요 — 미리보기에서 확인하고 '발행'을 눌러 주세요"
+                res["reason"] = ("편집까지 끝났어요 — 검사를 넘으면 발행 시각 창 안에서 자동으로 올려요" if reel_auto.is_on(self.bot)
+                                 else "편집까지 끝났어요 — 미리보기에서 확인하고 '발행'을 눌러 주세요")
             return res
 
         return {"ok": True, "published": False, "reason": "퀄리티 기준을 넘는 합법 자동 영상이 없어 올리지 않았어요"}
@@ -2297,6 +2317,9 @@ class DealReelDesk:
         gate = reel_auto.publish_gate(target, caption)
         if gate:
             return self._auto_reject(target, gate, code="auto_gate", now=now)
+        wait = self._auto_pub_slot_wait(target, title, now=now)
+        if wait is not None:
+            return wait
         pub, err = await self._publish_record(reel_id)
         if err is None and pub is not None:
             reel_auto.log_event(self.bot.db, "published", f"올림: {title} ({pub.get('media_id')})", cid=cid, reel_id=reel_id, now=now)
@@ -2306,6 +2329,7 @@ class DealReelDesk:
         st, code, msg = err or (500, "publish_failed", "발행 실패")
         if code in ("daily_cap", "list_today"):
             day = self._today_local(now)
+            self._auto_update_reel(reel_id, auto_pub_slot=None)  # 내일 창 안에서 새 시각을 고름 (12/30 R6)
             if target.get("auto_wait_day") != day:
                 self._auto_update_reel(reel_id, auto_wait_day=day)
                 reel_auto.log_event(self.bot.db, "wait", f"하루 발행 상한 — 내일 올려요: {title}", reel_id=reel_id, now=now)
@@ -2326,6 +2350,40 @@ class DealReelDesk:
             self._auto_drop_reel(reel_id)
             return {**self._auto_fail(cid, msg[:80], now=now, back_to_queue=True), "code": code}
         return self._auto_reject(target, [msg], code=code, now=now)
+
+    def _auto_pub_slot_wait(self, target: dict[str, Any], title: str, *, now: datetime) -> dict[str, Any] | None:
+        """주인 12/30 R6: 자동 발행은 pub_window(기본 18~21시) 안 무작위 시각에만 — 그 시각이 아니면 기다림 결과, 올릴 때면 None.
+        정한 시각(auto_pub_slot)이 지났는데 창 밖이면(서버가 쉬었던 등) 다음 창에서 새로 고른다. 창이 없으면(설정 []) 바로 올림."""
+        reel_id = str(target.get("id") or "")
+        slot: datetime | None = None
+        raw = str(target.get("auto_pub_slot") or "")
+        if raw:
+            try:
+                slot = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+                if slot.tzinfo is None:
+                    slot = slot.replace(tzinfo=UTC)
+            except ValueError:
+                slot = None
+        if slot is not None and slot <= now and reel_auto.in_pub_window(self.bot, now):
+            return None
+        if slot is None or slot <= now:
+            if reel_auto.pub_window(self.bot) is None:
+                return None
+            slot = reel_auto.pick_pub_slot(self.bot, now)
+            if slot is None:
+                return None
+            iso = slot.isoformat(timespec="seconds")
+            self._auto_update_reel(reel_id, auto_pub_slot=iso, auto_pub_next_at=iso)
+            local = slot.astimezone(reel_auto._tz(self.bot))
+            when = ("오늘" if local.date() == now.astimezone(local.tzinfo).date() else "내일") + local.strftime(" %H:%M")
+            reel_auto.log_event(self.bot.db, "slot", f"발행 시각 {when} (창 {reel_auto.window_text(self.bot)} 안 무작위): {title}",
+                                reel_id=reel_id, now=now)
+        if slot <= now:
+            return None
+        local = slot.astimezone(reel_auto._tz(self.bot))
+        self._auto_job = {"state": "waiting_slot", "text": f"{local.strftime('%m/%d %H:%M')}에 올려요 (발행 시각 창 안 무작위): {title}",
+                          "at": now.isoformat(timespec="seconds")}
+        return {"ok": False, "reel_id": reel_id, "code": "wait_slot", "slot": slot.isoformat(timespec="seconds")}
 
     def _auto_hold_preview(self, target: dict[str, Any], reasons: list[str], *, now: datetime) -> dict[str, Any]:
         """자동 발행은 안 되는 릴스 — 버리지 않고 미리보기에 둔다 (주인이 '발행'을 누르면 기존 검사 뒤 올라감).

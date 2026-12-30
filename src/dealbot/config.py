@@ -631,6 +631,24 @@ class DealReelAutoConfig(BaseModel):
     attempts_day: int = Field(3, ge=1, le=6)  # 하루 제작 시도 상한 (실패·더러운 영상이면 다음 후보 — 쇼츠 서버를 두드리지 않게)
     notify: bool = True                      # 올릴 때마다 주인 알림 (릴스 주소 + '내리기')
     weekly_summary: bool = True              # 일요일 저녁 한 줄 (올린 것·DM·클릭)
+    # 자동 발행 시각 창 (주인 12/30 R6 — 앱 시간대 18~21시 안, 매번 다른 시각). 다 만들어진 뒤 창 안 무작위 시각에 올리고,
+    # 창이 지났으면 다음 날 창. 하루 2편·주 상한·7항목 검사는 그대로. [] = 창 없음(만들어지면 바로 — 시험용)
+    pub_window: list[str] = Field(default_factory=lambda: ["18:00", "21:00"])
+
+    @field_validator("pub_window")
+    @classmethod
+    def _window(cls, v: list[str]) -> list[str]:
+        if not v:
+            return []
+        out: list[str] = []
+        for t in v:
+            m = re.fullmatch(r"\s*(\d{1,2}):(\d{2})\s*", str(t))
+            if not m or int(m.group(1)) > 23 or int(m.group(2)) > 59:
+                raise ValueError(f"pub_window 는 HH:MM 두 개여야 합니다: {t!r}")
+            out.append(f"{int(m.group(1)):02d}:{m.group(2)}")
+        if len(out) != 2 or out[0] >= out[1]:
+            raise ValueError(f"pub_window 는 [시작, 끝] (시작 < 끝) 이어야 합니다: {v!r}")
+        return out
 
     @field_validator("find_times")
     @classmethod
@@ -654,17 +672,18 @@ class DealReelConfig(BaseModel):
     takedown_api_delete: bool = True
     # (4) 인스타 공개 릴스도 후보로 (로그인·쿠키 없음 · 공식 검색 API 결과의 공개 주소만)
     instagram_candidates: bool = True
-    # (5) 가격 카드 배경에 상품 사진(흐리게·어둡게)
+    # (5) 가격 카드 배경에 상품 사진 — 주인 12/30: 흐리게 하지 않음 (12/23 흐림 18 바꿈 · 사진이 선명하게)
     card_photo_background: bool = True
-    card_bg_blur: int = Field(18, ge=0, le=60)
-    card_bg_dim: float = Field(0.55, ge=0.3, le=0.9)  # 0.3 아래로는 못 내림 (글자가 읽혀야 함)
+    card_bg_blur: int = Field(0, ge=0, le=60)
+    card_bg_dim: float = Field(0.25, ge=0.2, le=0.9)  # 글자 읽힘용 살짝 어둡게만 — 0.2 아래로는 못 내림 (글자가 읽혀야 함)
     # 하루 발행 상한 (주인 12/23 — 2주 시험 하루 최대 2편). 코드 상수 dealreel.DAILY_PUBLISH_CAP(2)보다 올릴 수 없고 낮추기만 (0 = 발행 멈춤)
     daily_publish_cap: int = Field(2, ge=0, le=2)
     # 상품 고르는 새 기준·주 상한 (주인 12/25 — 기본값은 12/28 벤치마크)
     pick: DealReelPickConfig = Field(default_factory=DealReelPickConfig)
     # 완전 자동 (주인 12/29 — 찾기·고르기·제작·발행 모두 · 끄기 스위치 있음)
     auto: DealReelAutoConfig = Field(default_factory=DealReelAutoConfig)
-    # 스톡(Pexels·Pixabay)·공식 영상 '완전 자동' 갈래는 설정이 없다 — 코드 상수 dealreel.STOCK_AUTO_ENABLED=False 로 잠김 (주인 12/15·12/23)
+    # 스톡(Pexels·Pixabay)·브랜드 허락 공식 영상 '완전 자동' 갈래는 설정이 없다 — 코드 상수 dealreel.STOCK_AUTO_ENABLED
+    # (주인 12/30: 켬 — 12/15·12/23 '접음' 바꿈. 키가 없으면 조용히 건너뜀 · 라이선스 확인·광고 고지·레퍼럴·하루 2편 그대로)
 
 
 class InstagramUnitConfig(BaseModel):
