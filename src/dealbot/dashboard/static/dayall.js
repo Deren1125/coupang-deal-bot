@@ -101,6 +101,20 @@ if (/(^|\.)blog\.naver\.com$/.test(L.hostname) && L.hostname !== 'm.blog.naver.c
   if (after(b)) clearInterval(T);
   return;
 }
+// 폰 모바일 화면인가 (데스크톱 화면 요청을 켜면 브라우저 이름표에 Android·iPhone 이 빠짐 · 아이패드 사파리는 원래 데스크톱)
+const mob = /Android|iPhone|iPod/.test(navigator.userAgent);
+const DSK = '데스크톱 화면으로: 갤럭시 Chrome ⋮ → 데스크톱 사이트 · 삼성 인터넷 ≡ → 데스크톱 버전 · 아이폰 사파리 주소창 왼쪽 가가 → 데스크톱 웹사이트 요청';
+const NL = String.fromCharCode(10);
+// ── 모바일 글쓰기 (주인 12/30 갤럭시 — 폰 기본 화면이면 네이버가 m.blog 글쓰기로 보냄): 하루치는 PC 글쓰기에서만 · 이웃 한 번에로 새지 않고 안내만 (스스로 옮기지 않음)
+if (L.hostname === 'm.blog.naver.com' && docs(W).some(d => WRITE.test(href(d)))) {
+  const o = D.getElementById('dabmenu');
+  if (o) o.remove();
+  const g = card('dabmenu', '하루치 한 번에 · 모바일 글쓰기 화면이에요 — 하루치 발행은 PC 글쓰기 화면에서만 돼요' + NL + DSK + NL + '바꾼 뒤 아래 PC 글쓰기를 눌러 연 화면에서 이 책갈피를 한 번 더', [lk('PC 글쓰기 (하루치 발행)', GO)]);
+  g.style.cssText += ';position:fixed;left:8px;right:8px;bottom:8px;z-index:2147483647;border-radius:12px';
+  g.append(xb(() => g.remove()));
+  (D.body || D.documentElement).appendChild(g);
+  return;
+}
 // ── 통계 화면 · 모바일 블로그 → 이웃 한 번에 (통계 화면 조건은 one.js 의 줄 그대로)
 if (('@@STATQ@@') || L.hostname === 'm.blog.naver.com') {
   '@@ONE@@';
@@ -110,8 +124,8 @@ if (('@@STATQ@@') || L.hostname === 'm.blog.naver.com') {
 const old = D.getElementById('dabmenu');
 if (old) old.remove();
 const lg = /(^|\.)nid\.naver\.com$/.test(L.hostname);
-const m = card('dabmenu', '하루치 한 번에 · ' + (lg ? '네이버 로그인 화면이에요 — 로그인한 뒤 아래에서 고르고, 열린 화면에서 이 책갈피를 한 번 더' : '어디서 할까요? 아래를 눌러 연 화면에서 이 책갈피를 한 번 더') + String.fromCharCode(10)
-  + '글쓰기 = 하루치 발행 · 통계 보내기 = 보내고 스스로 이웃새글로 · 이웃 추가 = 서이추·들르기', [lk('글쓰기 (하루치 발행)', GO), lk('통계 보내기', SAPP), lk('이웃 추가', FEED)]);
+const m = card('dabmenu', '하루치 한 번에 · ' + (lg ? '네이버 로그인 화면이에요 — 로그인한 뒤 아래에서 고르고, 열린 화면에서 이 책갈피를 한 번 더' : '어디서 할까요? 아래를 눌러 연 화면에서 이 책갈피를 한 번 더') + NL
+  + '글쓰기 = 하루치 발행 · 통계 보내기 = 보내고 스스로 이웃새글로 · 이웃 추가 = 서이추·들르기' + (mob ? NL + '폰 모바일 화면이에요 — 글쓰기(하루치 발행)는 PC 화면에서만 · ' + DSK : ''), [lk('글쓰기 (하루치 발행)', GO), lk('통계 보내기', SAPP), lk('이웃 추가', FEED)]);
 m.style.cssText += ';position:fixed;left:8px;right:8px;bottom:8px;z-index:2147483647;border-radius:12px';
 m.append(xb(() => m.remove()));
 (D.body || D.documentElement).appendChild(m);

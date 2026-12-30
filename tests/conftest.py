@@ -208,7 +208,7 @@ def _google_paid_on_for_old_tests(monkeypatch, request):
     monkeypatch.setattr(api_credit, "GOOGLE_PAID_OFF", False)
 
 
-KKUMI_API_TESTS = {"test_dash_kkumi_v20", "test_dash_autopub_real", "test_dash_jsmangle", "test_dash_autopub_1227", "test_dash_dayall"}
+KKUMI_API_TESTS = {"test_dash_kkumi_v20", "test_dash_autopub_real", "test_dash_jsmangle", "test_dash_autopub_1227", "test_dash_dayall", "test_bookmarklet_devices_1230"}
 
 
 @pytest.fixture(autouse=True)
