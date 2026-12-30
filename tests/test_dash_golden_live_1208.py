@@ -50,8 +50,8 @@ def test_day_end_golden_windows_and_rating_exception() -> None:
     assert autopub.day_end("finance") == (17, 50)
     assert autopub.day_end("issue") == (16, 50)
     assert autopub.day_end("issue", "장원영 공항패션 코트 어디 거야?") == (16, 50)
-    assert autopub.day_end("issue", "드라마 시청률 자체 최고 14.3%… 최종회는?") == (21, 50)
-    assert autopub.day_end("issue", "새 금토극 첫 방송 몇 시 몇 부작?") == (21, 50)
+    assert autopub.day_end("issue", "드라마 시청률 자체 최고 14.3%… 최종회는?") == (22, 50)  # 주인 12/30 D5: 21:50 → 22:50
+    assert autopub.day_end("issue", "새 금토극 첫 방송 몇 시 몇 부작?") == (22, 50)
 
 
 def test_night_mode_schedules_inside_each_blogs_golden_window() -> None:

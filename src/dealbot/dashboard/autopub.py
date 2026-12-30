@@ -639,14 +639,32 @@ def misfits(rv: Any, blog: str) -> list[dict[str, Any]]:
 
 # 12/08 주인 결정: 블로그별 황금시간대 앞당기기 + 실시간 즉시·속보 글 개수 추적 & 최적 업로드 시각 세팅
 GOLDEN_TO: dict[str, tuple[int, int]] = {"hotdeal": (19, 30), "issue": (16, 50), "finance": (17, 50)}
-RATING_RE = re.compile(r"시청률|첫\s*방|본방|막방|최종회|결방|재방송|편성표|방송\s*시간|몇\s*부작|몇\s*시")
+RATING_RE = re.compile(r"시청률|첫\s*방|본방|막방|최종회|결방|재방송|편성표|방송\s*시간|몇\s*부작|몇\s*시"
+                       r"|종영|자체\s*최고|분당\s*최고|화제성")  # 주인 12/30 D5: + Blog-Auto routine.DRAMA_RATING_RE 낱말·종영
 BREAKING_RE = re.compile(r"속보|⚡|🔥|확정|계약|이적|대상|수상|자체\s*최고")
+# 주인 12/30 D5 (Blog-Auto 1c361152 routine.time_kind 의 '배우·드라마 카테고리 + 방송 낱말'을 제목만으로): 드라마·예능 낱말에 회차·결말·반등·
+# 역주행 같은 방송 사건 낱말이 함께일 때, 드라마 이름만 든 제목이면 회차·결말 낱말에 반등·숫자 % 가 함께일 때('3회 만에 반등')만 —
+# '드라마 속 코트'(패션)·'신곡 역주행'·'음방 2회 1위'·'팬미팅 3회'(팬덤)는 밤으로 안 감
+DRAMA_GENRE_RE = re.compile(r"드라마|예능|[월화수목금토일]{2}\s*극|일일\s*극|주말\s*극|미니\s*시리즈|시트콤|시즌\s*\d|(?<!음악)(?<!음악\s)방송")
+DRAMA_CORE_RE = re.compile(r"(?<![제\d])(?<!제\s)\d+\s*회(?![사원장관의계])|회차|첫\s*회|결말|편성|출연진")
+DRAMA_CHART_RE = re.compile(r"역주행|반등")
+DRAMA_PCT_RE = re.compile(r"\d+(?:\.\d+)?\s*%")  # 회차 낱말과 함께일 때만 ('4회 만에 10%' — '드라마 속 코트 50% 할인'은 아님)
+
+
+def drama_title(title: str) -> bool:
+    """데런픽 드라마·방송 글 제목인가 (주인 12/30 D5 — 방송 당일 밤 21~23시)."""
+    t = str(title or "")
+    if RATING_RE.search(t):
+        return True
+    core, chart = bool(DRAMA_CORE_RE.search(t)), bool(DRAMA_CHART_RE.search(t))
+    return (core and (chart or bool(DRAMA_PCT_RE.search(t)))) or ((core or chart) and bool(DRAMA_GENRE_RE.search(t)))
 
 
 def day_end(blog: str = "", title: str = "") -> tuple[int, int]:
-    """그 블로그의 하루 황금 마감 시각 (주인 12/08: 라커룸 ~19:30 · 데런픽 ~16:50[시청률·방송 ~21:50] · 트로트 ~17:50)."""
-    if blog == "issue" and title and RATING_RE.search(title):
-        return (21, 50)
+    """그 블로그의 하루 황금 마감 시각 (주인 12/08: 라커룸 ~19:30 · 데런픽 ~16:50 · 트로트 ~17:50).
+    데런픽 드라마·방송 글은 ~22:50 (주인 12/30 D5 '밤 21~23시' — Blog-Auto routine.pick_time night 칸 21:10~22:50 · 12/08 은 시청률 ~21:50)."""
+    if blog == "issue" and title and drama_title(title):
+        return (22, 50)
     return GOLDEN_TO.get(blog, DAY_H[1])
 
 
@@ -833,7 +851,7 @@ def _place_live(blog: str, now_rows: list[dict[str, Any]], n: datetime, late: da
     # 실시간 개수 반영: 즉시·속보가 4편 이상 몰리면 40분 쪽으로 촘촘히 압축, 2~3편이면 45분 중심
     n_live = len(now_rows)
     target_gap = 40 if n_live >= 4 else 45
-    # 현재 시각이 황금시간대(또는 20:30~21:50 시청률/속보 창) 안인지
+    # 현재 시각이 황금시간대(또는 20:30~21:50 속보 창 · 드라마·방송 글은 ~22:50 — 주인 12/30 D5) 안인지
     max_end = max(day_end(blog, str(i.get("title") or "")) for i in now_rows)
     # 20:30 정시 알림 창(20:00~22:50)의 명시 pubnow/속보는 식기 전에 오늘 처리 허용
     eff_now_end = max(max_end, (21, 50) if any(is_breaking(i) or i.get("pubnow") is True for i in now_rows) else max_end)
@@ -925,7 +943,7 @@ def schedule(db: Any, blog: str, rows: list[dict[str, Any]], now: float, tz: Zon
              taken: list[str] | None = None, near: list[str] | None = None, rng: Any = None, first_now: bool = False,
              back: set[str] | None = None) -> dict[str, str]:
     """그 블로그의 남은 글 rows 의 예약 시각 {줄 id: 'YYYY-MM-DDTHH:MM'} — 살아 있는 계획은 그대로, 지났거나 없는 글만 새로 (kv 에 남김).
-    12/08 주인 결정: 블로그별 황금시간대(라커룸 ~19:30 · 데런픽 ~16:50[시청률·방송 ~21:50] · 트로트 ~17:50)로 앞당기고,
+    12/08 주인 결정: 블로그별 황금시간대(라커룸 ~19:30 · 데런픽 ~16:50[드라마·방송 ~22:50 — 12/30 D5] · 트로트 ~17:50)로 앞당기고,
     실시간 즉시·속보 글 개수에 맞춰 첫 편은 지금 바로 발행, 2번째부터 40~50분 간격 자동 예약.
     12/09 주인 요청: 낮(07:30~19:59)에 책갈피를 늦게 누를 때는 오늘 첫 글이 없는 블로그는 무조건 첫 글 즉시 발행,
     나머지 글도 첫 발행 시각(n) 기준으로 황금시간대 압축(이미 지났으면 오늘 22:50 안 자연 연장) 재조정."""
