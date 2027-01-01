@@ -433,13 +433,13 @@ async def dashboard_loop(bot: DealBot, stop: asyncio.Event) -> None:
             await openchat_watch.check(bot)
         except Exception as e:  # noqa: BLE001
             log.warning("open chat watch failed: %s", type(e).__name__)
-        try:  # '통계 보내기' 책갈피 알림 — 21:30 뒤 안 보낸 블로그가 있으면 하루 한 번 (주인 11/14 — notify/stats_remind)
+        try:  # '통계 보내기' 책갈피 알림 — 21:30 뒤 안 보낸 블로그가 있으면 하루 한 번 · 밤 할 일 알림이 간 날은 23:00 뒤 (주인 11/14·01/01 — notify/stats_remind)
             from dealbot.notify import stats_remind
 
             await stats_remind.check(bot)
         except Exception as e:  # noqa: BLE001
             log.warning("stats reminder failed: %s", type(e).__name__)
-        try:  # 내일 올릴 글 모두 준비 완료 저녁 앱 알림 — 20:00~23:30 하루 한 번 (주인 12/02 — notify/night_ready)
+        try:  # 오늘 밤 할 일 한 번에 (블로그 하루치·쇼츠·그 밖) 앱 알림 — 20:25~23:30 하루 한 번 (주인 12/02·01/01 — notify/night_ready)
             from dealbot.notify import night_ready
 
             await night_ready.check(bot)

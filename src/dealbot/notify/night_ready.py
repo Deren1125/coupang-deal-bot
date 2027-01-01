@@ -1,16 +1,22 @@
-"""내일 올릴 글 모두 준비 완료 저녁 앱 푸시 알림 (주인 12/02 — "다음 날 올릴 글이 모두 준비되면 대시보드로 앱 알림 한번 보내주라. 그럼 세팅해놓고 잘게").
+"""오늘 밤 할 일 한 번에 — 저녁 앱 푸시 알림 한 통 (주인 12/02 '내일 글 모두 준비되면 앱 알림 한 번' →
+주인 01/01 '매일 밤 블로그 글 올릴 시간에 내가 해야 할 것을 전부 한 번에 — 유튜브 고정 댓글·롱폼↔숏폼 연결까지, 로그인된 모든 기기로').
 
-매일 20:00~23:30 (앱 시간대 · autopub 하루치 모드 시작 시각과 같음) 1분 일에서 확인:
-1. Blog-Auto 기록 파일이 오늘 날짜이고 신선(45분 안)할 때, 세 블로그(라커룸 6 · 데런픽 5 · 트로트 4)의
-   '바로 예약 가능한 글(autopub.ready)' 수와 이미 내일 예약 넣은 수(autopub.today ahead)를 센다.
-2. 발송 조건 (하루 딱 한 번 · kv night_ready:day):
-   - 세 블로그 모두 목표 편수에 도달했고(ready + ahead >= 목표), 아직 예약할 글이 1편 이상 있으며,
-     만드는 중인 묶음(paste.stale)이 0건(또는 21:40 이후)이면 즉시 발송.
-   - 22:00(DEADLINE)까지 목표 일부가 모자라더라도(예: 사진/검수 지연) 준비된 글이 1편 이상 있으면
-     주인이 계속 기다리지 않도록 22:00에 현황으로 한 통 발송.
-3. 이미 오늘 밤 세 블로그를 전부 예약 끝냈으면(ahead >= 1 이고 남은 ready == 0) 알리지 않고 day 만 기록.
-4. 기기 0대·일시 오류면 day 를 적지 않고 10분마다 23:30 까지 재시도 (notify/stats_remind.py 와 같은 안전 패턴).
-   할 일 줄·카톡 없음 — 대시보드 앱 웹 푸시 1통만.
+주인 책갈피 시간은 밤 20:30~21:00 (데런픽 → 라커룸 → 트로트 '하루치 한 번에' · 데런픽 드라마 글이 21:10 부터 그날 밤 칸이라 9시 전에 데런픽 먼저).
+매일 20:25~23:30 (앱 시간대) 1분 일에서 확인 — 하루 딱 한 번 (kv night_ready:day):
+1. Blog-Auto 기록 파일이 오늘 날짜이고 신선(45분 안)할 때 세 블로그의 '바로 예약 가능한 글(autopub.ready)' 수와 내일 예약 넣은 수를 센다.
+2. 보내는 때:
+   - 20:25(START) 에 준비된 글이 1편 이상이면 바로.
+   - 0편이면 21:00(WAIT_TO) 까지 기다림 (그 사이 준비되면 바로) → 21:00 에 현황으로 한 통 (기록 파일이 낡았으면 '블로그 현황 못 읽음').
+   - 블로그는 할 일이 없는 날 (이미 내일 예약까지 다 넣음 · 주말 쉼): 쇼츠·그 밖 할 일이 있으면 20:25 에 보내고, 쇼츠 목록을 못 읽었으면
+     21:00 에 보내고, 아무것도 없으면 보내지 않고 day 만 적음 (예전 '이미 다 예약한 날은 조용히' 그대로).
+3. 본문 (웹 푸시 본문은 120자까지 — router.push_event): ① 블로그 '데런픽 n편 → 라커룸 n편 → 트로트 n편 (9시 전에 데런픽 먼저)'
+   ② 쇼츠 '고정 댓글 n개 · 롱폼↔숏폼 연결 n개 · 좋아요 n개 · 답할 것 n개' (0 인 것은 뺌 · 쇼츠 총괄 6 의 link/state.json 을 dashboard/shtodo 로 읽기만 —
+   todo 칸 k 'pin'·'rel' 로 묶고 없으면 글자('고정'·'관련·연결·롱폼·숏폼')로 · 좋아요는 '눌렀어요' 뺀 것 · 못 읽으면 '쇼츠 할 일 못 읽음(대시보드에서 확인)')
+   ③ 그 밖 대시보드 할 일 n개 (routine 의 이웃·SNS 줄 중 안 한 것 + 에이블리 링크 요청 — 블로그 하루치(발행·예약)와 쇼츠는 뺌).
+   누르면 대시보드 할 일 탭 (/dashboard/#/todo). 줄이 길면 짧은 말로 바꾸고 그래도 길면 뒤쪽 괄호부터 뺀다.
+4. 기기 0대·일시 오류면 day 를 적지 않고 10분마다 23:30 까지 재시도. 한 대 이상 가면 kv night_ready:sent = 날짜
+   (notify/stats_remind 가 그날 21:30 통계 알림을 빼고 23:00 에 아직 안 온 블로그가 있을 때만 한 번).
+   할 일 줄·카톡 없음 — 대시보드 앱 웹 푸시 1통만 (router 가 push_subs 의 모든 기기로).
 """
 from __future__ import annotations
 
@@ -27,17 +33,21 @@ log = logging.getLogger(__name__)
 
 KV_DAY = "night_ready:day"
 KV_TRIED = "night_ready:tried"
-START = (20, 0)       # autopub.NIGHT_FROM 과 동일 (하루치 예약 모드 시작)
-STALE_GRACE = (21, 40)  # 이 시각 뒤에는 목표를 이미 다 채웠으면 여분 stale 글 1건 때문에 알림을 미루지 않음
-DEADLINE = (22, 0)    # 21:30 마감 + 30분 여유 — 일부 모자라도 잠들기 전에 1회 알림
+KV_SENT = "night_ready:sent"  # 한 대 이상 실제로 간 날 — notify/stats_remind 가 읽음
+START = (20, 25)      # 주인 01/01 — 책갈피 20:30 바로 전 (autopub.NIGHT_FROM 20:00 하루치 모드 안)
+WAIT_TO = (21, 0)     # 준비된 글이 0편이면 여기까지 기다렸다가 현황으로
 LAST = (23, 30)       # 이때까지 못 보냈으면 그날은 그만
 RETRY_EVERY = 600     # 기기 0대·전송 실패 시 10분마다 재시도
 FRESH_MAX_MIN = 45    # Blog-Auto 기록 파일 신선도 상한 (분)
+BODY_MAX = 120        # router.push_event 가 자르는 길이
 BLOGS = ("hotdeal", "issue", "finance")
+ORDER = ("issue", "hotdeal", "finance")  # 주인 01/01 책갈피 순서 — 데런픽 → 라커룸 → 트로트
 NAMES = {"hotdeal": "라커룸", "issue": "데런픽", "finance": "트로트"}
 DEFAULT_TARGETS = {"hotdeal": 6, "issue": 5, "finance": 4}
+OTHER_GROUPS = ("이웃", "SNS")  # routine 줄 중 블로그 하루치(발행·예약)가 아닌 것
 URL = "/dashboard/#/todo"
 TAG = "night-ready"
+_NUMS = "①②③④"
 
 
 def _active_targets(bot: Any) -> dict[str, int]:
@@ -87,13 +97,14 @@ def status_summary(
 ) -> dict[str, Any]:
     """지금 시점의 블로그별 준비 편수·예약 완료 편수·목표 달성 여부 계산."""
     rv = routine_mod.view(bot, now) if rv is None else rv
+    empty = {"fresh": False, "why": "old", "ready": {}, "ahead": {}, "targets": {}, "total_ready": 0, "total_ahead": 0, "stale": 0, "all_met": False}
     if not isinstance(rv, dict) or not rv.get("today"):
-        return {"fresh": False, "ready": {}, "ahead": {}, "targets": {}, "total_ready": 0, "total_ahead": 0, "stale": 0, "all_met": False}
+        return empty
     age = rv.get("age_min")
     if isinstance(age, (int, float)) and age > FRESH_MAX_MIN:
-        return {"fresh": False, "ready": {}, "ahead": {}, "targets": {}, "total_ready": 0, "total_ahead": 0, "stale": 0, "all_met": False}
+        return empty
     if _weekend_paused(rv):
-        return {"fresh": False, "ready": {}, "ahead": {}, "targets": {}, "total_ready": 0, "total_ahead": 0, "stale": 0, "all_met": False}
+        return {**empty, "why": "weekend"}
 
     tmap = dict(targets) if targets is not None else _active_targets(bot)
     ap = autopub.today(bot.db, now, tz, rv)
@@ -112,6 +123,7 @@ def status_summary(
     all_met = bool(tmap) and all(ready_counts.get(b, 0) + ahead_counts.get(b, 0) >= need for b, need in tmap.items())
     return {
         "fresh": True,
+        "why": "",
         "ready": ready_counts,
         "ahead": ahead_counts,
         "targets": tmap,
@@ -122,13 +134,119 @@ def status_summary(
     }
 
 
-def message(ready_counts: dict[str, int], *, all_met: bool) -> tuple[str, str]:
-    """앱 푸시 제목(≤40자)·본문(≤120자)."""
-    total = sum(ready_counts.values())
-    parts = " · ".join(f"{NAMES[b]} {ready_counts[b]}" for b in BLOGS if b in ready_counts)
-    if all_met:
-        return "내일 올릴 글 모두 준비됐어요", f"{parts} (총 {total}편) — 지금 '한 번에' 예약하고 주무세요"
-    return f"내일 올릴 글 준비 완료 (총 {total}편)", f"{parts} — 지금 '한 번에' 예약하고 주무세요"
+def other_todo(rv: Any) -> dict[str, int]:
+    """그 밖 대시보드 할 일 — 오늘 목록의 이웃·SNS 줄 중 안 한 것 + 에이블리 링크 요청 (블로그 하루치·쇼츠 뺌). 오늘 목록이 아니면 {}."""
+    if not isinstance(rv, dict) or not rv.get("today"):
+        return {}
+    out: dict[str, int] = {}
+    for s in rv.get("slots") or []:
+        for i in s.get("items") or []:
+            g = i.get("group")
+            if g in OTHER_GROUPS and not i.get("done"):
+                out[g] = out.get(g, 0) + 1
+    ably = rv.get("ably")
+    n = ably.get("n") if isinstance(ably, dict) else 0
+    if isinstance(n, int) and not isinstance(n, bool) and n > 0:
+        out["링크 요청"] = n
+    return out
+
+
+def _todo_kind(t: dict[str, Any]) -> str:
+    """쇼츠 할 일 한 칸의 종류 — k 칸('pin'·'rel')이 먼저, 없거나 모르는 값이면 글자로."""
+    k = str(t.get("k") or "")
+    if k in ("pin", "rel"):
+        return k
+    label = str(t.get("label") or "")
+    if "고정" in label:
+        return "pin"
+    if any(w in label for w in ("관련", "연결", "롱폼", "숏폼", "재생목록")):
+        return "rel"
+    return "etc"
+
+
+def shorts_counts(v: Any) -> dict[str, int] | None:
+    """shtodo.view(+with_likes) 몸 → {pin, rel, etc, like, ask} (안 한 것만). 목록을 못 읽었으면 None."""
+    if not isinstance(v, dict) or v.get("ok") is not True:
+        return None
+    c = {"pin": 0, "rel": 0, "etc": 0, "like": 0, "ask": 0}
+    for it in v.get("items") or []:
+        for t in (it.get("todo") if isinstance(it, dict) else None) or []:
+            if isinstance(t, dict) and not t.get("done"):
+                c[_todo_kind(t)] += 1
+    c["like"] = len(v.get("likes") or [])
+    c["ask"] = len(v.get("ask") or [])
+    return c
+
+
+_SHORTS_LABELS = (  # (칸, 긴 말, 짧은 말)
+    ("pin", "고정 댓글", "고정댓글"),
+    ("rel", "롱폼↔숏폼 연결", "연결"),
+    ("like", "좋아요", "좋아요"),
+    ("ask", "답할 것", "답할 것"),
+    ("etc", "그 밖", "그 밖"),
+)
+
+
+def _blog_line(info: dict[str, Any], short: bool) -> str:
+    if not info.get("fresh"):
+        if info.get("why") == "weekend":
+            return "블로그: 주말 쉼"
+        return "블로그 현황 못 읽음(대시보드에서 확인)"
+    ready = info.get("ready") or {}
+    parts = [f"{NAMES[b]} {ready[b]}편" for b in ORDER if ready.get(b)]
+    if parts:
+        tip = ""
+        if ready.get("issue"):  # 데런픽 드라마 글이 21:10 부터 그날 밤 칸 — 9시 전에 데런픽 먼저 (주인 01/01)
+            tip = " (9시 전 데런픽 먼저)" if short else " (9시 전에 데런픽 먼저)"
+        return " → ".join(parts) + tip
+    if info.get("total_ahead"):
+        return "블로그: 내일 예약 다 넣음 ✓"
+    return "블로그: 아직 준비된 글 없음"
+
+
+def _shorts_line(sc: dict[str, int] | None, short: bool) -> str:
+    if sc is None:
+        return "쇼츠 할 일 못 읽음(대시보드에서 확인)"
+    bits = [f"{(sl if short else ll)} {sc[k]}" + ("" if short else "개") for k, ll, sl in _SHORTS_LABELS if sc.get(k)]
+    return ("쇼츠: " + " · ".join(bits)) if bits else ""
+
+
+def _other_line(other: dict[str, int], detail: bool) -> str:
+    n = sum(other.values())
+    if not n:
+        return ""
+    names = "·".join(k for k in other)
+    return f"그 밖 할 일 {n}개" + (f" ({names})" if detail else "")
+
+
+def message(info: dict[str, Any], sc: dict[str, int] | None, other: dict[str, int]) -> tuple[str, str]:
+    """앱 푸시 제목(한 줄)·본문(번호 붙은 줄 · 120자 안 — 길면 짧은 말 → 괄호 뺌)."""
+    total = int(info.get("total_ready") or 0)
+    if total and info.get("all_met"):
+        title = "🌙 오늘 밤 할 일 — 내일 글 다 준비됐어요"
+    elif total:
+        title = f"🌙 오늘 밤 할 일 — 내일 글 {total}편 준비"
+    else:
+        title = "🌙 오늘 밤 할 일 한 번에"
+    body = ""
+    for short, detail in ((False, True), (True, True), (True, False)):
+        lines = [x for x in (_blog_line(info, short), _shorts_line(sc, short), _other_line(other, detail)) if x]
+        body = "\n".join(f"{_NUMS[i]} {x}" for i, x in enumerate(lines))
+        if len(body) <= BODY_MAX:
+            break
+    return title, body[:BODY_MAX]
+
+
+async def _shorts(bot: Any, now: float, tz: ZoneInfo) -> dict[str, int] | None:
+    """쇼츠 총괄 6 목록 (dashboard/shtodo — 고정 주소 · 2분 기억 · 읽기만) → 종류별 수. 못 읽으면 None."""
+    try:
+        from dealbot.dashboard import shtodo
+
+        v = await shtodo.view(tz, now)
+        return shorts_counts(shtodo.with_likes(bot.db, v, now))
+    except Exception as e:  # noqa: BLE001 — 쇼츠 서버가 이상해도 블로그 줄은 보냄
+        log.info("night ready shorts read failed: %s", type(e).__name__)
+        return None
 
 
 async def check(
@@ -137,8 +255,9 @@ async def check(
     *,
     view_fn: Any = None,
     targets: dict[str, int] | None = None,
+    shorts_fn: Any = None,
 ) -> str | None:
-    """1분 일에서 호출. 푸시를 보냈으면 한 줄 요약, 아니면 None."""
+    """1분 일에서 호출. 푸시를 보냈으면 한 줄 요약, 아니면 None. shorts_fn(bot, now, tz) — 시험이 바꿔 끼움 (awaitable 또는 값)."""
     router = getattr(bot, "router", None)
     if router is None:
         return None
@@ -160,33 +279,45 @@ async def check(
 
     rv = view_fn(bot, now) if view_fn is not None else routine_mod.view(bot, now)
     info = status_summary(bot, now, tz, rv=rv, targets=targets)
-    if not info["fresh"]:
-        return None
+    late = hm >= WAIT_TO
+    blog_idle = (info["fresh"] and info["total_ready"] == 0 and info["total_ahead"] >= 1) or info.get("why") == "weekend"
+    if not info["fresh"] and info.get("why") != "weekend" and not late:
+        return None  # 기록 파일이 낡음 — 21:00 까지 새로 오기를 기다림
+    if info["fresh"] and info["total_ready"] == 0 and not blog_idle and not late:
+        return None  # 아직 0편 — 21:00 까지 기다림 (그 사이 준비되면 바로)
 
-    # 이미 오늘 밤 예약까지 다 마친 상태면 조용히 오늘 끝으로 표시
-    if info["total_ready"] == 0:
-        if info["total_ahead"] >= 1:
-            bot.db.kv_set(KV_DAY, day)
-        return None
+    async def _sc() -> dict[str, int] | None:
+        if shorts_fn is None:
+            return await _shorts(bot, now, tz)
+        r = shorts_fn(bot, now, tz)
+        return (await r) if hasattr(r, "__await__") else r
 
-    should_fire = False
-    if info["all_met"] and (info["stale"] == 0 or hm >= STALE_GRACE):
-        should_fire = True
-    elif hm >= DEADLINE:
-        should_fire = True
-
-    if not should_fire:
-        return None
+    sc = await _sc()
+    other = other_todo(rv)
+    if blog_idle:
+        has_more = bool(sum(other.values())) or bool(sc and sum(sc.values()))
+        if not has_more:
+            if sc is not None:
+                bot.db.kv_set(KV_DAY, day)  # 블로그도 쇼츠도 할 일 없음 — 오늘은 조용히 끝
+                return None
+            if not late:
+                return None  # 쇼츠 목록을 못 읽음 — 21:00 에 현황으로
 
     bot.db.kv_set(KV_TRIED, str(now))
-    title, body = message(info["ready"], all_met=info["all_met"])
+    title, body = message(info, sc, other)
     try:
         sent = int(await router.push_event(title, body, url=URL, tag=TAG) or 0)
     except Exception as e:  # noqa: BLE001 — 10분 뒤 재시도 (23:30 까지)
         log.info("night ready push failed: %s", type(e).__name__)
         return None
-    log.info("night ready alert: %s — pushed to %d device(s)", body, sent)
+    log.info("night ready alert: %s — pushed to %d device(s)", body.replace("\n", " / "), sent)
     if sent < 1:
         return None
     bot.db.kv_set(KV_DAY, day)
+    bot.db.kv_set(KV_SENT, day)
     return f"{body} (알림 {sent}대)"
+
+
+def sent_today(db: Any, now: float, tz: ZoneInfo) -> bool:
+    """오늘 밤 할 일 알림이 기기 한 대 이상에 갔는지 (notify/stats_remind 가 씀)."""
+    return db.kv_get(KV_SENT) == datetime.fromtimestamp(now, tz).strftime("%Y-%m-%d")
