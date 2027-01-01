@@ -121,7 +121,7 @@ def test_second_drama_pubnow_goes_into_22h_slot_same_night() -> None:
 
 
 def test_night_mode_rows_go_tomorrow_inside_each_end() -> None:
-    """하루치 모드(20시 뒤 누름)는 그대로 — 모두 내일, 드라마는 22:50·나머지는 16:50 안."""
+    """하루치 모드(20시 뒤 누름): 나머지 글은 모두 내일 16:50 안 — 드라마·방송 글만 오늘 밤 21:10~22:50 (주인 01/01 — 12/30 엔 '모두 내일')."""
     db = FakeDb()
     now = datetime(2026, 12, 30, 20, 30, tzinfo=KST).timestamp()
     rows = [_row(10 + k, blog="issue", group="예약", title=f"셀럽 소식 {k}") for k in range(3)]
@@ -130,5 +130,8 @@ def test_night_mode_rows_go_tomorrow_inside_each_end() -> None:
     assert len(slots) == 4
     for k, v in slots.items():
         d = _at(v)
+        if k == "rsv:issue:20":
+            assert d.date().isoformat() == "2026-12-30" and (21, 10) <= (d.hour, d.minute) <= (22, 50), (k, v)
+            continue
         assert d.date().isoformat() == "2026-12-31", (k, v)
-        assert (d.hour, d.minute) <= ((22, 50) if k == "rsv:issue:20" else (16, 50)), (k, v)
+        assert (d.hour, d.minute) <= (16, 50), (k, v)

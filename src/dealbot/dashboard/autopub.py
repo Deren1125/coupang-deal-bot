@@ -930,13 +930,45 @@ def _dash_when(row: dict[str, Any], late: datetime, until: datetime, mine: list[
     end_hm = day_end(blog or str(row.get("blog") or ""), str(row.get("title") or ""))
     if d is None or d <= late or d > until or not _ok_min(d.minute) or not _inday(d, end_hm):
         return None
-    if ngt and d.date() <= n.date():
-        return None
+    if ngt and d.date() <= n.date() and not (d.date() == n.date() and drama_tonight(row, n, blog)):
+        return None  # 하루치 모드는 내일로 (주인 11/25) — 데런픽 드라마·방송 글의 오늘 밤 칸만 그대로 (주인 01/01)
     if any(abs((d - b).total_seconds()) <= CLASH_MIN * 60 for b in mine):
         return None
     if sum(1 for b in mine if b.date() == d.date()) >= DAY_MAX:
         return None
     return d
+
+
+NIGHT_DRAMA_FROM = (21, 10)  # Blog-Auto routine.pick_time 드라마·방송 night 칸 21:10~22:50 (주인 12/30 D5)
+
+
+def drama_tonight(row: dict[str, Any], n: datetime, blog: str = "") -> bool:
+    """하루치 모드(20시 뒤 누름)여도 오늘 밤에 올릴 글인가 — 데런픽 드라마·방송 글이고 아직 22:50 전 (주인 01/01 '하루치를 밤에 눌러도 드라마 글은 그날 밤')."""
+    b, t = blog or str(row.get("blog") or ""), str(row.get("title") or "")
+    return b == "issue" and drama_title(t) and (n.hour, n.minute) < day_end(b, t)
+
+
+def _tonight(n: datetime, late: datetime, mine: list[datetime], others: list[datetime], until: datetime,
+             end_hm: tuple[int, int]) -> datetime | None:
+    """하루치 모드 드라마·방송 글의 오늘 밤 빈 자리 (주인 01/01) — 21:10~22:50 안 10분 자리를 이른 것부터.
+    같은 블로그 40분·하루 상한·기한은 지킴 · 분 10·20·40·50 + 다른 블로그와 20분 → 10분 → 같은 시각만 아니게 차례로 풂. 없으면 None (내일로)."""
+    lo = max(late + timedelta(minutes=1), n.replace(hour=NIGHT_DRAMA_FROM[0], minute=NIGHT_DRAMA_FROM[1]))
+    lo = lo.replace(second=0, microsecond=0)
+    if lo.minute % 10:
+        lo += timedelta(minutes=10 - lo.minute % 10)
+    hi = n.replace(hour=end_hm[0], minute=end_hm[1])
+    grid = [lo + timedelta(minutes=10 * j) for j in range(max(0, int((hi - lo).total_seconds() // 600) + 1))]
+    grid = [x for x in grid if x <= until and _ok_min(x.minute) and not any(abs((x - b).total_seconds()) <= CLASH_MIN * 60 for b in mine)
+            and sum(1 for b in mine if b.date() == x.date()) < DAY_MAX]
+
+    def far(x: datetime, m: int) -> bool:
+        return all(not (x.date() == b.date() and abs((x - b).total_seconds()) < m * 60) for b in others)
+
+    for ok in (lambda x: far(x, NEAR_MIN), lambda x: far(x, 10), lambda x: far(x, 1)):
+        for x in grid:
+            if ok(x):
+                return x
+    return None
 
 
 def schedule(db: Any, blog: str, rows: list[dict[str, Any]], now: float, tz: ZoneInfo, *,
@@ -1006,8 +1038,27 @@ def schedule(db: Any, blog: str, rows: list[dict[str, Any]], now: float, tz: Zon
     if new:
         spread = rng.uniform(*SPREAD)
         mine = sorted(busy)
-        base = max([d for t in keep.values() if (d := _dt(t))], default=n if nw else None)
-        ks = sorted(d for t in keep.values() if (d := _dt(t)))
+        if ngt:  # 주인 01/01: 하루치 모드여도 데런픽 드라마·방송 글은 오늘 밤 — Blog-Auto 칸(오늘·안 지남·22:50 안) 그대로, 없거나 지났으면 오늘 밤 빈 자리
+            for k in sorted(new, key=lambda k: _dash_when(by_id.get(k) or {}, late, until, [], ngt, n, blog) is None):  # Blog-Auto 칸 있는 글 먼저
+                row = by_id.get(k) or {}
+                if not drama_tonight(row, n, blog):
+                    continue
+                w = row.get("when") if isinstance(row.get("when"), dict) else {}
+                wd = _dash_when(row, late, until, mine, ngt, n, blog)
+                given = _dt(w.get("at")) if w.get("rule") is False and not w.get("ap") and not w.get("live") else None
+                if wd is not None and wd.date() != n.date():
+                    continue  # Blog-Auto 가 내일 칸을 줌 → 보통 차례
+                if wd is None and (k in (back or set()) or (given is not None and given.date() > n.date())):
+                    continue  # 앞날 글(내일 맨 뒤 — 주인 11/26)·Blog-Auto 가 내일 이후 칸을 준 글은 빈 자리 찾기 안 함
+                d = wd or _tonight(n, late, mine, others, until, day_end(blog, str(row.get("title") or "")))
+                if d is None:
+                    continue  # 오늘 밤 자리가 없음 → 지금처럼 내일
+                keep[k] = d.strftime("%Y-%m-%dT%H:%M")
+                mine.append(d)
+                new.remove(k)
+        # 하루치 모드의 내일 차례는 내일 자리만 보고 (오늘 밤 드라마 글이 내일 첫 글 07:30~08:40·간격을 밀지 않게)
+        base = max([d for t in keep.values() if (d := _dt(t)) and (not ngt or d.date() > n.date())], default=n if nw else None)
+        ks = sorted(d for t in keep.values() if (d := _dt(t)) and (not ngt or d.date() > n.date()))
         prev_gap = (ks[-1] - ks[-2]).total_seconds() / 60 if len(ks) > 1 and ks[-1].date() == ks[-2].date() else None
         prev = base
         n0 = n  # 첫 글은 이때 + FIRST_MIN
