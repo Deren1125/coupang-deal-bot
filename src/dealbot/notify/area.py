@@ -23,6 +23,8 @@ BLOG_TAGS = ("night-ready", "stats-remind", "digest")
 BLOG_IID_HEADS = ("post-", "blog-", "conn-naver-", "ready-slot-", "ready-instant-", "sys-blogauto", "digest-")
 BLOG_KINDS = ("blogauto_down",)
 _PREFIX = re.compile(r"^\s*\[(블로그|쇼츠|딜|퍼프덱스)\]\s*")
+# 밤 할 일 한 번에(night_ready)는 블로그·쇼츠·그 밖이 한 통이라 분야 머리말을 안 붙임 (메인 6 01/01 — '[블로그]' 로 보이면 쇼츠 할 일을 놓침)
+ALL_IN_ONE = "🌙 오늘 밤 할 일"
 _TODO = re.compile(r"^\s*할\s?일\s*:")
 
 
@@ -42,7 +44,7 @@ def area_of(*, tag: str = "", iid: str = "", src: str = "", kind: str = "") -> s
 def with_prefix(title: str, area: str) -> str:
     """'[분야] 제목' — 이미 분야 머리말이 붙어 있으면 그대로 (두 번 안 붙임)."""
     title = str(title or "")
-    if _PREFIX.match(title):
+    if _PREFIX.match(title) or title.startswith(ALL_IN_ONE):
         return title
     label = LABELS.get(area, LABELS["deal"])
     return f"[{label}] {title}".rstrip()

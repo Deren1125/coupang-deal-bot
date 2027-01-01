@@ -467,3 +467,10 @@ async def test_real_browser_iphone_box_on_top(bot: DealBot, settings: Settings, 
     m = got["more"]
     assert [r[0] for r in m["rows"]][3] == "i:post-hotdeal-3" and " dn" in m["rows"][3][1] and "접기" in m["text"]  # 해결된 것 흐리게
     assert got["asked"][-1] == "?day=2026-12-31"
+
+
+def test_all_in_one_night_title_has_no_area_prefix():
+    from dealbot.notify import area
+    assert area.with_prefix("🌙 오늘 밤 할 일 — 내일 글 다 준비됐어요", "blog") == "🌙 오늘 밤 할 일 — 내일 글 다 준비됐어요"
+    assert area.with_prefix("🌙 오늘 밤 할 일 한 번에", "blog") == "🌙 오늘 밤 할 일 한 번에"
+    assert area.with_prefix("내일 올릴 글", "blog") == "[블로그] 내일 올릴 글"
