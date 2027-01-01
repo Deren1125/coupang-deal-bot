@@ -331,6 +331,7 @@ const fs = require('fs');
     if (u.pathname === '/dashboard/api/routine') return json(200, JSON.parse(view));
     if (u.pathname === '/dashboard/api/uploads') return json(200, {groups: []});  // 블로그별 보기의 영상 칸 (11/09)
     if (u.pathname === '/dashboard/api/shorts_todo') return json(200, {ok: true, at: '', items: [], ask: [], left: 0});  // 영상 올린 뒤 할 일 칸 (12/30)
+    if (u.pathname === '/dashboard/api/notices_today') return json(200, {ok: false});  // 오늘 온 알림 칸 (01/01 — 못 읽으면 칸 없음)
     if (u.pathname.startsWith('/dashboard/thumb/ar-')) return r.fulfill({contentType: 'image/png', body: Buffer.from(
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64')});
     if (u.pathname === '/dashboard/api/action') { posts.push(JSON.parse(r.request().postData())); return json(202, {status: 'queued', id: 'a_1'}); }

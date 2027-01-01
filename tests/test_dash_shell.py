@@ -413,6 +413,10 @@ ROUTINE_JS_GZIP_MAX += 1408
 # 12/30 오후: 그 칸 아래 '좋아요 누를 댓글 N개' 접는 칸 (쇼츠 총괄 6 likes — 열기·눌렀어요 → POST …/like_done · 할 일 수에 안 셈) → 42448 B / 14326 B
 ROUTINE_JS_MAX += 1536
 ROUTINE_JS_GZIP_MAX += 384
+# 01/01: 할 일 탭 맨 위 '오늘 온 알림' 칸 (주인 01/01 — 블로그·쇼츠·딜·퍼프덱스 분야별 · 분야마다 3줄 + 더 보기 · 어제 보기 ·
+# GET /dashboard/api/notices_today, notices.py — app.js 무접촉) → 46108 B / 15363 B
+ROUTINE_JS_MAX += 3840
+ROUTINE_JS_GZIP_MAX += 1088
 
 
 def test_asset_budgets() -> None:

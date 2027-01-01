@@ -297,7 +297,7 @@ async def test_push_opens_the_draft_screen_and_falls_back_to_no_kakao(bot: DealB
     now[0] += 30
     assert (await bot.router.tick())["pushed"] == 1  # type: ignore[union-attr]
     [p] = [decrypt(r.content, ua) for r in server.requests]
-    assert p["url"] == f"/dashboard/#/sns/xt/{ev2['id']}" and p["title"].startswith("🔥 X 큰 사건 — 일론 머스크") and p["urgent"] is True
+    assert p["url"] == f"/dashboard/#/sns/xt/{ev2['id']}" and p["title"].startswith("[딜] 🔥 X 큰 사건 — 일론 머스크") and p["urgent"] is True
     assert ORIGIN  # 같은 사이트 주소 (알림 주소는 경로만)
 
 

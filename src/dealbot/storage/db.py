@@ -246,14 +246,19 @@ CREATE TABLE IF NOT EXISTS push_subs (
     enabled        INTEGER NOT NULL DEFAULT 1
 );
 
--- 보낸 푸시 (한 시간 8번 셈 — 재시작해도 이어서)
+-- 보낸 푸시 (한 시간 8번 셈 — 재시작해도 이어서). title·body·area·url: 대시보드 '오늘 온 알림' 칸 (주인 01/01 — 14일 뒤 지움 ·
+-- 푸시 주소·키는 넣지 않음, url 은 대시보드 안 주소)
 CREATE TABLE IF NOT EXISTS push_log (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
     at             REAL NOT NULL,
     type           TEXT NOT NULL,
     tag            TEXT NOT NULL,
     sent           INTEGER NOT NULL DEFAULT 0,
-    failed         INTEGER NOT NULL DEFAULT 0
+    failed         INTEGER NOT NULL DEFAULT 0,
+    title          TEXT,
+    body           TEXT,
+    area           TEXT,
+    url            TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_push_log_at ON push_log(at);
 
@@ -473,6 +478,8 @@ class Database(SnsStoreMixin):
             # 글마다 인사이트 {reach, saved, shares, views, likes, comments, ...} (JSON) · 읽은 시각 (주인 10/26 — 2주 시험 숫자)
             ("ig_posts", (("insights", "TEXT"), ("insights_at", "TEXT"))),
             ("threads_jobs", (("permalink", "TEXT"),)),
+            # 보낸 푸시 글 (주인 01/01 — 대시보드 '오늘 온 알림' 칸 · 어제 보기)
+            ("push_log", (("title", "TEXT"), ("body", "TEXT"), ("area", "TEXT"), ("url", "TEXT"))),
         )
         for table, columns in adds:
             cols = {r["name"] for r in self._conn.execute(f"PRAGMA table_info({table})").fetchall()}

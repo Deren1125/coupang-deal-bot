@@ -655,6 +655,14 @@ notify:
   # kakao_kinds: [sns_auth, claude_login, selfcheck, publisher_stuck, publish_broken, autolink_stop, update_bad, blogauto_down, login]
   kakao_daily: false
 
+# 대시보드 할 일 탭 맨 위 '오늘 온 알림' 칸 (주인 01/01 — 블로그·쇼츠·딜·퍼프덱스 분야별).
+# perpdex_url: 퍼프덱스 서버가 내는 주인 알림 JSON (https 만 · 1시간에 한 번 읽기만). 꼴:
+#   {"owner_notices": [{"at": 1735700000 또는 "2027-01-01T21:05:00+09:00", "level": "bad|warn|info",
+#                       "title": "…", "body": "…", "todo": "주인이 할 일 한 줄", "url": "https://… (선택)"}]}
+# 비우면 끔 ('퍼프덱스 알림은 아직 연결 전' 한 줄).
+notices:
+  perpdex_url: ""
+
 # ----------------------------------------------------------------------------
 # 채널 대시보드 (주인 요청 10/14): https://<공개 도메인>/dashboard 에서 구독자·이웃·조회수·목표를 한 화면에
 # 비밀번호: 서버 .env 의 DASHBOARD_USER / DASHBOARD_PASSWORD (bash deploy/lightsail/setenv.sh DASHBOARD_PASSWORD,

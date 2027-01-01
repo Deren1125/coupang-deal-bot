@@ -206,7 +206,8 @@ def test_routine_js_box_on_top_not_folded_and_counted() -> None:
     assert "Object.assign(W.SBRoutine, {sht, sleft});" in js
     assert "rel: 'noopener noreferrer'" in js and "target: '_blank'" in js
     # 종류 목록 맨 위 (알림 줄·종류 줄보다 앞) · 숏폼 화면에서도 맨 위 · 접는 단추 없음
-    assert "box.replaceChildren(...(sx ? [sx] : []), ...notes(p)" in th and "sg, ...(sx ? [sx] : []), ...notes(p)" in th
+    # 01/01: 종류 목록에서는 '오늘 온 알림'(nx) 칸만 이 칸 위 (test_notices_today_0101)
+    assert "box.replaceChildren(...(nx ? [nx] : []), ...(sx ? [sx] : []), ...notes(p)" in th and "sg, ...(sx ? [sx] : []), ...notes(p)" in th
     assert "(p === 'hub' || p === 'shorts') && R && R.sht ? R.sht() : null" in th
     i = js.index("function sht()")
     assert "aria-expanded" not in js[i:js.index("function hdr()")]

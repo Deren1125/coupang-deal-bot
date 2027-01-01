@@ -231,10 +231,25 @@ class NotifyStore:
         return [str(r["label"]) for r in self.db._q("SELECT label FROM push_subs")]
 
     # ------------------------------------------------------------ 보낸 푸시 (한 시간 셈)
-    def log_push(self, *, type_: str, tag: str, sent: int, failed: int, now: float) -> None:
+    def log_push(self, *, type_: str, tag: str, sent: int, failed: int, now: float, title: str | None = None,
+                 body: str | None = None, area: str | None = None, url: str | None = None) -> None:
+        """title·body·area·url: 대시보드 '오늘 온 알림' 칸 (주인 01/01) — 푸시 주소·키는 받지도 않는다."""
         with self.db._lock:
-            self.db._conn.execute("INSERT INTO push_log (at, type, tag, sent, failed) VALUES (?,?,?,?,?)",
-                                  (now, type_, tag, sent, failed))
+            self.db._conn.execute("INSERT INTO push_log (at, type, tag, sent, failed, title, body, area, url) VALUES (?,?,?,?,?,?,?,?,?)",
+                                  (now, type_, tag, sent, failed, None if title is None else title[:200],
+                                   None if body is None else body[:600], area, None if url is None else url[:300]))
+
+    def pushes_between(self, start: float, end: float) -> list[dict[str, Any]]:
+        """start~end 에 기기 한 대 이상에 간 푸시 (시험 알림 빼고) — '오늘 온 알림' 칸."""
+        rows = self.db._q("SELECT at, type, tag, sent, title, body, area, url FROM push_log WHERE at >= ? AND at < ? AND sent > 0 "
+                          "AND type != 'test' ORDER BY at", (start, end))
+        return [dict(r) for r in rows]
+
+    def opened_between(self, start: float, end: float) -> list[Notice]:
+        """start~end 사이에 열렸거나 푸시된 줄 (해결됐어도) — '오늘 온 알림' 칸."""
+        rows = self.db._q("SELECT * FROM owner_notices WHERE (opened_at >= ? AND opened_at < ?) OR (pushed_at >= ? AND pushed_at < ?) "
+                          "ORDER BY opened_at", (start, end, start, end))
+        return [_notice(r) for r in rows]
 
     def pushes_since(self, start: float, *, exclude: tuple[str, ...] = ("test",)) -> list[float]:
         marks = ",".join("?" for _ in exclude) or "''"

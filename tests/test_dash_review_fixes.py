@@ -308,7 +308,7 @@ async def test_two_notices_on_one_post_are_one_item_push_with_the_hot_title(env:
     await env.router.tick()
     [p] = env.pushes()
     assert p["type"] == "item" and p["tag"] == "post-issue-46" and p["url"] == "/dashboard/go/post-issue-46"
-    assert p["title"].startswith("🔥")
+    assert p["title"].startswith("[블로그] 🔥")  # 01/01 분야 머리말 (notify/area.py)
 
 
 async def test_a_broken_subscription_key_does_not_stop_other_devices(env: Env) -> None:

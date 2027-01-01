@@ -166,7 +166,7 @@ async def _evening(env: Env, *, kakao_daily: bool) -> None:
     for line in d["lines"]:  # type: ignore[index]
         assert line.endswith((".", "요")) and not line.replace(" ", "").replace(",", "").isdigit()
     [p] = [__import__("dash_helpers").decrypt(r.content, env.ua) for r in env.server.requests]
-    assert p["type"] == "digest" and p["title"] == "🌙 저녁 정리" and p["url"] == "/dashboard/go/digest-20261018-pm"
+    assert p["type"] == "digest" and p["title"] == "[블로그] 🌙 저녁 정리" and p["url"] == "/dashboard/go/digest-20261018-pm"
     assert len(p["body"]) <= 120
 
 
@@ -196,7 +196,7 @@ async def test_breaking_notice_is_pushed_and_tap_opens_the_post(env: Env) -> Non
     env.clock.tick(21)
     await env.router.tick()
     [p] = env.pushes()
-    assert p["type"] == "item" and p["title"] == "[속보] 라커룸" and p["url"] == "/dashboard/go/post-hotdeal-412"
+    assert p["type"] == "item" and p["title"] == "[블로그] [속보] 라커룸" and p["url"] == "/dashboard/go/post-hotdeal-412"
     assert p["body"].startswith("「두산, FA 김OO 80억 계약 공식 발표」 · 지금 책갈피 한 번 누르면") and p["urgent"] is True
 
 
@@ -219,4 +219,4 @@ async def test_reader_weekly_notice_is_pushed_without_kakao(env: Env) -> None:
     env.clock.tick(21)
     await env.router.tick()
     [p] = env.pushes()
-    assert p["title"] == "독자 반응 주간" and p["body"].startswith("오류 지적 2")
+    assert p["title"] == "[블로그] 독자 반응 주간" and p["body"].startswith("오류 지적 2")

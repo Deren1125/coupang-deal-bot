@@ -15,6 +15,8 @@
 - 재시작해도 보낼 것은 표에 남아 있어 그대로 (여러 개면 한 통으로)
 - 같은 머리(err:·loop:)의 DIGEST 가 6시간 안에 3번 오면 한 번은 급한 일로 올림
 조용한 시간은 없음 (notify.push_quiet_hours 를 적으면 그 시간엔 ⛔ 말고는 끝날 때까지 기다림).
+보내는 곳은 _send 하나 (주인 01/01): 제목 앞 분야 머리말 [블로그]·[쇼츠]·[딜] (notify/area.py — 이미 있으면 안 붙임) · 본문 '할 일: …' 줄 맨 앞 ·
+push_log 에 제목·본문·분야·대시보드 주소 (대시보드 '오늘 온 알림' 칸 — dashboard/notices.py).
 """
 
 from __future__ import annotations
@@ -33,6 +35,7 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from dealbot.bridge.kakao_out import TEXT_MAX, KakaoOut
+from dealbot.notify import area as areamod
 from dealbot.notify import iid as iidmod
 from dealbot.notify import links as linksmod
 from dealbot.notify import vapid, webpush
@@ -146,6 +149,24 @@ def _parse_quiet(spec: str) -> tuple[int, int] | None:
         return None
     s, e = ha * 60 + ma, hb * 60 + mb
     return (s, e) if 0 <= s < 1440 and 0 <= e <= 1440 and s != e else None
+
+
+def dress(payload: dict[str, Any]) -> dict[str, Any]:
+    """보내기 직전 한 곳 (주인 01/01): 제목 앞 분야 머리말 '[블로그]'·'[쇼츠]'·'[딜]' (이미 있으면 그대로) ·
+    본문에 '할 일: …' 줄이 있으면 맨 앞으로. 시험 알림(type test)은 그대로. area 칸이 없으면 태그로 정한다."""
+    if payload.get("type") == "test":
+        return payload
+    area = str(payload.get("area") or "") or areamod.area_of(tag=str(payload.get("tag") or ""))
+    return dict(payload, area=area, title=areamod.with_prefix(str(payload.get("title") or ""), area),
+                body=areamod.todo_first(str(payload.get("body") or "")))
+
+
+def _batch_area(items: list[Notice]) -> str:
+    """묶음 한 통의 분야: 가장 많은 분야 (같으면 가장 급한 일의 분야)."""
+    areas = [areamod.area_of(tag=n.iid, iid=n.iid, src=n.src, kind=n.kind) for n in items]
+    ranked = sorted(range(len(items)), key=lambda i: SEV_RANK.get(items[i].sev, 2))
+    first = areas[ranked[0]] if ranked else "deal"
+    return max(dict.fromkeys(areas), key=lambda a: (areas.count(a), a == first))
 
 
 class NotifyRouter:
@@ -382,7 +403,8 @@ class NotifyRouter:
             else:
                 url = f"/dashboard/go/{n.iid}"
             p = {"v": 1, "type": "item", "title": n.title or n.short, "body": body, "tag": n.iid,
-                 "url": url, "urgent": True, "badge": badge, "ts": int(now)}
+                 "url": url, "urgent": True, "badge": badge, "ts": int(now),
+                 "area": areamod.area_of(tag=n.iid, iid=n.iid, src=n.src, kind=n.kind)}
             # 사진 부탁: 첫 링크는 알림 버튼 하나로 (안드로이드 크롬 — 누르면 그 주소, 알림 자체를 누르면 그 할 일). iOS 는 버튼이 없음
             first = next((r.links[0] for r in rows if r.iid == n.iid and r.links), None)
             if first is not None:
@@ -395,11 +417,21 @@ class NotifyRouter:
             counts[verb] = counts.get(verb, 0) + 1
         body = " · ".join(f"{k} {v}" for k, v in sorted(counts.items(), key=lambda kv: -kv[1]))
         p = {"v": 1, "type": "batch", "title": f"할 일 {len(items)}개", "body": body[:120], "tag": "todo-batch",
-             "url": f"/dashboard/go/{iidmod.TODO_IID}", "urgent": True, "badge": badge, "ts": int(now)}
+             "url": f"/dashboard/go/{iidmod.TODO_IID}", "urgent": True, "badge": badge, "ts": int(now), "area": _batch_area(items)}
         return p, "todo-batch"
 
     def _rate_room(self, now: float) -> int:
         return max(0, RATE_PER_HOUR - len(self.store.pushes_since(now - 3600)))
+
+    async def _send(self, payload: dict[str, Any], *, urgent: bool, ttl: int, tag: str,
+                    devices: list[dict[str, Any]]) -> tuple[int, int, bool, float | None]:
+        """분야 머리말을 붙여(dress) 보내고 push_log 에 한 줄 (제목·본문·분야·대시보드 주소 — '오늘 온 알림' 칸, 주인 01/01)."""
+        payload = dress(payload)
+        res = await self._deliver(payload, urgent=urgent, ttl=ttl, tag=tag, devices=devices)
+        self.store.log_push(type_=str(payload.get("type") or ""), tag=tag, sent=res[0], failed=res[1], now=self.clock(),
+                            title=str(payload.get("title") or ""), body=str(payload.get("body") or ""),
+                            area=str(payload.get("area") or ""), url=str(payload.get("url") or ""))
+        return res
 
     async def _deliver(self, payload: dict[str, Any], *, urgent: bool, ttl: int, tag: str,
                        devices: list[dict[str, Any]]) -> tuple[int, int, bool, float | None]:
@@ -509,8 +541,7 @@ class NotifyRouter:
             return out  # 한 시간 8통 — 자리가 나면 묶어서
         payload, tag = self._payload(due, now)
         ttl = int(min(max(n.ttl_h for n in due) * 3600, 86400))
-        sent, failed_n, retry, retry_after = await self._deliver(payload, urgent=True, ttl=ttl, tag=tag, devices=devices)
-        self.store.log_push(type_=payload["type"], tag=tag, sent=sent, failed=failed_n, now=now)
+        sent, failed_n, retry, retry_after = await self._send(payload, urgent=True, ttl=ttl, tag=tag, devices=devices)
         refs = [n.ref for n in due]
         if sent:
             self.store.set_push(refs, pushed_at=now, push_ok=1, next_try=None)
@@ -533,9 +564,8 @@ class NotifyRouter:
         now = self.clock()
         payload = {"v": 1, "type": "digest", "title": title, "body": body[:120], "tag": "digest",
                    "url": f"/dashboard/go/{did}", "urgent": False,
-                   "badge": self.badge() if self.badge is not None else 0, "ts": int(now)}
-        sent, failed, _retry, _ra = await self._deliver(payload, urgent=False, ttl=DIGEST_TTL, tag="digest", devices=devices)
-        self.store.log_push(type_="digest", tag="digest", sent=sent, failed=failed, now=now)
+                   "badge": self.badge() if self.badge is not None else 0, "ts": int(now), "area": areamod.area_of(tag="digest")}
+        sent, _failed, _retry, _ra = await self._send(payload, urgent=False, ttl=DIGEST_TTL, tag="digest", devices=devices)
         return sent
 
     async def push_event(self, title: str, body: str, *, url: str, tag: str) -> int:
@@ -545,9 +575,8 @@ class NotifyRouter:
             return 0
         now = self.clock()
         payload = {"v": 1, "type": "event", "title": title, "body": body[:120], "tag": tag, "url": url, "urgent": True,
-                   "badge": self.badge() if self.badge is not None else 0, "ts": int(now)}
-        sent, failed, _retry, _ra = await self._deliver(payload, urgent=True, ttl=DIGEST_TTL, tag=tag, devices=devices)
-        self.store.log_push(type_="event", tag=tag, sent=sent, failed=failed, now=now)
+                   "badge": self.badge() if self.badge is not None else 0, "ts": int(now), "area": areamod.area_of(tag=tag)}
+        sent, _failed, _retry, _ra = await self._send(payload, urgent=True, ttl=DIGEST_TTL, tag=tag, devices=devices)
         return sent
 
     async def push_test(self, devices: list[dict[str, Any]] | None = None) -> dict[str, int]:

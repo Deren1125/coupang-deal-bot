@@ -24,6 +24,8 @@
   GET  /dashboard/api/logins            로그인 관리 칸 (logins.view — 연결 탭을 열 때만, 첫 상태 값 예산 밖 · no-store)
   GET  /dashboard/api/routine           오늘 할 일 칸 (routine.view — 할 일 탭을 열 때만, 첫 상태 값 예산 밖 · no-store)
   GET  /dashboard/api/uploads           올리기 할 일 칸 (uploadplan.view — SNS 탭 '올리기'를 열 때만 · no-store)
+  GET  /dashboard/api/notices_today?day=YYYY-MM-DD   '오늘 온 알림' 칸 (notices.view — 그날 보낸 푸시·주인 알림을 블로그·쇼츠·딜·퍼프덱스로 ·
+                                        읽기만 · 7일 안 · no-store · 1분 30번, 주인 01/01)
   GET  /dashboard/api/shorts_todo       영상 올린 뒤 할 일 (shtodo.view — 쇼츠 총괄 link/state.json 고정 주소 읽기만 · 2분 기억 · no-store) · …/thumb?id= 썸네일 중계
   POST /dashboard/api/shorts_todo/like_done  좋아요 누를 댓글 '눌렀어요' {id} → kv (shtodo.like_done — 같은 사이트 + X-Dash-Token · 최근 500개 · 할 일 수에 안 셈)
   GET  /dashboard/api/accounts          계정 정리 표 (accounts_map.view — 연결 탭 '계정 정리 (구글·인스타)'를 펼칠 때만 · 상수 · 쓰임만, 주소·비밀 없음)
@@ -220,6 +222,7 @@ class DashApi:
         self.today_rate = RateWindow(30, 60.0)
         self.upload_rate = RateWindow(60, 600.0)
         self.sub_rate = RateWindow(10, 3600.0)
+        self.notices_rate = RateWindow(30, 60.0)  # '오늘 온 알림' 칸 (01/01)
         self.like_rate = RateWindow(60, 60.0)  # 좋아요 '눌렀어요' (12/30)
         self.cmtcap_rate = RateWindow(120, 600.0)  # 독자 댓글 (11/27 — 통계 보내기와 같은 한도 · 책갈피는 하루 한 번 블로그 셋)
         self.statscap_rate = RateWindow(120, 600.0)  # 통계 보내기 (손님마다 10분에 120번 — 11/12 한 번 누르면 40개까지)
@@ -311,6 +314,7 @@ class DashApi:
         web.route(f"{API}/accounts", self.accounts)
         web.route(f"{API}/routine", self.routine)
         web.route(f"{API}/uploads", self.uploads_plan)
+        web.route(f"{API}/notices_today", self.notices_today, with_headers=True)  # 오늘 온 알림 (01/01 — notices.py · 읽기만)
         web.route(f"{API}/shorts_todo", self.shorts_todo)  # 영상 올린 뒤 할 일 (12/30 — shtodo.py · 고정 주소 하나만 읽기)
         web.route(f"{API}/shorts_todo/thumb", self.shorts_todo_thumb)
         web.route_json(f"{API}/shorts_todo/like_done", self.shorts_todo_like_done, max_body=512)  # 좋아요 누를 댓글 '눌렀어요' (12/30 — kv)
@@ -760,6 +764,19 @@ class DashApi:
     async def uploads_plan(self, query: dict[str, str]) -> Any:
         """올리기 할 일 (주인 11/08) — 쇼츠 서버 일정(10분마다 읽어 둔 것) + 체크 (읽기만, 쇼츠 서버에 쓰지 않음)."""
         return jresp(200, self.bot.dash_state.uploads(), {"Cache-Control": "no-store"})
+
+    async def notices_today(self, query: dict[str, str], headers: dict[str, str]) -> Any:
+        """오늘 온 알림 (주인 01/01) — 그날 기기로 간 푸시·주인 알림을 분야별로 (읽기만 · 로그인 아래 · day 는 7일 안)."""
+        from dealbot.dashboard import notices
+
+        caller, _ident, _tok = self.caller(headers)
+        if not self.notices_rate.hit(caller.session):
+            return err(429, "rate")
+        try:
+            v = await notices.view(self.bot, str((query or {}).get("day") or "") or None)
+        except ValueError:
+            return err(400, "bad_day", "날짜는 오늘부터 7일 전까지만 볼 수 있어요")
+        return jresp(200, v, {"Cache-Control": "no-store"})
 
     async def shorts_todo(self, query: dict[str, str]) -> Any:
         """영상 올린 뒤 할 일 (주인 12/30) — 쇼츠 총괄 목록 link/state.json 을 고정 주소로 읽어 거른 것 (쿼리는 안 씀 · 쇼츠 서버에 쓰지 않음)."""

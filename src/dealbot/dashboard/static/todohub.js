@@ -101,12 +101,13 @@ function draw() {
     xs.map(([c, n, u]) => el('button', {class: n ? '' : 'z', type: 'button', 'aria-pressed': c[0] === p ? 'true' : 'false', onclick: () => go(c[0])},
       c[1], u ? el('i', {class: 'rd', 'aria-hidden': 'true'}) : null, badge(n, u))));
   const R = W.SBRoutine, sx = (p === 'hub' || p === 'shorts') && R && R.sht ? R.sht() : null;  // 영상 올린 뒤 할 일 (12/30 — routine.js 칸 · 맨 위 · 접지 않음)
+  const nx = p === 'hub' && R && R.ntc ? R.ntc() : null;  // 오늘 온 알림 (01/01 — routine.js 칸 · 맨 위 · 접지 않음)
   if (p === 'hub') {
     const row = ([c, n, u, s]) => el('button', {class: 'row2' + (n ? '' : ' z'), type: 'button', 'data-cat': c[0], onclick: () => go(c[0])},
       el('span', {class: 'dt', style: `background:${DOT[c[0]]}`}),
       el('span', {class: 'nm'}, el('b', {}, c[1], u ? el('i', {class: 'rd', 'aria-label': '급한 것 있음'}) : null, c[0] === last ? el('em', {class: 'rc'}, '최근') : null),
         el('span', {}, s)), badge(n, u), el('span', {class: 'cv2', 'aria-hidden': 'true'}, '›'));
-    box.replaceChildren(...(sx ? [sx] : []), ...notes(p), el('div', {class: 'box tl'}, xs.map(row)), sg,
+    box.replaceChildren(...(nx ? [nx] : []), ...(sx ? [sx] : []), ...notes(p), el('div', {class: 'box tl'}, xs.map(row)), sg,
       el('p', {class: 'note em sg2'}, xs.some(x => x[1]) ? '종류를 누르면 그 할 일만 보여요' : '오늘 할 일 없어요 ✓'));
     return;
   }

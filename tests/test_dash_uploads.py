@@ -350,7 +350,8 @@ def test_shorts_back_in_todo_tab(bot: DealBot) -> None:
     assert out.returncode == 0, out.stderr
     got = json.loads(out.stdout)
     # 12/30: 할 일 탭 맨 위 '영상 올린 뒤 할 일' 목록도 받음 (shtodo — 고정 주소 하나)
-    assert got["urls"] == ["/dashboard/api/routine", "/dashboard/api/uploads", "/dashboard/api/shorts_todo"] and got["parts"] == 1 and got["n"] == 1 and got["hot"] == ["급함 1"]
+    # 01/01: '오늘 온 알림' 칸 (notices_today) 도 할 일 탭을 열 때 한 번
+    assert got["urls"] == ["/dashboard/api/routine", "/dashboard/api/uploads", "/dashboard/api/shorts_todo", "/dashboard/api/notices_today"] and got["parts"] == 1 and got["n"] == 1 and got["hot"] == ["급함 1"]
 
 
 def test_published_24h_list_server_and_todo_tab(bot: DealBot) -> None:

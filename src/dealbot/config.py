@@ -1503,6 +1503,13 @@ class Secrets(BaseModel):
         return bool(self.telegram_bot_token and self.telegram_admin_chat_id)
 
 
+class NoticesConfig(BaseModel):
+    """대시보드 '오늘 온 알림' 칸 (주인 01/01). perpdex_url: 퍼프덱스가 주인 알림을 내는 https JSON 주소 —
+    비어 있으면 끔 ('연결 전' 한 줄). 있으면 1시간에 한 번 GET (5초·256KB·리다이렉트 없음 · 읽기만, dashboard/notices.py)."""
+
+    perpdex_url: str = ""
+
+
 class Settings(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
@@ -1527,6 +1534,7 @@ class Settings(BaseModel):
     blog_digest: BlogDigestConfig = Field(default_factory=BlogDigestConfig)
     monitoring: MonitoringConfig = Field(default_factory=MonitoringConfig)
     notify: NotifyConfig = Field(default_factory=NotifyConfig)
+    notices: NoticesConfig = Field(default_factory=NoticesConfig)
     dashboard: DashboardConfig = Field(default_factory=DashboardConfig)
     deal_reel: DealReelConfig = Field(default_factory=DealReelConfig)
     secrets: Secrets = Field(default_factory=Secrets)

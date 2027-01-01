@@ -26,7 +26,10 @@ const CSS = '.rt .box,.box.rt{padding:4px 16px 6px;margin-bottom:20px}.rt .sl{di
   '.rt .mi .bt{margin-top:8px;gap:6px}.rt .mi .sm{min-height:36px;padding:0 12px;font-size:13px}' +
   '.bk .hu{margin-left:8px;padding:2px 8px;border-radius:999px;background:var(--red);color:#fff;font-size:12px;font-style:normal;font-weight:700;vertical-align:2px}' +
   '.bk .itm{margin:8px 0}.rt .ath{flex:none;width:76px;height:76px;object-fit:cover;border-radius:10px;background:var(--line)}' +
-  '.rt .sv .grow{padding-top:0}.rt .sv .bt{gap:6px;margin-top:10px}.rt .sv .sm{min-height:40px;padding:0 10px;font-size:13px}.rt .sv .sc{margin:0;line-height:40px;padding:0 10px;border-radius:10px;font-size:13px}#sht{margin-bottom:6px}';
+  '.rt .sv .grow{padding-top:0}.rt .sv .bt{gap:6px;margin-top:10px}.rt .sv .sm{min-height:40px;padding:0 10px;font-size:13px}.rt .sv .sc{margin:0;line-height:40px;padding:0 10px;border-radius:10px;font-size:13px}#sht{margin-bottom:6px}' +
+  '#ntc{margin-bottom:6px}#ntc .box{padding:2px 14px 6px}#ntc .na{margin:10px 0 0;font-size:12px;font-weight:700;color:var(--sub)}#ntc .nl{display:block;padding:7px 0;border-top:1px solid var(--line);color:var(--text);text-decoration:none}' +
+  '#ntc .na+.nl{border-top:0}#ntc .nl b{display:block;font-size:14px;font-weight:600;line-height:1.4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#ntc .nl span{display:block;font-size:13px;line-height:1.4;color:var(--sub);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}' +
+  '#ntc .nl.dn{opacity:.45}#ntc .nl.bad b{color:var(--red)}#ntc .nz{margin:8px 0 4px;font-size:13px;color:var(--sub)}';
 let box = null, data = null, at = 0, timer = null, busy = false, tt = null, open = {}, cur = '', sig = '';
 const bo = {};
 let up = null, sq = null, sbx = null;  // 숏폼·릴스·롱폼 올리기 (uploadplan.py · 주인 11/09 '릴스·쇼츠·룩북도 다 할 일 탭에')  // 블로그별 칸 펼침 (주인 11/09 '한 블로그 로그인하면 그 블로그 일 몰아서')
@@ -78,6 +81,7 @@ async function load() {
     if (by()) { const u = await fetch('/dashboard/api/uploads', {credentials: 'same-origin', cache: 'no-store', headers: {Accept: 'application/json'}}); if (u.status === 200) up = await u.json(); }
   } catch (e) { /* 다음에 다시 */ }
   await sload();
+  await nload();
   busy = false;
   const c = data && (data.slots || []).find(s => s.current);
   if (c && c.key !== cur) { cur = c.key; open = {[cur]: true, tm: open.tm, rs: open.rs}; }
@@ -411,6 +415,34 @@ async function sload() {
   const ok = !!(j && j.ok === true && Array.isArray(j.items) && Array.isArray(j.ask) && j.items.every(v => v && Array.isArray(v.todo)));
   sq = ok ? j : {ok: false, hm: (j && typeof j.hm === 'string' && j.hm) || new Date().toTimeString().slice(0, 5)};
 }
+// 오늘 온 알림 (주인 01/01 — 블로그·쇼츠·딜·퍼프덱스 분야별 · 급한 것·할 일 먼저 · 분야마다 3줄 + '더 보기' · 해결된 것은 흐리게 아래로)
+// GET /dashboard/api/notices_today[?day=] (notices.py). 할 일 탭 맨 위 (#tdh 안 — todohub.js 가 붙임 · 시간대별 보기면 이 칸 맨 위) · 접지 않음
+let nq = null, nday = '', nbx = null;
+const nmo = {}, NIC = {bad: '⛔', todo: '📌', info: 'ℹ️'};
+async function nload() {
+  let j = null;
+  try { const r = await fetch('/dashboard/api/notices_today' + (nday ? '?day=' + nday : ''), {credentials: 'same-origin', cache: 'no-store', headers: {Accept: 'application/json'}}); j = r.status === 200 ? await r.json() : null; } catch (e) { j = null; }
+  if (j && j.ok && Array.isArray(j.areas)) nq = j;
+}
+async function nsw(d) { nday = d; await nload(); ntc(); if (W.SBHub && W.SBHub.draw) W.SBHub.draw(); else draw(); }
+function nrow(x) {
+  const t = x.todo ? '할 일: ' + x.todo : x.note, a = {class: 'nl ' + x.level + (x.done ? ' dn' : ''), 'data-k': x.key};
+  if (x.url) Object.assign(a, {href: x.url}, x.url[0] === '#' ? {} : {target: '_blank', rel: 'noopener noreferrer'});
+  return el(x.url ? 'a' : 'div', a, el('b', {}, `${x.title.startsWith(NIC[x.level]) ? '' : NIC[x.level] + ' '}${x.hm} ${x.title}` + (x.n > 1 ? ` ×${x.n}` : '') + (x.done ? ' ✓' : '')), t ? el('span', {}, t) : null);
+}
+function ntc() {  // 기록을 못 읽었으면 칸 없이 (다른 칸처럼 조용히 — 다음 load 에 다시)
+  if (!nq) return null;
+  if (!nbx) nbx = el('section', {id: 'ntc', class: 'rt', 'aria-label': '오늘 온 알림'});
+  const as = nq.areas, td = nq.today, nb = (t, f) => el('button', {class: 'lnk', type: 'button', onclick: f}, t), none = as.filter(a => !a.items.length && !a.note);
+  nbx.replaceChildren(el('div', {class: 'top', style: 'margin:4px 0 6px'}, el('h2', {}, td ? '오늘 온 알림' : `${+nq.day.slice(5, 7)}/${+nq.day.slice(8)} 온 알림`),
+    nq.yday ? nb(td ? '어제 보기' : '그 전날', () => nsw(nq.yday)) : null, td ? null : nb('오늘 보기', () => nsw(''))),
+    el('div', {class: 'box'}, as.filter(a => a.items.length).map(a => [el('p', {class: 'na'}, a.label + (a.bad ? ` · 급함 ${a.bad}` : '') + (a.todo ? ` · 할 일 ${a.todo}` : '')),
+      a.items.slice(0, nmo[a.k] ? 99 : a.show).map(nrow),
+      a.items.length > a.show ? nb(nmo[a.k] ? '접기' : `더 보기 ${a.items.length - a.show}개`, () => { nmo[a.k] = !nmo[a.k]; ntc(); }) : null]),
+    as.filter(a => a.note).map(a => el('p', {class: 'nz'}, a.note)),
+    none.length ? el('p', {class: 'nz'}, none.map(a => a.label).join(' · ') + ' — 온 알림 없음') : null));
+  return nbx;
+}
 const ext = (u, t, c) => el('a', {class: 'sm' + (c || ''), href: u, target: '_blank', rel: 'noopener noreferrer'}, t);
 function svid(v) {
   return el('div', {class: 'it sv', 'data-id': 'sv:' + v.id}, v.thumb ? el('img', {class: 'ath', src: v.thumb, alt: '', loading: 'lazy'}) : el('span', {class: 'ath'}),
@@ -470,7 +502,8 @@ function draw() {
     sd = data && data.stale_dropped && el('p', {class: 'note'}, '🧹 ' + data.stale_dropped),
     cv = data && data.cv && el('p', {class: 'note'}, '🎨 ', el('a', {class: 'lnk', href: data.cv.url}, data.cv.label));
   const sx = !(W.SBHub && W.SBHub.page && W.SBHub.page()) && (sleft() || (sok() && sq.ask.length) || slk().length) ? sht() : null;  // 시간대별 보기: 이 칸 맨 위 (할 일 있을 때만)
-  box.hidden = !ok && !ab.length && !top && !st && !sd && !cv && !sx;
+  const nx = !(W.SBHub && W.SBHub.page && W.SBHub.page()) ? ntc() : null;  // 오늘 온 알림 (01/01 — 시간대별 보기면 이 칸 맨 위)
+  box.hidden = !ok && !ab.length && !top && !st && !sd && !cv && !sx && !nx;
   if (box.hidden) { box.replaceChildren(); return; }
   const bar = el('i');
   if (ok) bar.style.width = Math.round(100 * data.done / data.total) + '%';
@@ -483,6 +516,7 @@ function draw() {
     by() ? null : el('div', {class: 'box'}, data.slots.map(slot)),
     data.overflow ? el('p', {class: 'note', style: 'margin:-6px 0 12px'}, `오늘은 여기까지 — 나머지 ${data.overflow}개는 다음에`) : null] : [sd], ab].flat().filter(Boolean));
   if (sx) box.prepend(sx);
+  if (nx) box.prepend(nx);
 }
 
 function mount() {
@@ -517,5 +551,6 @@ const nowList = () => data && data.slots ? data.slots.flatMap(s => s.items).filt
 const meta = () => data ? {day: data.day, today: !!data.today, age_min: data.age_min, gate: data.gate || null, kkumi_new: !!data.kkumi_new, kkumi_v: data.kkumi_v || 0, relay: data.relay || 0, stale_dropped: data.stale_dropped || '', now: nowList(), at} : null;
 W.SBRoutine = {load, mount, ids, by, part, cnt, meta};
 Object.assign(W.SBRoutine, {sht, sleft});  // 영상 올린 뒤 할 일 (12/30 — todohub.js 가 맨 위에 붙임)
+W.SBRoutine.ntc = ntc;  // 오늘 온 알림 (01/01 — todohub.js 가 그 위에 붙임)
 if (D.readyState === 'loading') D.addEventListener('DOMContentLoaded', start); else start();
 })();

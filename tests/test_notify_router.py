@@ -87,7 +87,7 @@ async def test_two_urgent_in_20s_become_one_batch(env: Env) -> None:
     env.clock.tick(20)
     await env.router.tick()
     [p] = env.pushes()
-    assert p["type"] == "batch" and p["title"] == "할 일 2개" and p["tag"] == "todo-batch" and p["url"] == "/dashboard/go/todo"
+    assert p["type"] == "batch" and p["title"] == "[딜] 할 일 2개" and p["tag"] == "todo-batch" and p["url"] == "/dashboard/go/todo"
     assert "링크 넣기 1" in p["body"] and "사진 1" in p["body"]
 
 
@@ -219,7 +219,7 @@ async def test_group_wait_sends_one_batch_when_n_items(env: Env) -> None:
     env.clock.tick(21)
     await env.router.tick()
     [p] = env.pushes()
-    assert p["type"] == "batch" and p["title"] == "할 일 3개"
+    assert p["type"] == "batch" and p["title"] == "[블로그] 할 일 3개"
 
 
 async def test_blogauto_prefix_resolve_never_closes_a_dealbot_row(env: Env) -> None:
@@ -357,7 +357,7 @@ async def test_new_affiliate_sale_pushes_once_and_first_run_only_remembers(env: 
     got = await earn_watch.check(bot, now + 60)
     assert got and "쿠팡 1건 · 수익 900원" in got and "쇼핑커넥트 2건 · 수익 1,200원" in got
     p = env.pushes()[-1]
-    assert p["type"] == "event" and p["title"] == "🎉 제휴 수익이 생겼어요! (3건)" and p["url"] == "/dashboard/#/stats"
+    assert p["type"] == "event" and p["title"] == "[딜] 🎉 제휴 수익이 생겼어요! (3건)" and p["url"] == "/dashboard/#/stats"
     assert await earn_watch.check(bot, now + 120) is None and len(env.pushes()) == 1  # 같은 주문으로 다시 알리지 않음
     assert env.router.store.open_rows(now) == []  # 할 일 줄은 만들지 않음
 
